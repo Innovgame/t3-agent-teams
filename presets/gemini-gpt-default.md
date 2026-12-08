@@ -9,8 +9,8 @@ Use these exact `target` values with T3 Code `delegate_task`. Query `orchestrato
 | Role / 角色 | Provider instance | Model | Options |
 | --- | --- | --- | --- |
 | Orchestrator and arbiter / 主编排与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` |
-| Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` (default / 默认) |
-| Researcher / 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` |
+| Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` by default, `{"reasoningEffort":"max"}` for hard coding only / 默认 High，仅疑难编码用 Max |
+| Read-only Researcher and Planner / 只读调研与方案思考者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` for discovery, `{"thought_level":"xhigh"}` for ambiguous requirements, complex trade-offs, or deep root causes / 常规调研用 High，需求未明、复杂权衡或深层根因用 XHigh |
 | Logic Reviewer / 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` |
 | Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` |
 
@@ -26,9 +26,9 @@ An optional post-build visual audit uses a separate, fresh, read-only `design` t
 
 实施完成且适用门禁通过后，另建全新的只读设计任务进行可选视觉审查。审查固定快照，期间没有并行写入，画面证据限于用户提供的截图或明确授权的浏览器检查。设计任务的 `thought_level` 默认 `high`，全新多页设计系统或需深入定调／审查的重大改版在支持时用 `xhigh`。代码与视觉发现共用一轮自动修复和一轮增量复审。[UI 编排手册](../skills/agent-teams/references/ui-playbook.md)
 
-For broad repository discovery or long logs, delegate with `role: "research"` and `isolation: "shared"`. Use the Researcher target by default or Neon High for very long context.
+For clear, localized changes, the lead writes the coding brief directly. For unfamiliar large repositories or long logs, use a fresh, read-only Neon High delegate with `role: "research"` and `isolation: "shared"`. Use the same role and isolation at Neon XHigh for unclear requirements, complex architectural trade-offs, or deep cross-module root causes. The lead confirms the resulting plan and interface boundaries before dispatching implementation. Research uses CodeGraph first where indexed and cites actual `file:line` reads or verified CodeGraph output for every symbol, interface, and dependency. Mark unverified assumptions `待证` and keep them out of the coding brief’s established facts.
 
-大范围仓库探索或长日志调查使用 `role: "research"` 和 `isolation: "shared"`。默认选择只读探索者目标，需要超长上下文时用 Neon High。
+明确且局部的改动由主会话直接写实施简报。陌生大仓库或长日志调查交给全新的 Neon High 只读任务，设置 `role: "research"` 和 `isolation: "shared"`。需求未明、复杂架构权衡或跨模块深层根因沿用同一角色与隔离方式，改用 Neon XHigh。主会话确认方案和接口边界后才委派实施。已索引时调研优先用 CodeGraph。每个符号、接口及依赖引用实际读过的 `file:line` 或已核实的 CodeGraph 输出。未核实的假设标为 `待证`，禁止作为既定事实写入实施简报。
 
 ### Atomic Builder example / 委派原子实施示例
 
@@ -46,9 +46,9 @@ For broad repository discovery or long logs, delegate with `role: "research"` an
 }
 ```
 
-Use `reasoningEffort: "high"` for routine slices and targeted P0/P1 fixes by default. Escalate to `"max"` only for genuinely difficult work, such as concurrency or distributed races, complex low-level algorithms, or a difficult issue that `high` failed to resolve. Never use `xhigh` for the Atomic Builder in this preset.
+The Atomic Builder only writes or fixes code and runs deterministic gates from a clarified, unambiguous brief. Open-ended discovery and architectural reasoning belong to research. The only allowed `reasoningEffort` values are `"high"` by default and `"max"` for hard coding such as complex concurrency, distributed races, or low-level algorithms. If source code or a compiler or typecheck diagnostic contradicts a brief premise, stop immediately and report the premise and concrete evidence to the lead. Do not guess or work around the conflict.
 
-常规切片和定向 P0/P1 修复默认使用 `reasoningEffort: "high"`。仅在遇到复杂并发或分布式竞态、复杂底层算法，或用 `high` 未能解决的疑难问题时升至 `"max"`。本预设的原子实施者禁止使用 `xhigh`。
+原子实施者只按已厘清且无歧义的简报编写代码、定向修复并运行确定性门禁。开放式探索和架构研判由调研承担。`reasoningEffort` 仅允许默认的 `"high"` 与疑难编码专用的 `"max"`，后者适用于复杂并发、分布式竞态或底层算法等编码问题。若源码或编译、类型检查报错与简报前提冲突，立即停手，向主会话回报冲突前提与具体证据。禁止猜测或绕过冲突。
 
 For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra Max and Neon XHigh as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
 

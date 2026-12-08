@@ -10,9 +10,15 @@ The bundled skill prompts use compact Chinese. Summaries and task outputs follow
 
 ```mermaid
 flowchart LR
-    A["Request and repository context"] --> B["Neon lead: scope and Task Briefs"]
-    B --> C["Sol implements and verifies slices (High by default, Max for hard cases)"]
-    C --> D["Integrate and run deterministic checks"]
+    A["Request and repository context"] --> B["Lead · Neon High"]
+    B -->|Clear and local| C["Sol High · code, fix, run gates"]
+    B -->|Large repo or long logs| R["Read-only Neon High · CodeGraph discovery"]
+    B -->|Ambiguity, complex architecture, or deep root cause| X["Read-only Neon XHigh · CodeGraph and code evidence"]
+    R --> P["Lead confirms plan and interfaces"]
+    X --> P
+    P --> C
+    C -->|Code or diagnostics contradict the brief| J["Stop and return evidence to lead"]
+    C -->|Gates pass| D["Integrate and run deterministic checks"]
     D --> E["S: lead checks the diff"]
     D --> F["M: Astra Max"]
     D --> G["L: Astra Max and Neon XHigh in parallel"]
@@ -28,8 +34,8 @@ The preset assigns three models to five roles.
 | Role | Provider | Model and effort | Responsibility |
 | --- | --- | --- | --- |
 | Orchestrator, context firewall, UI direction, and arbiter | `antigravity` | `gemini-4-neon` · `high` | Distill chat, research findings, and image references into Task Briefs. Set UI direction, integrate changes, and verify review findings. |
-| Atomic Builder | `codex` | `gpt-6.2-sol` · `high` by default, `max` for hard cases | Implement one bounded change from an exact file list, hard constraints, and verification commands. Run applicable gates before returning. |
-| Researcher | `codex` | `gpt-6.2-sol` · `high` | Investigate broad repository questions or long logs and return a file map, evidence, and blast radius. Use Neon High for very long context. |
+| Atomic Builder | `codex` | `gpt-6.2-sol` · `high` by default, `max` for hard coding only | Write or fix code and run deterministic gates from a clarified, unambiguous brief with exact paths. |
+| Read-only Researcher and Planner | `antigravity` | `gemini-4-neon` · `high` for large repositories or long logs, `xhigh` for ambiguity, complex architecture, or deep root causes | In fresh context, map the repository with CodeGraph and clarify the plan and interfaces. Cite code evidence for every symbol, interface, and dependency. |
 | Deep Logic Reviewer | `codex` | `gpt-6.2-astra` · `max` | Read the spec, diff, and touched files with fresh context. Find logic defects, edge cases, state races, security or performance issues, and test gaps. |
 | Cross-Family Global Reviewer | `antigravity` | `gemini-4-neon` · `xhigh` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
 
@@ -39,7 +45,15 @@ Any lead handles styling tweaks, missing interaction states, and views that use 
 
 ## Five ways to prevent context rot
 
-1. **Separate exploration from implementation.** The lead handles quick lookups across one or two files. Delegate broad repository exploration or long-log investigation to a read-only researcher. When exploring an unindexed repository during a non-read-only development task and `codegraph` is available locally, the lead runs `codegraph init` at the repo root and appends `.codegraph/` to the repo's local Git exclude file (`git rev-parse --git-path info/exclude`) so `git status` and shared `.gitignore` stay clean (standalone read-only tasks skip initialization). When indexed, the researcher uses CodeGraph (`@colbymchenry/codegraph`, MIT), prioritizing the single `codegraph_explore` MCP tool and indexed read-only CLI queries (`codegraph explore / node / callers / impact / affected`) for symbol source, call paths, and blast-radius mapping, reporting the file map, evidence, callers, callees, and affected files. If CodeGraph is unavailable or the project is unindexed, use targeted searches and file reads.
+1. **Separate exploration, planning, and implementation.** Choose the route by scope and uncertainty.
+
+   - **Clear, localized change.** The Neon High lead writes the brief and sends it directly to Sol High.
+   - **Unfamiliar large repository or long logs.** Use a fresh, read-only Neon High task with `role: "research"` and `isolation: "shared"`. The delegate maps the code and its impact with CodeGraph. The lead uses the findings to brief Sol High.
+   - **Unclear requirements, complex architectural trade-offs, or deep cross-module root causes.** Use the same role and isolation at Neon XHigh to work out the plan and interface boundaries. The lead confirms both before dispatching implementation.
+   - **CodeGraph setup and fallback.** Before dispatching research on a development task that can write to the repo, the lead runs `codegraph init` at the root if the index is missing and the CLI is available. Add `.codegraph/` to the local Git exclude file identified by `git rev-parse --git-path info/exclude` when applicable and needed. In indexed repos, prefer `codegraph_explore` or the read-only CLI queries `codegraph explore / node / callers / impact / affected`. Without CodeGraph or an index, use targeted searches and file reads.
+   - **Ground the handoff in code.** Research and plans cite actual `file:line` reads or verified CodeGraph output for every symbol, interface, and dependency. Mark unverified assumptions `待证` (pending verification) and keep them out of the coding brief’s established facts.
+   - **Stop on a premise conflict.** If source code or a compiler or typecheck diagnostic contradicts a brief premise, Sol stops immediately and reports the premise and concrete evidence to the lead. Guessing and workarounds are out of scope.
+
 2. **Slice independent changes.** Give each builder one verifiable outcome and owned files. Fan out two or three independent slices to `worktree` workers when they share a usable committed base. Run dependent changes in sequence. Cap concurrent build lanes at three.
 3. **Run deterministic gates before implementation review.** Run the project's applicable build, typecheck, lint, and test commands in each slice, then verify the integrated change. Start implementation review after those checks pass. Standalone reviews report existing gate failures alongside findings.
 4. **Match review depth to risk.** Use the S/M/L routing below. Give fresh reviewers the acceptance criteria, raw diff, and touched files. Keep implementation logs and peer findings out of blind reviews.
@@ -53,7 +67,7 @@ Any lead handles styling tweaks, missing interaction states, and views that use 
 | **M** | Normal feature, multi-file change, or medium bug fix | One fresh, read-only Astra Max review, followed by lead triage. |
 | **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Run independent blind reviews with Astra Max and Neon XHigh in parallel. The lead deduplicates and verifies findings. |
 
-S/M/L governs review depth. For implementation slices and targeted P0/P1 fixes, the Atomic Builder defaults to `reasoningEffort: "high"`. Use `"max"` only for genuinely difficult work, such as concurrency or distributed races, complex low-level algorithms, or a difficult issue that `high` failed to resolve. Never use `xhigh` for `gpt-6.2-sol`.
+S/M/L governs review depth. For implementation slices and targeted P0/P1 fixes, the Atomic Builder allows only two `reasoningEffort` values. Use `"high"` by default and `"max"` only for hard coding such as complex concurrency, distributed races, or complex low-level algorithms.
 
 When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, the fresh Neon XHigh reviewer examines the raw diff and spec independently before checking each Astra finding and listing additional gaps. See the [task and review templates](skills/agent-teams/references/task-templates.md).
 

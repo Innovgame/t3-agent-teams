@@ -9,8 +9,8 @@ Map the roles to provider instances and models available in your T3 Code environ
 | Role | Choose for | Keep in the workflow |
 | --- | --- | --- |
 | **Orchestrator** | Long-context synthesis and, for UI work, multimodal judgment | Own the spec, short Task Briefs, integration, UI direction, and evidence-based triage. |
-| **Atomic Builder** | Reliable implementation and local verification. The default preset uses `codex` / `gpt-6.2-sol` with `reasoningEffort: "high"`. Reserve `"max"` for genuinely hard slices or fixes. Never use `xhigh` for `gpt-6.2-sol`. | Give each worker exact read/write paths, constraints, and gate commands. Use up to three independent worktrees. |
-| **Researcher** | Fast repository and log investigation, with enough context for the input | Use read-only shared access and ask for a file map, minimal evidence, and blast radius. |
+| **Atomic Builder** | Coding, targeted fixes, and deterministic gates from a clarified brief. The default is `codex` / `gpt-6.2-sol` with `reasoningEffort: "high"`. The only other allowed value is `"max"` for hard coding. | Give each worker exact read/write paths, constraints, and gate commands. If source code or compiler or typecheck diagnostics contradict a brief premise, stop immediately and return the evidence to the lead. Do not guess or work around the conflict. Use up to three independent worktrees. |
+| **Read-only Researcher and Planner** | The default is `antigravity` / `gemini-4-neon` with `thought_level: "high"` for large repositories or long logs and `"xhigh"` for unclear requirements, architecture trade-offs, or deep cross-module root causes. | Use fresh, read-only `role: "research"` tasks with `isolation: "shared"`. Use CodeGraph first where indexed. Cite actual `file:line` reads or verified CodeGraph output for every symbol, interface, and dependency. Mark unverified assumptions `待证` and keep them out of the implementation brief’s established facts. |
 | **Logic Reviewer** | Deep code reasoning and test judgment | Fresh, read-only review of the spec, raw diff, and touched files. Cover logic, races, security, performance, and coverage. |
 | **Global Reviewer** | System-level reasoning, preferably from a different model family than the Logic Reviewer | Fresh, read-only review of the same inputs. Cover spec drift, cross-module contracts, architectural coherence, and UI or docs sync. |
 
@@ -26,8 +26,8 @@ Map the roles to provider instances and models available in your T3 Code environ
 | 角色 | 选择依据 | 保留的工作约束 |
 | --- | --- | --- |
 | **主编排（Orchestrator）** | 长上下文综述能力。UI 任务还需要多模态判断。 | 管理规格、短简报、集成与 UI 定调，依据证据仲裁。 |
-| **原子实施者（Atomic Builder）** | 可靠的实现和本地验证能力。默认预设用 `codex` / `gpt-6.2-sol`，`reasoningEffort` 默认 `high`，仅疑难切片或修复用 `max`。`gpt-6.2-sol` 不使用 `xhigh`。 | 每人接收精确读写路径、约束和门禁命令。最多并行三个独立 worktree。 |
-| **只读探索者（Researcher）** | 快速调查仓库和日志，且上下文足以处理输入。 | 使用共享工作树，只读回报文件地图、最小证据和影响半径。 |
+| **原子实施者（Atomic Builder）** | 按已厘清的简报编写代码、定向修复并运行确定性门禁。默认用 `codex` / `gpt-6.2-sol`，`reasoningEffort` 仅允许默认的 `high` 与疑难编码专用的 `max`。 | 每人接收精确读写路径、约束和门禁命令。若源码或编译、类型检查报错与简报前提冲突，立即停手并向主会话回报证据。禁止猜测或绕过冲突。最多并行三个独立 worktree。 |
+| **只读调研与方案思考者（Researcher and Planner）** | 默认用 `antigravity` / `gemini-4-neon`。大仓库或长日志调查用 `thought_level: "high"`，需求未明、架构权衡或跨模块深层根因用 `"xhigh"`。 | 新建只读 `role: "research"` 任务，使用 `isolation: "shared"`。已索引时优先用 CodeGraph。每个符号、接口及依赖引用实际读过的 `file:line` 或已核实的 CodeGraph 输出。未核实的假设标为 `待证`，禁止作为既定事实写入实施简报。 |
 | **逻辑审查者（Logic Reviewer）** | 深度代码推理与测试判断。 | 在全新上下文中只读规格、原始 diff 与改动文件，检查逻辑、竞态、安全、性能和覆盖。 |
 | **全局审查者（Global Reviewer）** | 系统层推理能力，优先选择与逻辑审查者不同的模型家族。 | 在全新上下文中只读同样的材料，核查需求偏离、跨模块契约、架构一致性以及 UI 或文档同步。 |
 
