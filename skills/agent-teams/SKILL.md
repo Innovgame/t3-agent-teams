@@ -39,7 +39,7 @@ Neon 默认负责编排和 UI 定调，Neon 与 Claude 主会话按原子实施�
 ## 五项上下文防衰减机制
 
 1. **探索与实施分开。** 一两份文件的快速查阅由主会话完成。大范围仓库探索或长日志调查用 `delegate_task`，设置 `role: "research"` 和 `isolation: "shared"`。默认用 `codex` / `gpt-6.2-sol` 的 `reasoningEffort: "high"`，需要超长上下文时用 `antigravity` / `gemini-4-neon` 的 `thought_level: "high"`。
-   仓库已索引时默认用 **CodeGraph**。优先调用 MCP 工具 `codegraph_explore`，也可用只读 CLI `codegraph explore / node / callers / impact / affected`，以少量查询定位符号源码、调用路径和影响范围。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
+   仓库已索引时默认用 **CodeGraph**。在非纯只读的开发任务进入大范围仓库探索前，若项目根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，主会话先在根目录执行 `codegraph init`，并将 `.codegraph/` 追加到本仓本地排除文件（`git rev-parse --git-path info/exclude` 对应路径，非 Git 仓库或团队已忽略时跳过），避免污染工作区与 `.gitignore`；纯只读审查或 `codegraph` 不可用时不初始化。优先调用 MCP 工具 `codegraph_explore`，也可用只读 CLI `codegraph explore / node / callers / impact / affected`，以少量查询定位符号源码、调用路径和影响范围。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
    探索者只回报文件地图（路径与符号或行号）、根因与最小证据，以及影响半径（`callers / callees` 和受影响文件）。根因待证时给出假设和下一条证据来源。主会话依据影响半径划分 `worktree` 切片，并将相关下游调用方纳入实施简报。
 2. **原子切片与限流。** 大任务必须拆成独立可验收的切片。按上述档位委派，每个任务只给压缩简报、精确读写文件清单、硬约束和验证命令。互不冲突的独立模块用 `isolation: "worktree"` 并发派给 2–3 个实施者，上限 3 个。单线或存在依赖的改动按顺序用 `shared`。worktree 从提交基线创建，未提交内容不会带入。所需基线缺失时先串行处理依赖。
 3. **实施任务先跑确定性门禁。** 每个实施者回报前，须跑通项目适用的 `build`、`typecheck`、`lint` 和 `test`。主会话集成获准的改动，重新验证组合结果。已集成改动的门禁通过后才启动审查 Agent。单独的只读审查继续审阅原快照，并将已有构建或其他门禁失败随发现一并回报。

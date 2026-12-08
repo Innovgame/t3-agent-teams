@@ -37,7 +37,7 @@ Claude 主会话按原子实施者预设委派。Codex 主会话可直接完成�
 
 ## 五项上下文防衰减机制
 
-1. **探索与实施分开。** 一两份文件的快速查阅由主会话处理。大范围仓库探索或长日志调查交给只读探索者。仓库已索引时，探索者默认用轻量的本地 Tree-sitter 索引 CodeGraph（`@colbymchenry/codegraph`，MIT）。优先调用单一 MCP 工具 `codegraph_explore`，也可用基于索引的只读 CLI 查询（`codegraph explore / node / callers / impact / affected`），定位符号源码、调用路径和影响半径。探索者回报文件地图、证据、调用方、被调用方和受影响文件。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
+1. **探索与实施分开。** 一两份文件的快速查阅由主会话处理。大范围仓库探索或长日志调查交给只读探索者。非纯只读开发任务探索未索引大仓且本机 `codegraph` 可用时，主会话先在仓库根目录运行 `codegraph init`，并将 `.codegraph/` 写入本仓本地排除文件（`git rev-parse --git-path info/exclude`），不污染 `git status` 和团队 `.gitignore`（纯只读任务跳过初始化）。仓库已索引时，探索者默认用轻量的本地 Tree-sitter 索引 CodeGraph（`@colbymchenry/codegraph`，MIT），优先调用单一 MCP 工具 `codegraph_explore`，也可用只读 CLI 查询（`codegraph explore / node / callers / impact / affected`），定位符号源码、调用路径和影响半径，回报文件地图、证据、调用方、被调用方和受影响文件。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
 2. **按独立改动切片。** 每个实施者接收一个可验证的结果和明确负责的文件。共享可用提交基线的独立切片可分给两个或三个 `worktree` 子任务，有依赖的改动按顺序实施。并行实施上限为三个。
 3. **实施任务的确定性门禁先行。** 每个切片运行适用的构建、类型检查、lint 和测试，集成后再验证组合结果。门禁通过后启动实施审查。单独的审查将已有门禁失败和发现一并回报。
 4. **按风险分级审查。** 依照下表走 S、M 或 L 级。全新审查者读取验收标准、原始 diff 与改动文件。盲审期间保持实施日志和同行审查结论隔离。

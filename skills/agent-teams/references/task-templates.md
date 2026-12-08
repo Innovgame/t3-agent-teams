@@ -4,7 +4,7 @@
 
 ## 1. 只读探索与文件地图
 
-委派时设置 `role: "research"` 与 `isolation: "shared"`。默认目标为 `codex` / `gpt-6.2-sol`，使用 `reasoningEffort: "high"`。需要超长上下文时选 `antigravity` / `gemini-4-neon`，使用 `thought_level: "high"`。
+委派时设置 `role: "research"` 与 `isolation: "shared"`。默认目标为 `codex` / `gpt-6.2-sol`，使用 `reasoningEffort: "high"`。需要超长上下文时选 `antigravity` / `gemini-4-neon`，使用 `thought_level: "high"`。开发类大仓库任务派发前，若根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，先由主会话执行 `codegraph init` 并将 `.codegraph/` 写入 `git rev-parse --git-path info/exclude`（纯只读任务跳过）；探索子任务本身始终保持只读。
 
 ```text
 任务
