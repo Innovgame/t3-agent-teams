@@ -14,8 +14,8 @@ flowchart LR
     B --> C["Sol: implement and verify each slice"]
     C --> D["Integrate and run deterministic checks"]
     D --> E["S: lead checks the diff"]
-    D --> F["M: Astra"]
-    D --> G["L: Astra and Carbon in parallel"]
+    D --> F["M: Astra Max"]
+    D --> G["L: Astra Max and Neon XHigh in parallel"]
     E --> H["Lead triages and closes"]
     F --> H
     G --> H
@@ -23,15 +23,19 @@ flowchart LR
 
 ## Default model preset
 
+The preset assigns three models to five roles.
+
 | Role | Provider | Model and effort | Responsibility |
 | --- | --- | --- | --- |
 | Orchestrator, context firewall, UI direction, and arbiter | `antigravity` | `gemini-4-neon` · `high` | Distill chat, research findings, and image references into Task Briefs. Set UI direction, integrate changes, and verify review findings. |
 | Atomic Builder | `codex` | `gpt-6.2-sol` · `max` | Implement one bounded change from an exact file list, hard constraints, and verification commands. Run applicable gates before returning. |
 | Researcher | `codex` | `gpt-6.2-sol` · `high` | Investigate broad repository questions or long logs and return a file map with evidence. Use Neon High for very long context. |
 | Deep Logic Reviewer | `codex` | `gpt-6.2-astra` · `max` | Read the spec, diff, and touched files with fresh context. Find logic defects, edge cases, state races, security or performance issues, and test gaps. |
-| Cross-Family Global Reviewer | `antigravity` | `gemini-4-carbon` · `high` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
+| Cross-Family Global Reviewer | `antigravity` | `gemini-4-neon` · `xhigh` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
 
-Claude lead sessions delegate implementation to Sol Max. Codex lead sessions can implement single-track changes and delegate independent modules to Sol Max worktrees. Neon leads UI direction directly with local skills such as `design-taste-frontend` and `ui-ux-pro-max`. A Claude or Codex lead, or a Neon lead commissioning a major isolated UI audit, can request a read-only Neon High or XHigh advisor. See the [UI playbook](skills/agent-teams/references/ui-playbook.md).
+Claude lead sessions delegate implementation to Sol Max. Codex lead sessions can implement single-track changes and delegate independent modules to Sol Max worktrees.
+
+Any lead handles styling tweaks, missing interaction states, and views that use locked repo tokens or the frozen Golden Page directly. Fresh, read-only Neon tasks on the shared worktree set direction for greenfield sites, Golden Pages, major redesigns, new visual direction, or tasks needing heavy UI skills (loaded only in the child), with a separate optional audit after gates when child-readable captures or explicit browser authorization are available. [UI playbook](skills/agent-teams/references/ui-playbook.md)
 
 ## Five ways to prevent context rot
 
@@ -47,9 +51,9 @@ Claude lead sessions delegate implementation to Sol Max. Codex lead sessions can
 | --- | --- | --- |
 | **S** | Single-file trivial fix or localized tweak | The lead verifies the diff and gate results directly. |
 | **M** | Normal feature, multi-file change, or medium bug fix | One fresh, read-only Astra Max review, followed by lead triage. |
-| **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Launch Astra Max and Carbon High independently in parallel. The lead deduplicates and verifies findings. |
+| **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Run independent blind reviews with Astra Max and Neon XHigh in parallel. The lead deduplicates and verifies findings. |
 
-When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, Carbon first examines the raw diff and spec independently, then checks each Astra finding and reports additional gaps in a separate section. See the [task and review templates](skills/agent-teams/references/task-templates.md).
+When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, the fresh Neon XHigh reviewer examines the raw diff and spec independently before checking each Astra finding and listing additional gaps. See the [task and review templates](skills/agent-teams/references/task-templates.md).
 
 ## Quick start
 

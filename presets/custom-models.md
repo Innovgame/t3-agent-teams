@@ -4,7 +4,7 @@
 
 ## English
 
-Map the roles to provider instances and models available in your T3 Code environment.
+Map the roles to provider instances and models available in your T3 Code environment. The default Global Reviewer is `antigravity` / `gemini-4-neon` with `thought_level: "xhigh"`. To use a different Gemini model from the lead, you can choose `gemini-4-carbon` with `thought_level: "high"` when supported.
 
 | Role | Choose for | Keep in the workflow |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Map the roles to provider instances and models available in your T3 Code environ
 
 ## 简体中文
 
-将各角色映射到 T3 Code 环境可用的 provider 实例与模型。
+将各角色映射到 T3 Code 环境可用的 provider 实例与模型。默认全局审查者为 `antigravity` / `gemini-4-neon`，`thought_level` 为 `xhigh`。如果希望全局审查者和主会话使用不同的 Gemini 模型，可在环境支持时改用 `gemini-4-carbon`，`thought_level` 为 `high`。
 
 | 角色 | 选择依据 | 保留的工作约束 |
 | --- | --- | --- |

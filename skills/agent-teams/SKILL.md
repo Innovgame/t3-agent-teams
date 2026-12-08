@@ -4,7 +4,7 @@ description: >-
   Use for top-level T3 Code project or Scratch development, debugging,
   refactors, UI work, and substantial code reviews. Keeps context short with
   Gemini 4 Neon High orchestration, Sol Max implementation, and S/M/L review
-  routing up to parallel blind review by Astra Max and Carbon High. Skip simple
+  routing up to parallel blind review by Astra Max and Neon XHigh. Skip simple
   Q&A, quick read-only lookups, trivial one-line changes, and delegated children.
 ---
 
@@ -22,7 +22,7 @@ description: >-
 | 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"max"}` | 按精确文件清单实施一个切片，运行适用门禁并提供结果。 |
 | 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` | 调查大仓库或长日志，回报文件地图和最小证据。 |
 | 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` | 全新上下文、只读。检查逻辑正确性、边界条件、状态竞态、安全、性能与测试缺口。 |
-| 跨模型家族全局审查者 | `antigravity` | `gemini-4-carbon` | `{"thought_level":"high"}` | 全新上下文、只读。独立核查规格遗漏或偏移、跨模块隐式契约、架构一致性、过度设计及 UI 与文档同步。 |
+| 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` | 全新上下文、只读。独立核查规格遗漏或偏移、跨模块隐式契约、架构一致性、过度设计及 UI 与文档同步。 |
 
 Neon 默认负责编排和 UI 定调，由 Sol 实施。Claude 顶层负责同样的主会话职责，委派 Sol Max 编码。Codex 顶层可直接完成单线实施，多模块并行时按下文派发 Sol Max worktree。
 
@@ -50,12 +50,14 @@ Neon 默认负责编排和 UI 定调，由 Sol 实施。Claude 顶层负责同�
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话直接核对 diff 与验证结果，无审查子 Agent。 |
 | **M** | 常规功能、多文件改动、中等缺陷修复 | 一次全新的 Astra Max 只读审查，由主会话仲裁。 |
-| **L** | 核心架构、复杂重构、安全敏感、大型多模块交付、用户要求全面审查 | Astra Max 与 Carbon High 各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
+| **L** | 核心架构、复杂重构、安全敏感、大型多模块交付、用户要求全面审查 | Astra Max 与 Neon XHigh 各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
 
-以实际影响定级。两位审查者独立指出同一 P0/P1 时优先核实。单方给出具体证据时独立核验。过滤主观偏好。只有用户明确要求串行终审时，才在 Astra 后启动 Carbon 的抗锚定复审。Carbon 先读原始规格与 diff 并独立记下发现，再查阅 Astra 意见，分别输出逐条核验和独立遗漏。
+以实际影响定级。两位审查者独立指出同一 P0/P1 时优先核实。单方给出具体证据时独立核验。过滤主观偏好。只有用户明确要求串行终审时，才在 Astra 后新建 Neon XHigh 抗锚定复审任务。复审者先读原始规格与 diff 并独立记下发现，再查阅 Astra 意见，分别输出逐条核验和独立遗漏。
 
 ## UI 定调与交付
 
-- Neon 顶层结合已安装的 `design-taste-frontend`、`ui-ux-pro-max` 直接定调。仅当顶层为 Claude / Codex 等非 Neon 会话，或重大 UI 改版需要隔离审查时，才按需委派 Gemini 4 Neon High / XHigh 只读顾问。
-- 多页任务采用 Golden Page First，先串行完成一个样板页和主题 Token 并验收，再用两者指导后续页面。逐张分配参考职责，将视觉方向落实到主题 Token、版式留白、单一图标风格和限定动效范围。
-- 验收桌面与手机布局、长文案、真实交互态和 `prefers-reduced-motion`。需要样板页流程、实施交接或素材索引时读 [UI 编排手册](./references/ui-playbook.md)。
+- **UI 任务分流。** Neon、Claude 和 Codex 主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面。
+  从零建站、第 2 步 Golden Page 定调、任意主会话需确立新视觉方向或加载重型 UI 技能、重大改版，以及获准的视觉审查，先读下文手册，再委派全新只读 `antigravity` / `gemini-4-neon` 任务。设置 `role: "design"`、`isolation: "shared"`，`thought_level` 默认 `high`，全新多页设计系统或深度改版定调与审查在支持时用 `xhigh`。`design-taste-frontend` 和 `ui-ux-pro-max` 仅由设计子任务按需加载。
+  实施前设计规范与实施后视觉审查各用独立的全新任务。视觉审查须等实施完成及门禁通过，仅在具备子任务可读的截图路径或明确授权的浏览器检查时派发（仅聊天粘贴的截图由主会话直接对照原图核对），期间共享工作树保持无写入。视觉发现与机制 5 共用最多一轮自动修复与一轮增量复审。
+- **Golden Page First。** 多页任务先串行实施并验收一个样板页和主题 Token。第 5 步各子页沿用定稿的 Golden Page 和仓库 Token，直接进入实施与验收。`design` 定调只在第 2 步运行一次。
+- **UI 验收。** 检查桌面与手机布局、长文案溢出、真实交互态和 `prefers-reduced-motion`。详见 [UI 编排手册](./references/ui-playbook.md)。

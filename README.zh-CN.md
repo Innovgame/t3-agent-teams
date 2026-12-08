@@ -12,8 +12,8 @@ flowchart LR
     B --> C["Sol 分片实施并验证"]
     C --> D["集成并运行确定性门禁"]
     D --> E["S 级由主会话复核"]
-    D --> F["M 级由 Astra 审查"]
-    D --> G["L 级由 Astra 与 Carbon 并行审查"]
+    D --> F["M 级由 Astra Max 审查"]
+    D --> G["L 级由 Astra Max 与 Neon XHigh 并行审查"]
     E --> H["主会话核实、分级并收口"]
     F --> H
     G --> H
@@ -21,15 +21,19 @@ flowchart LR
 
 ## 默认模型预设
 
+默认预设用三种模型承担五个角色。
+
 | 角色 | Provider | 模型与档位 | 职责 |
 | --- | --- | --- | --- |
 | 主编排、上下文隔离、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` · `high` | 将对话、探索结论和参考图压缩成任务简报。负责 UI 定调、集成改动和核实审查发现。 |
 | 原子实施者 | `codex` | `gpt-6.2-sol` · `max` | 根据精确文件清单、硬约束和验证命令完成一项边界明确的改动，回报前跑通适用门禁。 |
 | 只读探索者 | `codex` | `gpt-6.2-sol` · `high` | 调查大范围仓库问题或长日志，回报文件地图和证据。需要超长上下文时用 Neon High。 |
 | 深度逻辑审查者 | `codex` | `gpt-6.2-astra` · `max` | 在全新上下文中读取规格、diff 与改动文件，检查逻辑缺陷、边界条件、状态竞态、安全、性能和测试缺口。 |
-| 跨模型家族全局审查者 | `antigravity` | `gemini-4-carbon` · `high` | 独立核查需求覆盖、模块间契约、架构一致性、过度设计以及 UI 或文档偏离。 |
+| 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` · `xhigh` | 独立核查需求覆盖、模块间契约、架构一致性、过度设计以及 UI 或文档偏离。 |
 
-Claude 顶层会话将实现交给 Sol Max。Codex 顶层会话可直接完成单线实现，并可用 Sol Max worktree 并行处理独立模块。Neon 顶层会话结合 `design-taste-frontend`、`ui-ux-pro-max` 等本地技能直接负责 UI 定调。Claude 或 Codex 顶层会话可按需委派 Neon High 或 XHigh 只读顾问，Neon 顶层也可为重大改版发起隔离审查。见 [UI 编排手册](skills/agent-teams/references/ui-playbook.md)。
+Claude 顶层会话将实现交给 Sol Max。Codex 顶层会话可直接完成单线实现，并可用 Sol Max worktree 并行处理独立模块。
+
+各主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或定稿 Golden Page 的页面。从零建站、Golden Page 定调、重大改版以及需确立新视觉方向或加载重型 UI 技能的任务交给全新的 Neon 只读设计任务，使用共享工作树，重型 UI 技能仅在子任务中按需加载；门禁通过后，具备子任务可读截图或明确浏览器授权时可另建视觉审查任务。[UI 编排手册](skills/agent-teams/references/ui-playbook.md)
 
 ## 五项上下文防衰减机制
 
@@ -45,9 +49,9 @@ Claude 顶层会话将实现交给 Sol Max。Codex 顶层会话可直接完成�
 | --- | --- | --- |
 | **S** | 单文件小修或微小局部调整 | 主会话直接核对 diff 与门禁结果。 |
 | **M** | 常规功能、多文件改动或中等缺陷修复 | 由全新的 Astra Max 做一次只读审查，主会话核实分级。 |
-| **L** | 核心架构、复杂重构、安全敏感改动、大型多模块交付或用户要求全面审查 | Astra Max 与 Carbon High 各自独立并行盲审，由主会话去重和核实。 |
+| **L** | 核心架构、复杂重构、安全敏感改动、大型多模块交付或用户要求全面审查 | Astra Max 与 Neon XHigh 各自独立并行盲审，由主会话去重和核实。 |
 
-两位审查者指出同一 P0/P1 缺陷时，主会话将其视为高置信发现。单方有具体证据时，核实所述行为后定级。过滤纯主观偏好。用户明确要求串行终审时，Carbon 先独立检查原始 diff 和规格，再逐条核验 Astra 的发现，并单列独立发现。见 [任务与审查模板](skills/agent-teams/references/task-templates.md)。
+两位审查者指出同一 P0/P1 缺陷时，主会话将其视为高置信发现。单方有具体证据时，核实所述行为后定级。过滤纯主观偏好。用户明确要求串行终审时，全新的 Neon XHigh 审查者先独立检查原始 diff 和规格，再逐条核验 Astra 的发现，并单列独立发现。见 [任务与审查模板](skills/agent-teams/references/task-templates.md)。
 
 ## 快速开始
 

@@ -12,11 +12,19 @@ Use these exact `target` values with T3 Code `delegate_task`. Query `orchestrato
 | Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"max"}` |
 | Researcher / 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` |
 | Logic Reviewer / 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` |
-| Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-carbon` | `{"thought_level":"high"}` |
+| Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` |
 
-Select Neon High as the default top-level session. The Neon target is also used with `role: "design"` for a read-only advisor under a non-Neon lead or for an isolated major UI audit. Use `"thought_level": "xhigh"` for the advisor when the audit needs deeper analysis.
+The preset assigns three models to five roles. Select Neon High as the default top-level session.
 
-默认顶层会话选择 Neon High。非 Neon 主会话需要只读 UI 顾问，或重大 UI 改版需要隔离审查时，使用相同的 Neon 目标及 `role: "design"`。需要深入分析时，顾问可用 `"thought_level": "xhigh"`。
+Any lead handles styling tweaks, missing interaction states, and views using locked repo tokens or the frozen Golden Page directly. For greenfield sites, Golden Page direction, major redesigns requiring heavy UI skills, and new visual direction that draws on multiple references or is led by a non-Neon session, delegate a fresh, read-only pre-build design spec to `antigravity` / `gemini-4-neon` with `role: "design"` and `isolation: "shared"`. Optional heavy UI skills load only in the design child.
+
+An optional post-build visual audit uses a separate, fresh, read-only `design` task after implementation and applicable gates pass. Audit against a fixed snapshot with no concurrent writers, using user-provided captures or explicitly authorized browser inspection. Design tasks default to `thought_level: "high"`. Use `xhigh` when supported for greenfield multi-page design systems or deep redesign briefs and audits. Both code and visual findings share one automated fix round and one incremental recheck. [UI playbook](../skills/agent-teams/references/ui-playbook.md)
+
+默认预设用三种模型承担五个角色。默认顶层会话选择 Neon High。
+
+各主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面。从零建站、Golden Page 定调、需重型 UI 技能的重大改版，以及需综合多份参考或由非 Neon 主会话负责的新视觉方向，用 `role: "design"` 和 `isolation: "shared"` 委派全新的只读 `antigravity` / `gemini-4-neon` 任务编写实施前设计规范。可选重型 UI 技能仅在设计子任务中加载。
+
+实施完成且适用门禁通过后，另建全新的只读设计任务进行可选视觉审查。审查固定快照，期间没有并行写入，画面证据限于用户提供的截图或明确授权的浏览器检查。设计任务的 `thought_level` 默认 `high`，全新多页设计系统或需深入定调／审查的重大改版在支持时用 `xhigh`。代码与视觉发现共用一轮自动修复和一轮增量复审。[UI 编排手册](../skills/agent-teams/references/ui-playbook.md)
 
 For broad repository discovery or long logs, delegate with `role: "research"` and `isolation: "shared"`. Use the Researcher target by default or Neon High for very long context.
 
@@ -38,9 +46,9 @@ For broad repository discovery or long logs, delegate with `role: "research"` an
 }
 ```
 
-For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra and Carbon as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
+For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra Max and Neon XHigh as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
 
-单线委派使用 `isolation: "shared"`。worktree 实施者需要可用的提交基线。审查使用 `role: "review"` 与 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。L 级分别异步启动 Astra 和 Carbon，提供相同的原始证据并按工具唤醒继续。
+单线委派使用 `isolation: "shared"`。worktree 实施者需要可用的提交基线。审查使用 `role: "review"` 与 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。L 级分别异步启动 Astra Max 和 Neon XHigh，提供相同的原始证据并按工具唤醒继续。
 
 Use `isolation: "shared"` for every read-only `review`, `research`, or `design` delegate inspecting uncommitted changes. Keep the parent's working tree steady while delegates read it. Worktrees start from a committed baseline.
 

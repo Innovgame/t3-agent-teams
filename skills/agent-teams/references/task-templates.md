@@ -50,7 +50,9 @@
 将假设标为待证。没有发现时写明已覆盖的边界及剩余证据缺口。
 ```
 
-## 4. 全局规格与架构审查 · Antigravity gemini-4-carbon High
+## 4. 全局规格与架构审查 · Antigravity gemini-4-neon XHigh
+
+委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。
 
 ```text
 任务
@@ -64,9 +66,9 @@
 指出能独立核实的缺口。没有发现时写明覆盖范围和剩余证据缺口。
 ```
 
-## 5. 按明确要求进行抗锚定串行复审 · Antigravity gemini-4-carbon High
+## 5. 按明确要求进行抗锚定串行复审 · Antigravity gemini-4-neon XHigh
 
-用户明确要求串行终审时启用。主会话在 Astra 完成后新建 Carbon 任务。禁止将 Astra 的报告或摘要内联到 Carbon 的 `task`。只提供 Astra 的 `childThreadId` 或仓库检出目录之外的临时报告文件路径，供 Carbon 在阶段二读取。这个路径替代当轮并行 Carbon 审查。
+仅在用户明确要求串行终审时启用。主会话在 Astra 完成后，用与第 4 节相同的 Neon XHigh 目标新建本轮全局审查任务。Astra 的审查材料以 `childThreadId` 或仓库检出目录之外的临时报告文件路径提供，供审查者在阶段二读取。
 
 ```text
 阶段一
