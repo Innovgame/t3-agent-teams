@@ -1,0 +1,31 @@
+# 更新日志
+
+本文件记录 `t3-agent-teams` 的所有重要变更。
+
+编排遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-CN/1.1.0/)，后续发行采用 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-08
+
+### Added
+
+- **多模型异构编排技能（`skills/agent-teams/SKILL.md`）**：
+  - 建立三模型五角色默认预设：主会话 `Gemini 4 Neon High` 负责编排、上下文隔离、轻量 UI 定调与仲裁；只读调研与方案思考者 `Gemini 4 Neon High / XHigh` 负责大仓库探索与复杂方案推演；纯代码原子实施者 `Codex gpt-6.2-sol High`（仅疑难底层编码升 `Max`，不使用 `XHigh`）专注编码、定向修复与门禁验证；`Codex gpt-6.2-astra Max` 与 `Gemini 4 Neon XHigh` 负责深度逻辑与跨家族全局审查。
+  - 建立五项上下文防衰减机制：三档探索/思考/实施分流（明确局部直达 Sol、陌生大仓派 Neon High、未明架构派 Neon XHigh）、代码证据锚定与 Sol 前提冲突即停护栏、原子切片与 `worktree` 并发上限（最多 3 路及本地原子提交交接契约）、实施任务确定性门禁先行、以及 S / M / L 分级审查与 P0/P1 修复收敛上限（最多 1 轮自动修复 + 1 轮增量复审）。
+  - 加入高影响方案的写码前用户确认门（破坏性改动、公共 API/数据结构变更、重型依赖或多路线架构取舍前先用 3–5 行摘要确认）。
+  - 加入两层子 Agent 防挂起与防卡死协议：非交互命令与退出边界、同错 2 次 / A–B 循环自熔断、以及不违背 T3 异步唤醒原则的单次 `t3_thread_read` 诊断 + `task_cancel` 剪枝重启 SOP。
+- **CodeGraph 默认代码分析集成**：
+  - 将轻量本地 Tree-sitter 代码图谱 `@colbymchenry/codegraph`（MIT）设为只读调研默认工具，优先使用 `codegraph_explore` MCP 与只读 CLI（`explore / node / callers / impact / affected`），强制回报上下游影响半径，未索引或不可用时优雅降级。
+  - 非纯只读开发任务派发调研前，支持主会话自动在项目根目录执行 `codegraph init` 并将 `.codegraph/` 写入 `git rev-parse --git-path info/exclude` 本地排除文件，不污染 `git status` 与团队 `.gitignore`；支持大改后通过 `codegraph sync` 刷新索引。
+- **按需参考手册与模型预设**：
+  - 新增 `skills/agent-teams/references/task-templates.md`，提供调研思考、原子实施、逻辑深审、全局审查、抗锚定串行复审、定向 P0/P1 修复 6 套模板及主会话仲裁与卡死处置细则。
+  - 新增 `skills/agent-teams/references/ui-playbook.md`，提供 Golden Page First 流程、两阶段无状态 UI 设计/审计隔离机制（重型 UI 技能仅在设计子任务内按需加载）、聊天贴图与本地路径分流规范、验收清单及 11 个 UI 参考资源索引。
+  - 新增 `presets/gemini-gpt-default.md` 与 `presets/custom-models.md` 中英双语模型预设与替换指南。
+- **跨平台安全安装器与双语开源文档**：
+  - 新增 `scripts/install.ps1`（Windows PowerShell 5.1 / 7）与 `scripts/install.sh`（macOS / Linux），默认自动配置 CodeGraph（支持 `-SkipCodeGraph` / `--skip-codegraph` 跳过）、支持 `-DryRun` / `--dry-run` 全量冲突预检、支持自定义目标路径与 `t3-antigravity` 自动发现。
+  - Windows 安装器默认采用 `-Mode Auto`（`gemini` 与 `t3-antigravity` 自动使用真实目录 Copy 以避开 Antigravity 跳过 Junction 限制，`claude` / `codex` / `agents` 使用 Junction，同一物理目录合并时 Copy 优先），并将 `-Force` / `--force` 备份存放至目标父目录外的同级 `<parent>-backup/` 目录，避免重复扫描 `SKILL.md`。
+  - 新增中英双语 `README.md`、`README.zh-CN.md`、`.gitattributes`（锁定 `*.sh` 为 LF）、`.gitignore` 与 MIT `LICENSE`。
+
+[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Innovgame/t3-agent-teams/releases/tag/v1.0.0

@@ -28,9 +28,8 @@ Neon 默认负责编排和 UI 定调，Neon 与 Claude 主会话按原子实施�
 
 - 每个线程首次调用 `delegate_task` 前先调用一次 `orchestrator_capabilities`。核对 provider、model 和对应选项。若目标不可用，告知用户，按其已授权的模型或当前会话可直接完成的范围推进。
 - 用 T3 Code 的 `delegate_task` 委派，禁止使用 Antigravity 的 `invoke_subagent` 或 `swarm`。每次审查、复查或定向修复都新建一次 `delegate_task`，禁止用 `t3_thread_send` 续接旧工作线程。
-- 使用异步委派，按工具返回的唤醒流程继续。禁止轮询 `task_status` 或用 `sleep` 等待。并行盲审时先发出两个独立任务，随后按唤醒流程收集两份结果。
+- **异步唤醒与卡死诊断（不主动轮询）。** 使用异步委派并按工具返回唤醒继续，禁止轮询 `task_status` 或用 `sleep`、定时器监控；并行盲审时先发出两个独立任务再按唤醒收集结果。仅在用户提示卡住或明显超时时，主会话用单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断：仍在推进则如实回报并继续等；确认停滞在 `Provider retry`、反复调用工具无进展或任务发散时，立即用 `task_cancel` 结束旧任务（禁用 `t3_thread_interrupt` 和 `t3_thread_send`），压缩失败原因并收紧范围后新建 `delegate_task`。
 - **子任务防挂起与自熔断。** 在每份简报中要求命令非交互且有退出边界（如 `git --no-pager`，禁止无超时的阻塞式 watch/dev server）。同一命令或同类门禁连续失败 **2 次**，或陷入 A-B 来回修改时，立即停手并回报已尝试方案、精确报错、根因假设及需主会话决策项。
-- **卡死诊断与剪枝重启（不主动轮询）。** 平时按异步唤醒推进，禁止轮询 `task_status` 或用 `sleep`、定时器监控。仅在用户提示卡住或明显超时时，主会话用单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断。仍在推进则如实回报并继续等唤醒。确认停滞在 `Provider retry`、反复调用工具无进展或任务发散时，立即用 `task_cancel` 结束旧任务，禁用 `t3_thread_interrupt` 和 `t3_thread_send`，压缩失败原因并收紧范围后新建 `delegate_task`。
 - 设置 `delegate_task` 的 `role`。实施和定向修复用 `implementation`，审查和复审用 `review`，只读 UI 顾问用 `design`，只读调研与方案思考用 `research`。
 - 子 Agent 不继承父会话对话。`task` 必须自包含，按角色提供所需证据或精确引用。审查者、调研者和 UI 顾问的任务明确要求只读。委派时按阶段选用 [任务与审查模板](./references/task-templates.md)。
 - 任何读取未提交工作树改动的只读审查者、调研者或 UI 顾问都必须用 `isolation: "shared"`。主会话在读取期间保持工作树不变。`worktree` 从提交基线创建，无法读取这些未提交改动。
@@ -41,10 +40,10 @@ Neon 默认负责编排和 UI 定调，Neon 与 Claude 主会话按原子实施�
 1. **探索、思考与实施分开。** 按需求清晰度和调研范围选择路径。
    - **明确且局部。** Neon High 主会话直接写简报交给 Sol High。
    - **陌生大仓库或长日志。** 新建只读 `role: "research"`、`isolation: "shared"` 任务，目标 `antigravity` / `gemini-4-neon`，用 `thought_level: "high"` 梳理文件地图、根因或扩展点与影响半径。主会话据此写简报交给 Sol High。
-   - **需求未明、复杂架构权衡或跨模块深层根因。** 同样新建只读共享调研任务，档位用 `thought_level: "xhigh"`，厘清方案与接口边界。主会话确认后才派发实施切片，并将相关下游调用方纳入简报。
-   - **CodeGraph 优先。** 非纯只读开发任务派发调研前，若根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，主会话先在根目录执行 `codegraph init`，再将 `.codegraph/` 追加至 `git rev-parse --git-path info/exclude` 所指的本地排除文件（非 Git 仓库或已忽略时跳过追加）。已索引时优先用 MCP `codegraph_explore`，也可用只读 CLI `codegraph explore / node / callers / impact / affected`。工具不可用或未索引时，定向检索并读取文件。
+   - **需求未明、复杂架构权衡或跨模块深层根因。** 同样新建只读共享调研任务，档位用 `thought_level: "xhigh"`，厘清方案与接口边界。若涉及破坏性改动、公共 API/数据结构变更、引入新重型依赖或多条架构路线取舍，派发实施前先用 3–5 行核心结论向用户确认方向；单一清晰路径由主会话确认后直接派发实施切片，并将相关下游调用方纳入简报。
+   - **CodeGraph 优先。** 非纯只读开发任务派发调研前，若根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，主会话先在根目录执行 `codegraph init`，再将 `.codegraph/` 追加至 `git rev-parse --git-path info/exclude` 所指的本地排除文件（非 Git 仓库或已忽略时跳过追加）。已索引时优先用 MCP `codegraph_explore`，也可用只读 CLI `codegraph explore / node / callers / impact / affected`（大改后纯 CLI 查询遇旧索引可先跑 `codegraph sync`）。工具不可用或未索引时，定向检索并读取文件。
    - **代码证据。** 调研和方案中的每个符号、接口及依赖必须引用实际读过的 `file:line` 或已核实的 CodeGraph 输出。未核实的假设标为 `待证`，附下一步取证位置，禁止作为既定事实传给实施者。
-2. **原子切片与限流。** 大任务必须拆成独立可验收的切片。按上述档位委派，每个任务只给压缩简报、精确读写文件清单、硬约束和验证命令。互不冲突的独立模块用 `isolation: "worktree"` 并发派给 2–3 个实施者，上限 3 个。单线或存在依赖的改动按顺序用 `shared`。worktree 从提交基线创建，未提交内容不会带入。所需基线缺失时先串行处理依赖。
+2. **原子切片与限流。** 大任务必须拆成独立可验收的切片。按上述档位委派，每个任务只给压缩简报、精确读写文件清单、硬约束和验证命令。互不冲突的独立模块用 `isolation: "worktree"` 并发派给 2–3 个实施者，上限 3 个；`worktree` 实施者跑通门禁后须在各自 worktree 生成本地原子提交并回报分支与 commit SHA（禁止 push），主会话按依赖顺序合回主工作区（小冲突直接解、大冲突单线串行收口）。单线或存在依赖的改动按顺序用 `shared`。worktree 从提交基线创建，未提交内容不会带入，所需基线缺失时先串行处理依赖。
    - **简报前提冲突立即停手。** 若源码或编译、类型检查报错与简报前提冲突，Sol 必须立即停手，向主会话回报冲突前提与具体源码行号或诊断。禁止猜测或绕过冲突，此规则在首次发现冲突时触发。
 3. **实施任务先跑确定性门禁。** 每个实施者交付完成前，须跑通项目适用的 `build`、`typecheck`、`lint` 和 `test`（前提冲突或阻塞回报不受此限，可在首次失败时立即返回）。主会话集成获准的改动，重新验证组合结果。已集成改动的门禁通过后才启动审查 Agent。单独的只读审查继续审阅原快照，并将已有构建或其他门禁失败随发现一并回报。
 4. **分级审查。** 根据下表路由。每个审查者只接收规格或验收标准、同一份原始 `git diff` 及改动文件。提供可定位的基线和待审快照，覆盖已暂存、未暂存及纳入交付的新文件。盲审期间不传实施日志，也不共享另一位审查者的结论。
