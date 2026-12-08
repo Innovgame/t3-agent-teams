@@ -11,7 +11,7 @@ The bundled skill prompts use compact Chinese. Summaries and task outputs follow
 ```mermaid
 flowchart LR
     A["Request and repository context"] --> B["Neon lead: scope and Task Briefs"]
-    B --> C["Sol: implement and verify each slice"]
+    B --> C["Sol implements and verifies slices (High by default, Max for hard cases)"]
     C --> D["Integrate and run deterministic checks"]
     D --> E["S: lead checks the diff"]
     D --> F["M: Astra Max"]
@@ -28,18 +28,18 @@ The preset assigns three models to five roles.
 | Role | Provider | Model and effort | Responsibility |
 | --- | --- | --- | --- |
 | Orchestrator, context firewall, UI direction, and arbiter | `antigravity` | `gemini-4-neon` · `high` | Distill chat, research findings, and image references into Task Briefs. Set UI direction, integrate changes, and verify review findings. |
-| Atomic Builder | `codex` | `gpt-6.2-sol` · `max` | Implement one bounded change from an exact file list, hard constraints, and verification commands. Run applicable gates before returning. |
-| Researcher | `codex` | `gpt-6.2-sol` · `high` | Investigate broad repository questions or long logs and return a file map with evidence. Use Neon High for very long context. |
+| Atomic Builder | `codex` | `gpt-6.2-sol` · `high` by default, `max` for hard cases | Implement one bounded change from an exact file list, hard constraints, and verification commands. Run applicable gates before returning. |
+| Researcher | `codex` | `gpt-6.2-sol` · `high` | Investigate broad repository questions or long logs and return a file map, evidence, and blast radius. Use Neon High for very long context. |
 | Deep Logic Reviewer | `codex` | `gpt-6.2-astra` · `max` | Read the spec, diff, and touched files with fresh context. Find logic defects, edge cases, state races, security or performance issues, and test gaps. |
 | Cross-Family Global Reviewer | `antigravity` | `gemini-4-neon` · `xhigh` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
 
-Claude lead sessions delegate implementation to Sol Max. Codex lead sessions can implement single-track changes and delegate independent modules to Sol Max worktrees.
+Claude lead sessions delegate implementation using the Atomic Builder preset. Codex lead sessions can implement single-track changes directly and use the same preset to delegate independent modules to worktrees.
 
 Any lead handles styling tweaks, missing interaction states, and views that use locked repo tokens or the frozen Golden Page directly. Fresh, read-only Neon tasks on the shared worktree set direction for greenfield sites, Golden Pages, major redesigns, new visual direction, or tasks needing heavy UI skills (loaded only in the child), with a separate optional audit after gates when child-readable captures or explicit browser authorization are available. [UI playbook](skills/agent-teams/references/ui-playbook.md)
 
 ## Five ways to prevent context rot
 
-1. **Separate exploration from implementation.** The lead handles quick lookups across one or two files. Delegate broad repository exploration or long-log investigation to a read-only researcher who returns a short file map with evidence.
+1. **Separate exploration from implementation.** The lead handles quick lookups across one or two files. Delegate broad repository exploration or long-log investigation to a read-only researcher. When the project is indexed, the researcher uses CodeGraph (`@colbymchenry/codegraph`, MIT), a lightweight local Tree-sitter index. Prioritize the single `codegraph_explore` MCP tool and also use indexed read-only CLI queries (`codegraph explore / node / callers / impact / affected`) for symbol source, call paths, and blast-radius mapping. The researcher reports the file map, evidence, callers, callees, and affected files. If CodeGraph is unavailable or the project is unindexed, use targeted searches and file reads.
 2. **Slice independent changes.** Give each builder one verifiable outcome and owned files. Fan out two or three independent slices to `worktree` workers when they share a usable committed base. Run dependent changes in sequence. Cap concurrent build lanes at three.
 3. **Run deterministic gates before implementation review.** Run the project's applicable build, typecheck, lint, and test commands in each slice, then verify the integrated change. Start implementation review after those checks pass. Standalone reviews report existing gate failures alongside findings.
 4. **Match review depth to risk.** Use the S/M/L routing below. Give fresh reviewers the acceptance criteria, raw diff, and touched files. Keep implementation logs and peer findings out of blind reviews.
@@ -52,6 +52,8 @@ Any lead handles styling tweaks, missing interaction states, and views that use 
 | **S** | Single-file trivial fix or localized tweak | The lead verifies the diff and gate results directly. |
 | **M** | Normal feature, multi-file change, or medium bug fix | One fresh, read-only Astra Max review, followed by lead triage. |
 | **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Run independent blind reviews with Astra Max and Neon XHigh in parallel. The lead deduplicates and verifies findings. |
+
+S/M/L governs review depth. For implementation slices and targeted P0/P1 fixes, the Atomic Builder defaults to `reasoningEffort: "high"`. Use `"max"` only for genuinely difficult work, such as concurrency or distributed races, complex low-level algorithms, or a difficult issue that `high` failed to resolve. Never use `xhigh` for `gpt-6.2-sol`.
 
 When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, the fresh Neon XHigh reviewer examines the raw diff and spec independently before checking each Astra finding and listing additional gaps. See the [task and review templates](skills/agent-teams/references/task-templates.md).
 
@@ -67,6 +69,7 @@ pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
 ./scripts/install.ps1 -Targets codex -Mode Copy -Force
 ./scripts/install.ps1 -Targets t3-antigravity -DryRun
 ./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams'
+./scripts/install.ps1 -SkipCodeGraph
 ```
 
 **macOS and Linux**
@@ -77,7 +80,10 @@ bash scripts/install.sh --targets codex,agents
 bash scripts/install.sh --targets codex --mode copy --force
 bash scripts/install.sh --targets t3-antigravity --dry-run
 bash scripts/install.sh --dest "$HOME/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams"
+bash scripts/install.sh --skip-codegraph
 ```
+
+Both installers set up CodeGraph by default after installing the skill. If `codegraph` is missing on PATH, they install `@colbymchenry/codegraph` globally using npm. The `gemini`, `claude`, and `codex` targets register CodeGraph with the corresponding standalone CLIs. The `t3-antigravity` target registers it with standalone Antigravity. For a skill-only install, use `-SkipCodeGraph` or `--skip-codegraph`.
 
 Use `-Source` in PowerShell or `--source` in Bash to install another skill directory containing `SKILL.md`.
 
@@ -91,7 +97,15 @@ Pass full skill destination paths as a PowerShell `-Destination` array or with o
 | `agents` | `~/.agents/skills/agent-teams` |
 | `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
 
-Link mode creates a junction on Windows and a symlink on macOS and Linux. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source succeeds without changes. Use copy mode for a standalone snapshot. An existing directory or different link requires explicit force, which moves it to a timestamped `<destination>.bak.*` sibling before replacement. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
+Link mode creates a junction on Windows and a symlink on macOS and Linux. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source reuses the skill links. Use copy mode for a standalone snapshot. An existing directory or different link requires explicit force, which moves it to a timestamped `<destination>.bak.*` sibling before replacement. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
+
+For T3 Code, register the server in T3 MCP settings or with `t3_mcp_server_update`. Set the command to `codegraph` and the arguments to `serve --mcp --no-telemetry`. With npm on Windows, you can use `node` as the command. Prepend the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under the directory returned by `npm prefix -g` to those arguments.
+
+Add `.codegraph/` to each project's `.gitignore` and build the index from the project root.
+
+```bash
+codegraph init
+```
 
 Open a top-level T3 Code project or Scratch session and invoke `agent-teams` if you want to select it explicitly. Skill discovery can also activate it for development and review that need this workflow.
 

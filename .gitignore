@@ -13,3 +13,6 @@ Desktop.ini
 # Installer backups
 *.bak
 *.bak.*
+
+# Local code index
+.codegraph/

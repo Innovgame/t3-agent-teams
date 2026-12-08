@@ -4,9 +4,10 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage: bash scripts/install.sh [--source PATH] [--targets TARGETS] [--dest PATH]...
-                               [--mode link|copy] [--force] [--dry-run]
+                               [--mode link|copy] [--force] [--dry-run] [--skip-codegraph]
 TARGETS is a comma-separated list of gemini, claude, codex, agents, and t3-antigravity.
 Without --targets or --dest, the default targets are gemini, claude, codex, and agents.
+Use --skip-codegraph to install only the skill.
 USAGE
 }
 
@@ -169,13 +170,85 @@ install_target() (
     fi
 )
 
+setup_codegraph() {
+    local target target_id target_csv= codegraph_path npm_path npm_prefix
+    local codegraph_directory windows_directory registration_status
+    for target in "$@"; do
+        case $target in
+            claude|codex|gemini) target_id=$target ;;
+            t3-antigravity) target_id=antigravity ;;
+            *) continue ;;
+        esac
+        if [[ ",$target_csv," != *",$target_id,"* ]]; then
+            target_csv=${target_csv:+$target_csv,}$target_id
+        fi
+    done
+
+    codegraph_path=$(type -P codegraph) || codegraph_path=
+    if (( ! dry_run )); then
+        printf 'Skill installation succeeded.\n'
+    fi
+    if [[ -z $codegraph_path ]]; then
+        npm_path=$(type -P npm) ||
+            fail 'CodeGraph setup requires npm. Install Node.js with npm or rerun with --skip-codegraph.'
+    fi
+    if (( dry_run )); then
+        if [[ -n $codegraph_path ]]; then
+            printf 'DRY RUN  CodeGraph is already on PATH.\n'
+        else
+            printf "DRY RUN  Run 'npm install -g @colbymchenry/codegraph'.\n"
+        fi
+        if [[ -n $target_csv ]]; then
+            printf "DRY RUN  Run 'codegraph install --target %s --location global --yes'.\n" "$target_csv"
+        else
+            printf 'DRY RUN  No named targets selected for CodeGraph registration.\n'
+        fi
+    else
+        if [[ -z $codegraph_path ]]; then
+            "$npm_path" install -g @colbymchenry/codegraph ||
+                fail 'CodeGraph npm install failed. Check the npm output or rerun with --skip-codegraph.'
+            if ! codegraph_path=$(type -P codegraph); then
+                npm_prefix=$("$npm_path" prefix -g) ||
+                    fail 'Cannot resolve the npm global prefix. Check npm or rerun with --skip-codegraph.'
+                npm_prefix=${npm_prefix%$'\r'}
+                # Git Bash may receive a Windows path from npm.
+                if [[ -n $npm_prefix ]] && command -v cygpath >/dev/null 2>&1; then
+                    npm_prefix=$(cygpath -u -- "$npm_prefix") || npm_prefix=
+                fi
+                [[ $npm_prefix == /* ]] ||
+                    fail 'Cannot resolve the npm global prefix. Check npm or rerun with --skip-codegraph.'
+                codegraph_path=$(PATH="$npm_prefix/bin:$npm_prefix" type -P codegraph) ||
+                    fail 'Cannot find CodeGraph after installation. Check the npm global bin directory or rerun with --skip-codegraph.'
+                codegraph_directory=${codegraph_path%/*}
+                printf "CodeGraph resolved to '%s'. Add '%s' to PATH for shell 'codegraph init' and T3 Code MCP launch.\n" \
+                    "$codegraph_path" "$codegraph_directory"
+                if command -v cygpath >/dev/null 2>&1 &&
+                    windows_directory=$(cygpath -w -- "$codegraph_directory"); then
+                    printf "For T3 Code on Windows, add '%s' to Windows PATH.\n" "$windows_directory"
+                fi
+            fi
+        fi
+        if [[ -n $target_csv ]]; then
+            "$codegraph_path" install --target "$target_csv" --location global --yes || {
+                registration_status=$?
+                [[ $codegraph_path == /* ]] || codegraph_path="$PWD/$codegraph_path"
+                fail "$(printf 'CodeGraph agent registration failed (exit %d). Skill installation already succeeded.\nRetry CodeGraph registration with this command.\n%q install --target %s --location global --yes' \
+                    "$registration_status" "$codegraph_path" "$target_csv")"
+            }
+        fi
+    fi
+    printf '%s\n' 'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project.'
+}
+
 script_directory=$(physical_directory "$(dirname -- "${BASH_SOURCE[0]}")")
 source_path="$script_directory/../skills/agent-teams"
 target_list=
+targets=()
 requested_paths=()
 mode=link
 force=0
 dry_run=0
+skip_codegraph=0
 
 while (( $# > 0 )); do
     case $1 in
@@ -191,6 +264,7 @@ while (( $# > 0 )); do
             ;;
         --force) force=1; shift ;;
         --dry-run) dry_run=1; shift ;;
+        --skip-codegraph) skip_codegraph=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Unknown argument '$1'. See --help." ;;
     esac
@@ -315,3 +389,7 @@ for index in "${!destinations[@]}"; do
         install_target "$destination"
     fi
 done
+
+if (( ! skip_codegraph )); then
+    setup_codegraph "${targets[@]:-}"
+fi

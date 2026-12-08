@@ -9,7 +9,7 @@
 ```mermaid
 flowchart LR
     A["需求与仓库上下文"] --> B["Neon 主会话划定范围并写简报"]
-    B --> C["Sol 分片实施并验证"]
+    B --> C["Sol 分片实施并验证（默认 High，疑难用 Max）"]
     C --> D["集成并运行确定性门禁"]
     D --> E["S 级由主会话复核"]
     D --> F["M 级由 Astra Max 审查"]
@@ -26,18 +26,18 @@ flowchart LR
 | 角色 | Provider | 模型与档位 | 职责 |
 | --- | --- | --- | --- |
 | 主编排、上下文隔离、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` · `high` | 将对话、探索结论和参考图压缩成任务简报。负责 UI 定调、集成改动和核实审查发现。 |
-| 原子实施者 | `codex` | `gpt-6.2-sol` · `max` | 根据精确文件清单、硬约束和验证命令完成一项边界明确的改动，回报前跑通适用门禁。 |
-| 只读探索者 | `codex` | `gpt-6.2-sol` · `high` | 调查大范围仓库问题或长日志，回报文件地图和证据。需要超长上下文时用 Neon High。 |
+| 原子实施者 | `codex` | `gpt-6.2-sol` · 默认 `high`，疑难用 `max` | 根据精确文件清单、硬约束和验证命令完成一项边界明确的改动，回报前跑通适用门禁。 |
+| 只读探索者 | `codex` | `gpt-6.2-sol` · `high` | 调查大范围仓库问题或长日志，回报文件地图、证据和影响半径。需要超长上下文时用 Neon High。 |
 | 深度逻辑审查者 | `codex` | `gpt-6.2-astra` · `max` | 在全新上下文中读取规格、diff 与改动文件，检查逻辑缺陷、边界条件、状态竞态、安全、性能和测试缺口。 |
 | 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` · `xhigh` | 独立核查需求覆盖、模块间契约、架构一致性、过度设计以及 UI 或文档偏离。 |
 
-Claude 顶层会话将实现交给 Sol Max。Codex 顶层会话可直接完成单线实现，并可用 Sol Max worktree 并行处理独立模块。
+Claude 主会话按原子实施者预设委派。Codex 主会话可直接完成单线实施，也可按同一预设委派独立模块，在 worktree 中并行处理。
 
 各主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或定稿 Golden Page 的页面。从零建站、Golden Page 定调、重大改版以及需确立新视觉方向或加载重型 UI 技能的任务交给全新的 Neon 只读设计任务，使用共享工作树，重型 UI 技能仅在子任务中按需加载；门禁通过后，具备子任务可读截图或明确浏览器授权时可另建视觉审查任务。[UI 编排手册](skills/agent-teams/references/ui-playbook.md)
 
 ## 五项上下文防衰减机制
 
-1. **探索与实施分开。** 一两份文件的快速查阅由主会话处理。大范围仓库探索或长日志调查交给只读探索者，回报精简的文件地图和证据。
+1. **探索与实施分开。** 一两份文件的快速查阅由主会话处理。大范围仓库探索或长日志调查交给只读探索者。仓库已索引时，探索者默认用轻量的本地 Tree-sitter 索引 CodeGraph（`@colbymchenry/codegraph`，MIT）。优先调用单一 MCP 工具 `codegraph_explore`，也可用基于索引的只读 CLI 查询（`codegraph explore / node / callers / impact / affected`），定位符号源码、调用路径和影响半径。探索者回报文件地图、证据、调用方、被调用方和受影响文件。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
 2. **按独立改动切片。** 每个实施者接收一个可验证的结果和明确负责的文件。共享可用提交基线的独立切片可分给两个或三个 `worktree` 子任务，有依赖的改动按顺序实施。并行实施上限为三个。
 3. **实施任务的确定性门禁先行。** 每个切片运行适用的构建、类型检查、lint 和测试，集成后再验证组合结果。门禁通过后启动实施审查。单独的审查将已有门禁失败和发现一并回报。
 4. **按风险分级审查。** 依照下表走 S、M 或 L 级。全新审查者读取验收标准、原始 diff 与改动文件。盲审期间保持实施日志和同行审查结论隔离。
@@ -50,6 +50,8 @@ Claude 顶层会话将实现交给 Sol Max。Codex 顶层会话可直接完成�
 | **S** | 单文件小修或微小局部调整 | 主会话直接核对 diff 与门禁结果。 |
 | **M** | 常规功能、多文件改动或中等缺陷修复 | 由全新的 Astra Max 做一次只读审查，主会话核实分级。 |
 | **L** | 核心架构、复杂重构、安全敏感改动、大型多模块交付或用户要求全面审查 | Astra Max 与 Neon XHigh 各自独立并行盲审，由主会话去重和核实。 |
+
+S/M/L 决定审查深度。实施切片和定向 P0/P1 修复默认用 `reasoningEffort: "high"`。仅在遇到复杂并发或分布式竞态、复杂底层算法，或用 `high` 未能解决的疑难问题时，才升至 `"max"`。`gpt-6.2-sol` 不使用 `xhigh`。
 
 两位审查者指出同一 P0/P1 缺陷时，主会话将其视为高置信发现。单方有具体证据时，核实所述行为后定级。过滤纯主观偏好。用户明确要求串行终审时，全新的 Neon XHigh 审查者先独立检查原始 diff 和规格，再逐条核验 Astra 的发现，并单列独立发现。见 [任务与审查模板](skills/agent-teams/references/task-templates.md)。
 
@@ -65,6 +67,7 @@ pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
 ./scripts/install.ps1 -Targets codex -Mode Copy -Force
 ./scripts/install.ps1 -Targets t3-antigravity -DryRun
 ./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams'
+./scripts/install.ps1 -SkipCodeGraph
 ```
 
 **macOS 和 Linux**
@@ -75,7 +78,10 @@ bash scripts/install.sh --targets codex,agents
 bash scripts/install.sh --targets codex --mode copy --force
 bash scripts/install.sh --targets t3-antigravity --dry-run
 bash scripts/install.sh --dest "$HOME/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams"
+bash scripts/install.sh --skip-codegraph
 ```
+
+两个安装器默认在技能安装完成后配置 CodeGraph。PATH 中找不到 `codegraph` 时，用 npm 全局安装 `@colbymchenry/codegraph`。`gemini`、`claude` 和 `codex` 目标会为对应的独立 CLI 注册 CodeGraph。`t3-antigravity` 目标会为独立运行的 Antigravity 注册。只安装技能时，使用 `-SkipCodeGraph` 或 `--skip-codegraph`。
 
 可用 PowerShell 的 `-Source` 或 Bash 的 `--source` 选择其他含 `SKILL.md` 的技能源目录。
 
@@ -89,7 +95,15 @@ bash scripts/install.sh --dest "$HOME/.t3/userdata/providers/antigravity/PROVIDE
 | `agents` | `~/.agents/skills/agent-teams` |
 | `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
 
-链接模式在 Windows 上创建目录联接，在 macOS 和 Linux 上创建符号链接。保持检出目录的位置，链接即可持续生效。链接已指向同一解析后源目录时，重跑会直接成功。需要独立副本时可选复制模式。已有目录或其他链接需要显式指定强制替换，原路径会先移到同级的带时间戳 `<destination>.bak.*`。任一目标被阻塞时，预演和正式安装都会先回报冲突并以非零状态退出。若 `mv` 不支持 `-T`，Bash 安装器使用 Perl 按指定路径重命名。[PowerShell 安装器](scripts/install.ps1)、[Bash 安装器](scripts/install.sh)
+链接模式在 Windows 上创建目录联接，在 macOS 和 Linux 上创建符号链接。保持检出目录的位置，链接即可持续生效。链接已指向同一解析后源目录时，重跑会复用已有的技能链接。需要独立副本时可选复制模式。已有目录或其他链接需要显式指定强制替换，原路径会先移到同级的带时间戳 `<destination>.bak.*`。任一目标被阻塞时，预演和正式安装都会先回报冲突并以非零状态退出。若 `mv` 不支持 `-T`，Bash 安装器使用 Perl 按指定路径重命名。[PowerShell 安装器](scripts/install.ps1)、[Bash 安装器](scripts/install.sh)
+
+在 T3 Code 中，通过 MCP 设置或 `t3_mcp_server_update` 注册服务。命令填 `codegraph`，参数填 `serve --mcp --no-telemetry`。Windows 上通过 npm 安装后，也可用 `node` 作为命令。将 `npm prefix -g` 返回目录下的 `node_modules/@colbymchenry/codegraph/npm-shim.js` 绝对路径放在参数首位。
+
+将 `.codegraph/` 加入各项目的 `.gitignore`，然后在项目根目录构建索引。
+
+```bash
+codegraph init
+```
 
 在 T3 Code 顶层项目或 Scratch 会话中，可显式选择 `agent-teams`，符合条件的开发和审查任务也可通过技能发现自动启用。
 

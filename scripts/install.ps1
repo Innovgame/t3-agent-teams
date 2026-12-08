@@ -8,7 +8,8 @@ param(
     [string]$Mode = 'Link',
     [switch]$Force,
     [switch]$DryRun,
-    [string[]]$Destination
+    [string[]]$Destination,
+    [switch]$SkipCodeGraph
 )
 
 Set-StrictMode -Version Latest
@@ -111,6 +112,70 @@ function Get-T3Destinations {
     foreach ($config in $configs) { Join-Path $config 'skills/agent-teams' }
 }
 
+function Find-ToolPath([string]$Name) {
+    $command = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -eq $command) {
+        $command = Get-Command -Name $Name -CommandType ExternalScript -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $command) { $command.Source }
+}
+
+function Install-CodeGraph([string]$TargetCsv) {
+    $codeGraph = Find-ToolPath 'codegraph'
+    if (-not $DryRun) { 'Skill installation succeeded.' }
+    if (-not $codeGraph) {
+        $npm = Find-ToolPath 'npm'
+        if (-not $npm) {
+            throw 'CodeGraph setup requires npm. Install Node.js with npm or rerun with -SkipCodeGraph.'
+        }
+    }
+    if ($DryRun) {
+        if ($codeGraph) { 'DRY RUN  CodeGraph is already on PATH.' }
+        else { "DRY RUN  Run 'npm install -g @colbymchenry/codegraph'." }
+        if ($TargetCsv) { "DRY RUN  Run 'codegraph install --target $TargetCsv --location global --yes'." }
+        else { 'DRY RUN  No named targets selected for CodeGraph registration.' }
+    }
+    else {
+        # Handle native exit codes explicitly on both Windows PowerShell and PowerShell 7.
+        $PSNativeCommandUseErrorActionPreference = $false
+        if (-not $codeGraph) {
+            & $npm install -g '@colbymchenry/codegraph'
+            if ($LASTEXITCODE -ne 0) {
+                throw "CodeGraph npm install failed (exit $LASTEXITCODE). Check the npm output or rerun with -SkipCodeGraph."
+            }
+            $codeGraph = Find-ToolPath 'codegraph'
+            if (-not $codeGraph) {
+                $npmPrefix = & $npm prefix -g
+                if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($npmPrefix)) {
+                    throw 'Cannot resolve the npm global prefix. Check npm or rerun with -SkipCodeGraph.'
+                }
+                foreach ($shim in @('codegraph.cmd', 'codegraph.ps1', 'bin/codegraph')) {
+                    $candidate = Join-Path $npmPrefix $shim
+                    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                        $codeGraph = $candidate
+                        break
+                    }
+                }
+                if (-not $codeGraph) {
+                    throw 'Cannot find CodeGraph after installation. Check the npm global bin directory or rerun with -SkipCodeGraph.'
+                }
+                $codeGraphDirectory = Split-Path -LiteralPath $codeGraph
+                "CodeGraph resolved to '$codeGraph'. Add '$codeGraphDirectory' to PATH for shell 'codegraph init' and T3 Code MCP launch."
+            }
+        }
+        if ($TargetCsv) {
+            & $codeGraph install --target $TargetCsv --location global --yes
+            if ($LASTEXITCODE -ne 0) {
+                $retryPath = $codeGraph.Replace("'", "''")
+                'Retry CodeGraph registration with this command.'
+                "& '$retryPath' install --target $TargetCsv --location global --yes"
+                throw "CodeGraph agent registration failed (exit $LASTEXITCODE). Skill installation already succeeded."
+            }
+        }
+    }
+    'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project.'
+}
+
 if (-not $PSBoundParameters.ContainsKey('Source')) {
     $Source = Join-Path $PSScriptRoot '../skills/agent-teams'
 }
@@ -131,11 +196,13 @@ $skillRoots = @{
     codex = '.codex/skills'
     agents = '.agents/skills'
 }
+$namedTargets = [Collections.Generic.List[string]]::new()
 $requestedPaths = @(
     if ($null -ne $Destination) { $Destination }
     if ($PSBoundParameters.ContainsKey('Targets') -or -not $PSBoundParameters.ContainsKey('Destination')) {
         foreach ($targetName in ($Targets -split ',')) {
             $targetName = $targetName.Trim().ToLowerInvariant()
+            $namedTargets.Add($targetName)
             if ($targetName -eq 't3-antigravity') {
                 Get-T3Destinations
             }
@@ -266,4 +333,12 @@ foreach ($plan in $plans) {
         }
         [IO.Directory]::Delete($stagingPath, $true)
     }
+}
+
+if (-not $SkipCodeGraph) {
+    $codeGraphTargets = switch ($namedTargets) {
+        { $_ -in @('claude', 'codex', 'gemini') } { $_ }
+        't3-antigravity' { 'antigravity' }
+    }
+    Install-CodeGraph (($codeGraphTargets | Select-Object -Unique) -join ',')
 }

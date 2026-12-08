@@ -9,7 +9,7 @@ Use these exact `target` values with T3 Code `delegate_task`. Query `orchestrato
 | Role / 角色 | Provider instance | Model | Options |
 | --- | --- | --- | --- |
 | Orchestrator and arbiter / 主编排与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` |
-| Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"max"}` |
+| Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` (default / 默认) |
 | Researcher / 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` |
 | Logic Reviewer / 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` |
 | Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` |
@@ -40,11 +40,15 @@ For broad repository discovery or long logs, delegate with `role: "research"` an
   "target": {
     "providerInstanceId": "codex",
     "model": "gpt-6.2-sol",
-    "options": { "reasoningEffort": "max" }
+    "options": { "reasoningEffort": "high" }
   },
   "task": "<compressed brief, exact paths, hard constraints, gate commands>"
 }
 ```
+
+Use `reasoningEffort: "high"` for routine slices and targeted P0/P1 fixes by default. Escalate to `"max"` only for genuinely difficult work, such as concurrency or distributed races, complex low-level algorithms, or a difficult issue that `high` failed to resolve. Never use `xhigh` for the Atomic Builder in this preset.
+
+常规切片和定向 P0/P1 修复默认使用 `reasoningEffort: "high"`。仅在遇到复杂并发或分布式竞态、复杂底层算法，或用 `high` 未能解决的疑难问题时升至 `"max"`。本预设的原子实施者禁止使用 `xhigh`。
 
 For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra Max and Neon XHigh as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
 

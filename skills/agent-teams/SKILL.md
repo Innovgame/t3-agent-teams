@@ -3,8 +3,8 @@ name: agent-teams
 description: >-
   Use for top-level T3 Code project or Scratch development, debugging,
   refactors, UI work, and substantial code reviews. Keeps context short with
-  Gemini 4 Neon High orchestration, Sol Max implementation, and S/M/L review
-  routing up to parallel blind review by Astra Max and Neon XHigh. Skip simple
+  Gemini 4 Neon High orchestration, Sol High implementation (Max for hard slices),
+  and S/M/L review up to parallel blind review by Astra Max and Neon XHigh. Skip simple
   Q&A, quick read-only lookups, trivial one-line changes, and delegated children.
 ---
 
@@ -19,12 +19,12 @@ description: >-
 | 角色 | `target.providerInstanceId` | `target.model` | `target.options` | 职责 |
 | --- | --- | --- | --- | --- |
 | 主编排、上下文隔离、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` | 汇总对话、探索结论和参考图，提炼验收标准和任务简报，集成改动并核实审查发现。 |
-| 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"max"}` | 按精确文件清单实施一个切片，运行适用门禁并提供结果。 |
-| 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` | 调查大仓库或长日志，回报文件地图和最小证据。 |
+| 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}`（默认） | 按精确文件清单实施一个切片，运行适用门禁并提供结果。 |
+| 只读探索者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` | 调查大仓库或长日志，回报文件地图、最小证据和影响半径。 |
 | 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` | 全新上下文、只读。检查逻辑正确性、边界条件、状态竞态、安全、性能与测试缺口。 |
 | 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` | 全新上下文、只读。独立核查规格遗漏或偏移、跨模块隐式契约、架构一致性、过度设计及 UI 与文档同步。 |
 
-Neon 默认负责编排和 UI 定调，由 Sol 实施。Claude 顶层负责同样的主会话职责，委派 Sol Max 编码。Codex 顶层可直接完成单线实施，多模块并行时按下文派发 Sol Max worktree。
+Neon 默认负责编排和 UI 定调，Neon 与 Claude 主会话按原子实施者预设委派。Codex 主会话可直接完成单线实施，并行模块沿用该预设。Sol 的 `reasoningEffort` 只用 `high` 或 `max`，默认及常规切片用 `high`，仅复杂并发或分布式竞态、复杂底层算法，或用 `high` 未能解决的疑难问题用 `max`。
 
 ## T3 Code 委派协议
 
@@ -38,11 +38,13 @@ Neon 默认负责编排和 UI 定调，由 Sol 实施。Claude 顶层负责同�
 
 ## 五项上下文防衰减机制
 
-1. **探索与实施分开。** 一两份文件的快速查阅由主会话完成。大范围仓库探索或长日志调查用 `delegate_task`，设置 `role: "research"` 和 `isolation: "shared"`。默认用 `codex` / `gpt-6.2-sol` 的 `reasoningEffort: "high"`，需要超长上下文时用 `antigravity` / `gemini-4-neon` 的 `thought_level: "high"`。探索者只回报文件地图、路径与符号或行号、根因和最小证据。根因待证时给出假设和下一条证据来源。主会话只将必要结论纳入实施简报。
-2. **原子切片与限流。** 大任务必须拆成独立可验收的切片。每个 Sol Max 任务只给压缩简报、精确读写文件清单、硬约束和验证命令。互不冲突的独立模块用 `isolation: "worktree"` 并发派给 2–3 个实施者，上限 3 个。单线或存在依赖的改动按顺序用 `shared`。worktree 从提交基线创建，未提交内容不会带入。所需基线缺失时先串行处理依赖。
+1. **探索与实施分开。** 一两份文件的快速查阅由主会话完成。大范围仓库探索或长日志调查用 `delegate_task`，设置 `role: "research"` 和 `isolation: "shared"`。默认用 `codex` / `gpt-6.2-sol` 的 `reasoningEffort: "high"`，需要超长上下文时用 `antigravity` / `gemini-4-neon` 的 `thought_level: "high"`。
+   仓库已索引时默认用 **CodeGraph**。优先调用 MCP 工具 `codegraph_explore`，也可用只读 CLI `codegraph explore / node / callers / impact / affected`，以少量查询定位符号源码、调用路径和影响范围。CodeGraph 不可用或仓库未索引时，定向检索并读取文件。
+   探索者只回报文件地图（路径与符号或行号）、根因与最小证据，以及影响半径（`callers / callees` 和受影响文件）。根因待证时给出假设和下一条证据来源。主会话依据影响半径划分 `worktree` 切片，并将相关下游调用方纳入实施简报。
+2. **原子切片与限流。** 大任务必须拆成独立可验收的切片。按上述档位委派，每个任务只给压缩简报、精确读写文件清单、硬约束和验证命令。互不冲突的独立模块用 `isolation: "worktree"` 并发派给 2–3 个实施者，上限 3 个。单线或存在依赖的改动按顺序用 `shared`。worktree 从提交基线创建，未提交内容不会带入。所需基线缺失时先串行处理依赖。
 3. **实施任务先跑确定性门禁。** 每个实施者回报前，须跑通项目适用的 `build`、`typecheck`、`lint` 和 `test`。主会话集成获准的改动，重新验证组合结果。已集成改动的门禁通过后才启动审查 Agent。单独的只读审查继续审阅原快照，并将已有构建或其他门禁失败随发现一并回报。
 4. **分级审查。** 根据下表路由。每个审查者只接收规格或验收标准、同一份原始 `git diff` 及改动文件。提供可定位的基线和待审快照，覆盖已暂存、未暂存及纳入交付的新文件。盲审期间不传实施日志，也不共享另一位审查者的结论。
-5. **实施任务的 P0/P1 修复。** 主会话可直接做一至三行的小修。其余已确认的 P0/P1 用全新 Sol Max 任务修复，只传问题、精确行号与验证命令。重新跑适用门禁后，最多再做一轮增量复审。总上限为一轮自动修复和一轮增量复审。单独的审查始终只读，禁止自动修改文件。仍有争议时将证据和影响交给用户。
+5. **实施任务的 P0/P1 修复。** 主会话可直接做一至三行的小修。其余已确认的 P0/P1 用全新 Sol 任务修复，`reasoningEffort` 默认 `high`，仅疑难修复用 `max`。只传问题、精确行号与验证命令。重新跑适用门禁后，最多再做一轮增量复审。总上限为一轮自动修复和一轮增量复审。单独的审查始终只读，禁止自动修改文件。仍有争议时将证据和影响交给用户。
 
 ## S / M / L 审查路由
 

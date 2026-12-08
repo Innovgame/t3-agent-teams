@@ -9,8 +9,8 @@ Map the roles to provider instances and models available in your T3 Code environ
 | Role | Choose for | Keep in the workflow |
 | --- | --- | --- |
 | **Orchestrator** | Long-context synthesis and, for UI work, multimodal judgment | Own the spec, short Task Briefs, integration, UI direction, and evidence-based triage. |
-| **Atomic Builder** | Reliable implementation and local verification | Give each worker exact read/write paths, constraints, and gate commands. Use up to three independent worktrees. |
-| **Researcher** | Fast repository and log investigation, with enough context for the input | Use read-only shared access and ask for a file map and minimal evidence. |
+| **Atomic Builder** | Reliable implementation and local verification. The default preset uses `codex` / `gpt-6.2-sol` with `reasoningEffort: "high"`. Reserve `"max"` for genuinely hard slices or fixes. Never use `xhigh` for `gpt-6.2-sol`. | Give each worker exact read/write paths, constraints, and gate commands. Use up to three independent worktrees. |
+| **Researcher** | Fast repository and log investigation, with enough context for the input | Use read-only shared access and ask for a file map, minimal evidence, and blast radius. |
 | **Logic Reviewer** | Deep code reasoning and test judgment | Fresh, read-only review of the spec, raw diff, and touched files. Cover logic, races, security, performance, and coverage. |
 | **Global Reviewer** | System-level reasoning, preferably from a different model family than the Logic Reviewer | Fresh, read-only review of the same inputs. Cover spec drift, cross-module contracts, architectural coherence, and UI or docs sync. |
 
@@ -26,8 +26,8 @@ Map the roles to provider instances and models available in your T3 Code environ
 | 角色 | 选择依据 | 保留的工作约束 |
 | --- | --- | --- |
 | **主编排（Orchestrator）** | 长上下文综述能力。UI 任务还需要多模态判断。 | 管理规格、短简报、集成与 UI 定调，依据证据仲裁。 |
-| **原子实施者（Atomic Builder）** | 可靠的实现和本地验证能力。 | 每人接收精确读写路径、约束和门禁命令。最多并行三个独立 worktree。 |
-| **只读探索者（Researcher）** | 快速调查仓库和日志，且上下文足以处理输入。 | 使用共享工作树，只读回报文件地图和最小证据。 |
+| **原子实施者（Atomic Builder）** | 可靠的实现和本地验证能力。默认预设用 `codex` / `gpt-6.2-sol`，`reasoningEffort` 默认 `high`，仅疑难切片或修复用 `max`。`gpt-6.2-sol` 不使用 `xhigh`。 | 每人接收精确读写路径、约束和门禁命令。最多并行三个独立 worktree。 |
+| **只读探索者（Researcher）** | 快速调查仓库和日志，且上下文足以处理输入。 | 使用共享工作树，只读回报文件地图、最小证据和影响半径。 |
 | **逻辑审查者（Logic Reviewer）** | 深度代码推理与测试判断。 | 在全新上下文中只读规格、原始 diff 与改动文件，检查逻辑、竞态、安全、性能和覆盖。 |
 | **全局审查者（Global Reviewer）** | 系统层推理能力，优先选择与逻辑审查者不同的模型家族。 | 在全新上下文中只读同样的材料，核查需求偏离、跨模块契约、架构一致性以及 UI 或文档同步。 |
 
