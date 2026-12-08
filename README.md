@@ -1,146 +1,197 @@
-<img src="assets/icon.svg" width="64" height="64" alt="t3-agent-teams">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-mark-dark.svg" />
+    <img alt="t3-agent-teams logo" src="assets/logo-mark-light.svg" width="96" height="96" />
+  </picture>
+</p>
 
-# t3-agent-teams
+<h1 align="center">t3-agent-teams</h1>
+<h3 align="center">
+  Heterogeneous multi-model orchestration skill for T3 Code.<br />
+  Keep coding contexts short, ground handoffs in CodeGraph, and catch defects with blind cross-family review.
+</h3>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<p align="center">
+  <a href="README.md">English</a>
+  ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-An Agent Skill for coordinating development in T3 Code. The lead session turns the request and repository evidence into short Task Briefs, gives builders scoped changes, and routes verified diffs to fresh reviewers according to risk.
+<p align="center">
+  <a href="https://github.com/Innovgame/t3-agent-teams/tags"><img alt="version" src="https://img.shields.io/github/v/tag/Innovgame/t3-agent-teams?color=0891b2&label=version"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/Innovgame/t3-agent-teams?color=141518"></a>
+  <a href="skills/agent-teams/SKILL.md"><img alt="harness" src="https://img.shields.io/badge/harness-T3%20Code-0ea5e9"></a>
+  <a href="https://www.npmjs.com/package/@colbymchenry/codegraph"><img alt="codegraph" src="https://img.shields.io/badge/codegraph-MIT-22c55e"></a>
+</p>
 
-The bundled skill prompts use compact Chinese. Summaries and task outputs follow the user's conversation language.
-
-```mermaid
-flowchart LR
-    A["Request and repository context"] --> B["Lead · Neon High"]
-    B -->|Clear and local| C["Sol High · code, fix, run gates"]
-    B -->|Large repo or long logs| R["Read-only Neon High · CodeGraph discovery"]
-    B -->|Ambiguity, complex architecture, or deep root cause| X["Read-only Neon XHigh · CodeGraph and code evidence"]
-    R --> P["Lead confirms plan and interfaces"]
-    X --> P
-    P --> C
-    C -->|Code or diagnostics contradict the brief| J["Stop and return evidence to lead"]
-    C -->|Gates pass| D["Integrate and run deterministic checks"]
-    D --> E["S: lead checks the diff"]
-    D --> F["M: Astra Max"]
-    D --> G["L: Astra Max and Neon XHigh in parallel"]
-    E --> H["Lead triages and closes"]
-    F --> H
-    G --> H
-```
-
-## Default model preset
-
-The preset assigns three models to five roles.
-
-| Role | Provider | Model and effort | Responsibility |
-| --- | --- | --- | --- |
-| Orchestrator, context firewall, UI direction, and arbiter | `antigravity` | `gemini-4-neon` · `high` | Distill chat, research findings, and image references into Task Briefs. Set UI direction, integrate changes, and verify review findings. |
-| Atomic Builder | `codex` | `gpt-6.2-sol` · `high` by default, `max` for hard coding only | Write or fix code and run deterministic gates from a clarified, unambiguous brief with exact paths. |
-| Read-only Researcher and Planner | `antigravity` | `gemini-4-neon` · `high` for large repositories or long logs, `xhigh` for ambiguity, complex architecture, or deep root causes | In fresh context, map the repository with CodeGraph and clarify the plan and interfaces. Cite code evidence for every symbol, interface, and dependency. |
-| Deep Logic Reviewer | `codex` | `gpt-6.2-astra` · `max` | Read the spec, diff, and touched files with fresh context. Find logic defects, edge cases, state races, security or performance issues, and test gaps. |
-| Cross-Family Global Reviewer | `antigravity` | `gemini-4-neon` · `xhigh` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
-
-Claude lead sessions delegate implementation using the Atomic Builder preset. Codex lead sessions can implement single-track changes directly and use the same preset to delegate independent modules to worktrees.
-
-Any lead handles styling tweaks, missing interaction states, and views that use locked repo tokens or the frozen Golden Page directly. Fresh, read-only Neon tasks on the shared worktree set direction for greenfield sites, Golden Pages, major redesigns, new visual direction, or tasks needing heavy UI skills (loaded only in the child), with a separate optional audit after gates when child-readable captures or explicit browser authorization are available. [UI playbook](skills/agent-teams/references/ui-playbook.md)
-
-## Five ways to prevent context rot
-
-1. **Separate exploration, planning, and implementation.** Choose the route by scope and uncertainty.
-
-   - **Clear, localized change.** The Neon High lead writes the brief and sends it directly to Sol High.
-   - **Unfamiliar large repository or long logs.** Use a fresh, read-only Neon High task with `role: "research"` and `isolation: "shared"`. The delegate maps the code and its impact with CodeGraph. The lead uses the findings to brief Sol High.
-   - **Unclear requirements, complex architectural trade-offs, or deep cross-module root causes.** Use the same role and isolation at Neon XHigh to work out the plan and interface boundaries. For breaking changes, public API/schema changes, heavy new dependencies, or multi-route architectural trade-offs, the lead confirms a 3–5 line summary with the user before dispatching code edits; otherwise it confirms and proceeds directly.
-   - **CodeGraph setup and fallback.** Before dispatching research on a development task that can write to the repo, the lead runs `codegraph init` at the root if the index is missing and the CLI is available. Add `.codegraph/` to the local Git exclude file identified by `git rev-parse --git-path info/exclude` when applicable and needed. In indexed repos, prefer `codegraph_explore` or the read-only CLI queries `codegraph explore / node / callers / impact / affected` (run `codegraph sync` if CLI queries hit a stale index after large refactors). Without CodeGraph or an index, use targeted searches and file reads.
-   - **Ground the handoff in code.** Research and plans cite actual `file:line` reads or verified CodeGraph output for every symbol, interface, and dependency. Mark unverified assumptions `待证` (pending verification) and keep them out of the coding brief’s established facts.
-   - **Stop on a premise conflict.** If source code or a compiler or typecheck diagnostic contradicts a brief premise, Sol stops immediately and reports the premise and concrete evidence to the lead. Guessing and workarounds are out of scope.
-
-2. **Slice independent changes.** Give each builder one verifiable outcome and owned files. Fan out two or three independent slices to `worktree` workers when they share a usable committed base (each `worktree` worker commits locally after green gates and reports its branch + commit SHA without pushing; the lead integrates slices in order and resolves conflicts before combined gates). Run dependent changes in sequence. Cap concurrent build lanes at three.
-3. **Run deterministic gates before implementation review.** Run the project's applicable build, typecheck, lint, and test commands in each slice, then verify the integrated change. Start implementation review after those checks pass. Standalone reviews report existing gate failures alongside findings.
-4. **Match review depth to risk.** Use the S/M/L routing below. Give fresh reviewers the acceptance criteria, raw diff, and touched files. Keep implementation logs and peer findings out of blind reviews.
-5. **Limit automated fixes to implementation tasks.** Give a new Sol worker only confirmed P0/P1 findings, exact line references, and verification commands. The lead handles tiny one- to three-line fixes. Allow one automated fix round and one incremental re-review. Keep standalone reviews read-only.
-
-## Review routing
-
-| Tier | Scope | Review |
-| --- | --- | --- |
-| **S** | Single-file trivial fix or localized tweak | The lead verifies the diff and gate results directly. |
-| **M** | Normal feature, multi-file change, or medium bug fix | One fresh, read-only Astra Max review, followed by lead triage. |
-| **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Run independent blind reviews with Astra Max and Neon XHigh in parallel. The lead deduplicates and verifies findings. |
-
-S/M/L governs review depth. For implementation slices and targeted P0/P1 fixes, the Atomic Builder allows only two `reasoningEffort` values. Use `"high"` by default and `"max"` only for hard coding such as complex concurrency, distributed races, or complex low-level algorithms.
-
-When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, the fresh Neon XHigh reviewer examines the raw diff and spec independently before checking each Astra finding and listing additional gaps. See the [task and review templates](skills/agent-teams/references/task-templates.md).
-
-## Stall guardrails and prune-and-respawn
-
-Subagents run non-interactive commands with a defined exit condition and use a 2-strike circuit breaker to stop and report a blocker after two consecutive failures of the same command or gate type. The lead waits for T3’s asynchronous wakeups without polling, sleeps, or timers. If the user reports a stall or the task clearly times out, the lead diagnoses it with a single `t3_thread_read` activity check, then uses `task_cancel` and starts a fresh, narrower `delegate_task` when the stall is confirmed.
-
-## Quick start
-
-Open a checkout of this repository. The installer defaults to the bundled [skill](skills/agent-teams/SKILL.md) and the Gemini, Claude, Codex, and shared agents targets. Choose the roots that match your T3 Code setup.
-
-**Windows PowerShell**
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg" />
+    <img alt="t3-agent-teams orchestration architecture showing Lead Neon High, optional Read-Only Neon Thinker, Pure Coding Sol High, and Tiered Blind Review with Astra Max and Neon XHigh" src="assets/workflow-light.svg" />
+  </picture>
+</p>
 
 ```powershell
-pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
-./scripts/install.ps1 -Targets codex,agents
-./scripts/install.ps1 -Targets codex -Mode Copy -Force
-./scripts/install.ps1 -Targets t3-antigravity -DryRun
-./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams' -Mode Copy
-./scripts/install.ps1 -SkipCodeGraph
+# Windows (PowerShell 5.1 / 7) — installs the skill and configures CodeGraph automatically
+git clone https://github.com/Innovgame/t3-agent-teams.git
+pwsh -File .\t3-agent-teams\scripts\install.ps1
 ```
-
-**macOS and Linux**
 
 ```bash
-bash scripts/install.sh --dry-run
-bash scripts/install.sh --targets codex,agents
-bash scripts/install.sh --targets codex --mode copy --force
-bash scripts/install.sh --targets t3-antigravity --dry-run
-bash scripts/install.sh --dest "$HOME/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams"
-bash scripts/install.sh --skip-codegraph
+# macOS / Linux — installs the skill and configures CodeGraph automatically
+git clone https://github.com/Innovgame/t3-agent-teams.git
+bash ./t3-agent-teams/scripts/install.sh
 ```
 
-Both installers set up CodeGraph by default after installing the skill. If `codegraph` is missing on PATH, they install `@colbymchenry/codegraph` globally using npm. The `gemini`, `claude`, and `codex` targets register CodeGraph with the corresponding standalone CLIs. The `t3-antigravity` target registers it with standalone Antigravity. For a skill-only install, use `-SkipCodeGraph` or `--skip-codegraph`.
+The bundled skill and templates are authored in compact Chinese (~68 lines in [SKILL.md](skills/agent-teams/SKILL.md)) for token efficiency; summaries and task outputs follow the user's conversation language.
 
-Use `-Source` in PowerShell or `--source` in Bash to install another skill directory containing `SKILL.md`.
+## Table of Contents
 
-Pass full skill destination paths as a PowerShell `-Destination` array or with one Bash `--dest` per path. When you supply custom destinations, pass `-Targets` or `--targets` explicitly to include named targets. `t3-antigravity` is opt-in and discovers existing isolated T3 Code Antigravity provider `config` directories, using the skill path below for each one.
+1. [Why t3-agent-teams?](#why-t3-agent-teams)
+2. [Default model lineup](#default-model-lineup)
+3. [How it prevents context rot](#how-it-prevents-context-rot)
+4. [Review routing and safeguards](#review-routing-and-safeguards)
+5. [Installation and quick start](#installation-and-quick-start)
+6. [Customize the preset](#customize-the-preset)
+7. [Documentation](#documentation)
+8. [License and acknowledgements](#license-and-acknowledgements)
+9. [Contribute](#contribute)
 
-| Target | Install path |
+## Why t3-agent-teams?
+
+- **Pure separation of thinking and coding.** Gemini 4 Neon handles long-context orchestration, isolated repository research, and architectural reasoning. Codex `gpt-6.2-sol` stays focused purely on writing code, targeted fixes, and deterministic verification.
+- **Zero context rot across long sessions.** Large repository discovery, heavy UI skills, and code reviews run in disposable fresh-context delegates so neither the lead nor coding workers accumulate stale logs or search noise.
+- **CodeGraph-grounded handoffs.** Research tasks query a lightweight local Tree-sitter graph (`@colbymchenry/codegraph`, MIT) with a single MCP schema (`codegraph_explore`), anchoring every symbol and blast radius to verified `file:line` evidence.
+- **Orthogonal blind review.** High-risk changes are audited concurrently by two independent cross-family reviewers (`Astra Max` for logic/concurrency/safety and `Neon XHigh` for spec/architecture/contracts), eliminating self-review bias without doubling latency.
+
+## Default model lineup
+
+The default preset uses three models across five specialized roles:
+
+| Role | Provider | Model & Effort | Responsibility |
+| --- | --- | --- | --- |
+| **Orchestrator & Arbiter** | `antigravity` | `gemini-4-neon` · `high` | Distill chat and references into briefs, confirm high-impact plans, integrate worktrees, and triage review findings. |
+| **Read-Only Researcher & Thinker** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | Map large repositories with CodeGraph (`high`) or untangle unclear requirements, architecture trade-offs, and cross-module root causes (`xhigh`). |
+| **Atomic Builder (Pure Coding)** | `codex` | `gpt-6.2-sol` · `high` (hard coding: `max`) | Write code, apply targeted P0/P1 fixes, and pass deterministic gates from an unambiguous brief. Never uses `xhigh`. |
+| **Deep Logic Reviewer** | `codex` | `gpt-6.2-astra` · `max` | Fresh read-only pass on diff and touched files for logic defects, edge cases, state races, security, performance, and test gaps. |
+| **Cross-Family Global Reviewer** | `antigravity` | `gemini-4-neon` · `xhigh` | Fresh read-only pass for spec compliance, cross-module implicit contracts, architecture coherence, over-engineering, and doc/UI drift. |
+
+- **Top-level compatibility:** Claude lead sessions delegate implementation to Sol; Codex lead sessions can implement single-track changes directly and fan out independent modules to Sol `worktree` workers.
+- **Isolated UI direction:** Any lead settles styling tweaks, missing interaction states, and existing-token / frozen Golden Page views inline before sending code edits to Sol. Greenfield sites, Golden Page direction, major redesigns, new visual direction, or tasks needing optional heavy UI skills (`design-taste-frontend` / `ui-ux-pro-max`) delegate to a fresh read-only Neon `role: "design"` child (`high` default, `xhigh` for full design systems) that returns a 40–60 line repo-anchored spec; optional post-build visual audits run as a separate stateless task within the user's browser scope. See [UI playbook](skills/agent-teams/references/ui-playbook.md).
+
+## How it prevents context rot
+
+1. **Three-tier exploration, thinking, and coding route.**
+   - **Clear, localized change:** The Neon High lead writes the coding brief directly for Sol High — zero extra hop.
+   - **Unfamiliar large repository or long logs:** Delegate a fresh read-only Neon High task (`role: "research"`, `isolation: "shared"`) to map files, callers, callees, and blast radius with CodeGraph.
+   - **Unclear requirements, complex trade-offs, or deep cross-module root causes:** Escalate research to Neon XHigh to lock down the plan and interface boundaries. For breaking changes, public API/schema changes, heavy new dependencies, or multi-route trade-offs, the lead confirms a 3–5 line summary with the user before dispatching code edits.
+2. **Code-evidence grounding and premise-conflict fast-fail.**
+   - Every symbol, interface, and dependency in research output must cite an actual `file:line` read or verified CodeGraph result; unverified assumptions are marked `待证` and stay with the lead.
+   - If actual source code or compiler/typecheck diagnostics contradict a brief premise, Sol stops immediately on the first conflict and reports concrete evidence instead of guessing or hacking around it.
+3. **Zero-pollution CodeGraph automation.**
+   - Before dispatching research on a writable development task in an unindexed repo, the lead runs `codegraph init` at the root (if `codegraph` is installed) and appends `.codegraph/` to the repo's local Git exclude file (`git rev-parse --git-path info/exclude`), leaving `git status` and shared `.gitignore` clean. In indexed repos, researchers prefer `codegraph_explore` MCP and read-only CLI queries (`explore / node / callers / impact / affected`, refreshing with `codegraph sync` after large refactors if CLI results go stale).
+4. **Atomic slicing with capped `worktree` handoffs.**
+   - Fan out 2–3 disjoint modules to concurrent `isolation: "worktree"` Sol workers (hard cap: 3). Each `worktree` worker passes gates, creates a local atomic commit, and reports its branch and commit SHA without pushing; the lead integrates slices in order and verifies the combined build before review.
+5. **Deterministic gates before review, bounded fixes after.**
+   - Every implementation slice passes applicable `build`, `typecheck`, `lint`, and `test` gates before review begins (standalone reviews stay read-only and report pre-existing gate failures alongside findings).
+   - Tiny 1–3 line fixes are applied directly by the lead; confirmed P0/P1 fixes go to a fresh short-context Sol worker (`high` default, `max` only for hard fixes). Hard convergence cap: **1 automated fix round + 1 incremental re-review**.
+
+## Review routing and safeguards
+
+### Tiered review matrix
+
+| Tier | Scope | Review topology |
+| --- | --- | --- |
+| **S** | Single-file fix or tiny localized edit | Lead verifies raw diff and gate output directly — no review delegate. |
+| **M** | Routine feature, multi-file edit, or medium bugfix | One fresh read-only **Astra Max** review; lead arbitrates. |
+| **L** | Core architecture, complex refactor, security-sensitive work, multi-module delivery, or user-requested full review | **Astra Max** and **Neon XHigh** run in parallel blind to each other on the exact same spec and diff; lead deduplicates and triages. |
+
+When explicitly requested, an opt-in anti-anchoring serial re-review runs Neon XHigh after Astra (Neon records independent findings from raw diff first, then reads Astra's report out-of-band via `childThreadId` or an external scratch path).
+
+### Subagent stall guardrails
+
+- **Bounded non-interactive execution:** Every brief forbids interactive prompts and unbounded blocking commands (e.g., `git --no-pager`, no unguarded watch/dev servers).
+- **2-strike self-circuit-breaker:** Two consecutive failures on the same command/gate or an A–B edit loop trigger an immediate structured blocker report (`attempted fixes / exact error / root-cause hypothesis / decision needed`).
+- **No-polling recovery SOP:** Normal execution follows T3 Code async wakeups with zero `task_status` polling or `sleep` loops. When a user flags a suspected stall, the lead runs a single `t3_thread_read(..., view: "activity", limit: 6)` check; if stuck on `Provider retry` or looping, it calls `task_cancel`, tightens scope, and dispatches a fresh `delegate_task`.
+
+## Installation and quick start
+
+Run a non-mutating preview first, then install:
+
+```powershell
+# Windows (PowerShell 5.1 / 7)
+pwsh -File .\scripts\install.ps1 -DryRun
+pwsh -File .\scripts\install.ps1
+```
+
+```bash
+# macOS / Linux
+bash ./scripts/install.sh --dry-run
+bash ./scripts/install.sh
+```
+
+| Flag (PowerShell / Bash) | Effect |
 | --- | --- |
-| `gemini` | `~/.gemini/config/skills/agent-teams` |
-| `claude` | `~/.claude/skills/agent-teams` |
-| `codex` | `~/.codex/skills/agent-teams` |
-| `agents` | `~/.agents/skills/agent-teams` |
-| `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
+| `-Targets` / `--targets` | Comma-separated targets: `gemini`, `claude`, `codex`, `agents` (default all four), plus opt-in `t3-antigravity`. |
+| `-Destination` / `--dest` | Explicit install path(s); runs standalone unless named targets are also passed. |
+| `-Mode` / `--mode` | `Auto` (default), `Link`, or `Copy`. |
+| `-Force` / `--force` | Replace existing directories or different links after moving the old copy to an out-of-scan backup. |
+| `-DryRun` / `--dry-run` | Preflight all targets and print planned actions with zero filesystem or npm writes. |
+| `-SkipCodeGraph` / `--skip-codegraph` | Install skill files only and skip `@colbymchenry/codegraph` setup. |
 
-On Windows, `-Mode Auto` (the default) uses `Copy` for `gemini` and `t3-antigravity` because Antigravity skips junctions under `config/skills/`. It uses `Link` (a junction) for `claude`, `codex`, `agents`, and custom destinations. Use `-Mode Copy` or `-Mode Link` to select a mode explicitly. On macOS and Linux, `--mode auto` defaults to symlinks. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source reuses the skill links.
+### Target paths and Windows Antigravity behavior
 
-To replace an existing directory or different link, use `-Force` or `--force`. The installer moves the old entry to a timestamped backup in a sibling `<parent>-backup/` directory outside the target parent (for named targets, `../skills-backup/`; for targets directly under a filesystem root, `.agent-teams-backup/` under that root), so agents do not discover duplicate `SKILL.md` entries. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
+| Target | Install path | Windows `-Mode Auto` |
+| --- | --- | --- |
+| `gemini` | `~/.gemini/config/skills/agent-teams` | `Copy` (real directory) |
+| `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` | `Copy` (real directory) |
+| `claude` | `~/.claude/skills/agent-teams` | `Link` (junction) |
+| `codex` | `~/.codex/skills/agent-teams` | `Link` (junction) |
+| `agents` | `~/.agents/skills/agent-teams` | `Link` (junction) |
 
-For T3 Code, register the server in T3 MCP settings or with `t3_mcp_server_update`. Set the command to `codegraph` and the arguments to `serve --mcp --no-telemetry`. With npm on Windows, you can use `node` as the command. Prepend the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under the directory returned by `npm prefix -g` to those arguments.
-
-Add `.codegraph/` to each project's `.gitignore` and build the index from the project root.
-
-```bash
-codegraph init
-```
-
-Open a top-level T3 Code project or Scratch session and invoke `agent-teams` if you want to select it explicitly. Skill discovery can also activate it for development and review that need this workflow.
+- **Why `Auto` copies Antigravity targets on Windows:** Antigravity's Windows skill scanner silently skips junction (`ReparsePoint`) folders inside `config/skills/`. On macOS and Linux, `--mode auto` creates symlinks.
+- **Safe out-of-scan backups:** `-Force` / `--force` moves replaced entries to a timestamped backup in the sibling `<parent>-backup/` directory (`../skills-backup/` for named targets; `.agent-teams-backup/` under a filesystem root) so agents never discover duplicate `SKILL.md` files.
+- **T3 Code MCP registration:** Register `codegraph` in T3 Code MCP settings or via `t3_mcp_server_update` with command `codegraph` and args `serve --mcp --no-telemetry` (on Windows with npm, you can also use `node` with the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under `npm prefix -g`).
 
 ## Customize the preset
 
-The default preset lists the exact T3 Code target fields. For a different model lineup, map the roles and check supported options with `orchestrator_capabilities` before the first delegation. Preserve the fresh-context inputs, review routing, and disjoint write scopes when changing models. [Default preset](presets/gemini-gpt-default.md), [custom model guide](presets/custom-models.md)
+Check supported providers and options with `orchestrator_capabilities` before your first delegation, then map the five roles onto any models you prefer while keeping fresh-context isolation, evidence grounding, and disjoint write scopes intact.
 
-## Acknowledgements
+- [Default T3 Code preset](presets/gemini-gpt-default.md)
+- [Custom model mapping guide](presets/custom-models.md)
 
-- Skill-based engineering workflows. [obra/superpowers](https://github.com/obra/superpowers)
-- Structured review and engineering workflows. [EveryInc/compound-engineering](https://github.com/EveryInc/compound-engineering-plugin)
-- Model specialization and heterogeneous teams. [oh-my-opencode (Oh My OpenAgent)](https://github.com/code-yeongyu/oh-my-openagent)
-- Specs and acceptance criteria for implementation. [github/spec-kit](https://github.com/github/spec-kit)
-- Bounded phases and explicit context. [gsd-build/get-shit-done](https://github.com/gsd-build/get-shit-done)
+## Documentation
 
-## License
+- [Main orchestration skill (`SKILL.md`)](skills/agent-teams/SKILL.md)
+- [Delegation and review templates](skills/agent-teams/references/task-templates.md)
+- [UI & website orchestration playbook](skills/agent-teams/references/ui-playbook.md)
+- [Default model preset](presets/gemini-gpt-default.md)
+- [Custom model guide](presets/custom-models.md)
+- [Changelog](CHANGELOG.md)
 
-[MIT](LICENSE) © 2026 t3-agent-teams contributors. See [CHANGELOG.md](CHANGELOG.md) for release history.
+## License and acknowledgements
+
+- Released under the [MIT License](LICENSE).
+- Inspired by:
+  - [obra/superpowers](https://github.com/obra/superpowers) — skill-driven engineering discipline and two-stage reviews.
+  - [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) — parallel specialized review lenses.
+  - [code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) — heterogeneous multi-model role routing.
+  - [github/spec-kit](https://github.com/github/spec-kit) — spec-first acceptance criteria.
+  - [gsd-build/get-shit-done](https://github.com/gsd-build/get-shit-done) — anti-context-rot atomic subagent phases.
+  - [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) — lightweight local Tree-sitter code knowledge graph (MIT).
+
+## Contribute
+
+Issues and pull requests are welcome. Before opening a PR, verify PowerShell 5.1 AST parsing, `bash -n`, LF line endings on `scripts/install.sh`, and Markdown link integrity.
+
+| Path | Role |
+| --- | --- |
+| `skills/agent-teams/SKILL.md` | Compact core orchestration skill (kept ≤ 70 lines) |
+| `skills/agent-teams/references/` | On-demand delegation, review, stall SOP, and UI templates |
+| `presets/` | Default T3 Code preset and custom model mapping guide |
+| `scripts/` | Cross-platform PowerShell and Bash installers with CodeGraph setup |
+| `assets/` | Adaptive dark/light SVG logo marks, app icon, and workflow diagrams |
+
+---
+
+t3-agent-teams © 2026 t3-agent-teams contributors
