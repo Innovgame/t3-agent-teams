@@ -1,5 +1,108 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="64" height="64" alt="t3-agent-teams">
 
 # t3-agent-teams
 
-Created in [T3 Code](https://t3.codes).
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+An Agent Skill for coordinating development in T3 Code. The lead session turns the request and repository evidence into short Task Briefs, gives builders scoped changes, and routes verified diffs to fresh reviewers according to risk.
+
+The bundled skill prompts use compact Chinese. Summaries and task outputs follow the user's conversation language.
+
+```mermaid
+flowchart LR
+    A["Request and repository context"] --> B["Neon lead: scope and Task Briefs"]
+    B --> C["Sol: implement and verify each slice"]
+    C --> D["Integrate and run deterministic checks"]
+    D --> E["S: lead checks the diff"]
+    D --> F["M: Astra"]
+    D --> G["L: Astra and Carbon in parallel"]
+    E --> H["Lead triages and closes"]
+    F --> H
+    G --> H
+```
+
+## Default model preset
+
+| Role | Provider | Model and effort | Responsibility |
+| --- | --- | --- | --- |
+| Orchestrator, context firewall, UI direction, and arbiter | `antigravity` | `gemini-4-neon` · `high` | Distill chat, research findings, and image references into Task Briefs. Set UI direction, integrate changes, and verify review findings. |
+| Atomic Builder | `codex` | `gpt-6.2-sol` · `max` | Implement one bounded change from an exact file list, hard constraints, and verification commands. Run applicable gates before returning. |
+| Researcher | `codex` | `gpt-6.2-sol` · `high` | Investigate broad repository questions or long logs and return a file map with evidence. Use Neon High for very long context. |
+| Deep Logic Reviewer | `codex` | `gpt-6.2-astra` · `max` | Read the spec, diff, and touched files with fresh context. Find logic defects, edge cases, state races, security or performance issues, and test gaps. |
+| Cross-Family Global Reviewer | `antigravity` | `gemini-4-carbon` · `high` | Independently check spec coverage, cross-module contracts, architecture, over-engineering, and UI or documentation drift. |
+
+Claude lead sessions delegate implementation to Sol Max. Codex lead sessions can implement single-track changes and delegate independent modules to Sol Max worktrees. Neon leads UI direction directly with local skills such as `design-taste-frontend` and `ui-ux-pro-max`. A Claude or Codex lead, or a Neon lead commissioning a major isolated UI audit, can request a read-only Neon High or XHigh advisor. See the [UI playbook](skills/agent-teams/references/ui-playbook.md).
+
+## Five ways to prevent context rot
+
+1. **Separate exploration from implementation.** The lead handles quick lookups across one or two files. Delegate broad repository exploration or long-log investigation to a read-only researcher who returns a short file map with evidence.
+2. **Slice independent changes.** Give each builder one verifiable outcome and owned files. Fan out two or three independent slices to `worktree` workers when they share a usable committed base. Run dependent changes in sequence. Cap concurrent build lanes at three.
+3. **Run deterministic gates before implementation review.** Run the project's applicable build, typecheck, lint, and test commands in each slice, then verify the integrated change. Start implementation review after those checks pass. Standalone reviews report existing gate failures alongside findings.
+4. **Match review depth to risk.** Use the S/M/L routing below. Give fresh reviewers the acceptance criteria, raw diff, and touched files. Keep implementation logs and peer findings out of blind reviews.
+5. **Limit automated fixes to implementation tasks.** Give a new Sol worker only confirmed P0/P1 findings, exact line references, and verification commands. The lead handles tiny one- to three-line fixes. Allow one automated fix round and one incremental re-review. Keep standalone reviews read-only.
+
+## Review routing
+
+| Tier | Scope | Review |
+| --- | --- | --- |
+| **S** | Single-file trivial fix or localized tweak | The lead verifies the diff and gate results directly. |
+| **M** | Normal feature, multi-file change, or medium bug fix | One fresh, read-only Astra Max review, followed by lead triage. |
+| **L** | Core architecture, complex refactor, security-sensitive change, large multi-module delivery, or requested full review | Launch Astra Max and Carbon High independently in parallel. The lead deduplicates and verifies findings. |
+
+When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, Carbon first examines the raw diff and spec independently, then checks each Astra finding and reports additional gaps in a separate section. See the [task and review templates](skills/agent-teams/references/task-templates.md).
+
+## Quick start
+
+Open a checkout of this repository. The installer defaults to the bundled [skill](skills/agent-teams/SKILL.md) and the Gemini, Claude, Codex, and shared agents targets. Choose the roots that match your T3 Code setup.
+
+**Windows PowerShell**
+
+```powershell
+pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
+./scripts/install.ps1 -Targets codex,agents
+./scripts/install.ps1 -Targets codex -Mode Copy -Force
+./scripts/install.ps1 -Targets t3-antigravity -DryRun
+./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams'
+```
+
+**macOS and Linux**
+
+```bash
+bash scripts/install.sh --dry-run
+bash scripts/install.sh --targets codex,agents
+bash scripts/install.sh --targets codex --mode copy --force
+bash scripts/install.sh --targets t3-antigravity --dry-run
+bash scripts/install.sh --dest "$HOME/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams"
+```
+
+Use `-Source` in PowerShell or `--source` in Bash to install another skill directory containing `SKILL.md`.
+
+Pass full skill destination paths as a PowerShell `-Destination` array or with one Bash `--dest` per path. When you supply custom destinations, pass `-Targets` or `--targets` explicitly to include named targets. `t3-antigravity` is opt-in and discovers existing isolated T3 Code Antigravity provider `config` directories, using the skill path below for each one.
+
+| Target | Install path |
+| --- | --- |
+| `gemini` | `~/.gemini/config/skills/agent-teams` |
+| `claude` | `~/.claude/skills/agent-teams` |
+| `codex` | `~/.codex/skills/agent-teams` |
+| `agents` | `~/.agents/skills/agent-teams` |
+| `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
+
+Link mode creates a junction on Windows and a symlink on macOS and Linux. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source succeeds without changes. Use copy mode for a standalone snapshot. An existing directory or different link requires explicit force, which moves it to a timestamped `<destination>.bak.*` sibling before replacement. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
+
+Open a top-level T3 Code project or Scratch session and invoke `agent-teams` if you want to select it explicitly. Skill discovery can also activate it for development and review that need this workflow.
+
+## Customize the preset
+
+The default preset lists the exact T3 Code target fields. For a different model lineup, map the roles and check supported options with `orchestrator_capabilities` before the first delegation. Preserve the fresh-context inputs, review routing, and disjoint write scopes when changing models. [Default preset](presets/gemini-gpt-default.md), [custom model guide](presets/custom-models.md)
+
+## Acknowledgements
+
+- Skill-based engineering workflows. [obra/superpowers](https://github.com/obra/superpowers)
+- Structured review and engineering workflows. [EveryInc/compound-engineering](https://github.com/EveryInc/compound-engineering-plugin)
+- Model specialization and heterogeneous teams. [oh-my-opencode (Oh My OpenAgent)](https://github.com/code-yeongyu/oh-my-openagent)
+- Specs and acceptance criteria for implementation. [github/spec-kit](https://github.com/github/spec-kit)
+- Bounded phases and explicit context. [gsd-build/get-shit-done](https://github.com/gsd-build/get-shit-done)
+
+## License
+
+[MIT](LICENSE) © 2026 t3-agent-teams contributors.
