@@ -4,8 +4,8 @@
 param(
     [string]$Source,
     [string[]]$Targets = @('gemini', 'claude', 'codex', 'agents'),
-    [ValidateSet('Link', 'Copy')]
-    [string]$Mode = 'Link',
+    [ValidateSet('Auto', 'Link', 'Copy')]
+    [string]$Mode = 'Auto',
     [switch]$Force,
     [switch]$DryRun,
     [string[]]$Destination,
@@ -46,12 +46,18 @@ function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0) {
     return $physicalPath
 }
 
-function Get-Action([string]$Path, [string]$SourcePath) {
+function Test-PathOverlap([string]$First, [string]$Second) {
+    return $First -ieq $Second -or
+        $First.StartsWith($Second.TrimEnd($separator) + $separator, $comparison) -or
+        $Second.StartsWith($First.TrimEnd($separator) + $separator, $comparison)
+}
+
+function Get-Action([string]$Path, [string]$SourcePath, [string]$TargetMode) {
     $entry = Get-Entry $Path
     if ($null -eq $entry) { return 'Install' }
 
     $isLink = $entry.LinkType -in @('Junction', 'SymbolicLink')
-    if ($Mode -eq 'Link' -and $isLink -and [IO.Directory]::Exists($Path)) {
+    if ($TargetMode -eq 'Link' -and $isLink -and [IO.Directory]::Exists($Path)) {
         if ((Resolve-DirectoryPath $Path) -ieq $SourcePath) { return 'Linked' }
     }
     if (-not $isLink -and $entry -isnot [IO.DirectoryInfo]) { return 'FileConflict' }
@@ -66,9 +72,33 @@ function Get-ConflictMessage([string]$Action, [string]$Path) {
     return "'$Path' already exists. Use -Force to back it up before replacing it."
 }
 
-function Get-BackupPath([string]$Path) {
+function Get-BackupRoot([string]$Parent) {
+    $grandParent = [IO.Path]::GetDirectoryName($Parent)
+    if ($grandParent) {
+        $parentLeaf = [IO.Path]::GetFileName($Parent)
+        $backupRoot = Join-Path $grandParent "$parentLeaf-backup"
+    }
+    else {
+        $backupRoot = Join-Path $Parent '.agent-teams-backup'
+    }
+    if ((Resolve-DirectoryPath $backupRoot) -ine $backupRoot) {
+        throw "Backup directory '$backupRoot' redirects outside its expected path."
+    }
+    if (Test-PathOverlap $backupRoot $sourcePath) {
+        throw "Backup directory '$backupRoot' overlaps source '$sourcePath'."
+    }
+    foreach ($destination in $destinations) {
+        if (Test-PathOverlap $backupRoot $destination) {
+            throw "Backup directory '$backupRoot' overlaps install target '$destination'."
+        }
+    }
+    return $backupRoot
+}
+
+function Get-BackupPath([string]$Root, [string]$Path) {
     $timestamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ', [Globalization.CultureInfo]::InvariantCulture)
-    $backupBase = "$Path.bak.$timestamp"
+    $leaf = [IO.Path]::GetFileName($Path)
+    $backupBase = Join-Path $Root "$leaf.bak.$timestamp"
     $backupPath = $backupBase
     $suffix = 1
     while ($null -ne (Get-Entry $backupPath)) {
@@ -184,7 +214,6 @@ $sourceItem = Get-Entry $Source
 if ($sourceItem -isnot [IO.DirectoryInfo] -or -not [IO.Directory]::Exists($sourceItem.FullName)) {
     throw "Source directory '$Source' does not exist."
 }
-if ($Mode -eq 'Copy') { Assert-CopySource $sourceItem }
 $sourcePath = Resolve-DirectoryPath $sourceItem.FullName
 if (-not [IO.File]::Exists([IO.Path]::Combine($sourcePath, 'SKILL.md'))) {
     throw "Source directory '$sourcePath' must contain SKILL.md."
@@ -197,65 +226,90 @@ $skillRoots = @{
     agents = '.agents/skills'
 }
 $namedTargets = [Collections.Generic.List[string]]::new()
-$requestedPaths = @(
-    if ($null -ne $Destination) { $Destination }
+$requests = @(
     if ($PSBoundParameters.ContainsKey('Targets') -or -not $PSBoundParameters.ContainsKey('Destination')) {
         foreach ($targetName in ($Targets -split ',')) {
             $targetName = $targetName.Trim().ToLowerInvariant()
             $namedTargets.Add($targetName)
+            $targetMode = $Mode
+            if ($Mode -eq 'Auto') {
+                $targetMode = if ($targetName -in @('gemini', 't3-antigravity')) { 'Copy' } else { 'Link' }
+            }
             if ($targetName -eq 't3-antigravity') {
-                Get-T3Destinations
+                foreach ($path in Get-T3Destinations) {
+                    [pscustomobject]@{ Path = $path; TargetMode = $targetMode }
+                }
             }
             elseif ($skillRoots.ContainsKey($targetName)) {
-                Join-Path $HOME ($skillRoots[$targetName] + '/agent-teams')
+                $path = Join-Path $HOME ($skillRoots[$targetName] + '/agent-teams')
+                [pscustomobject]@{ Path = $path; TargetMode = $targetMode }
             }
             else {
                 throw "Unknown target '$targetName'. Choose gemini, claude, codex, agents, or t3-antigravity."
             }
         }
     }
+    $targetMode = if ($Mode -eq 'Auto') { 'Link' } else { $Mode }
+    foreach ($path in $Destination) {
+        [pscustomobject]@{ Path = $path; TargetMode = $targetMode }
+    }
 )
-if ($requestedPaths.Count -eq 0) { throw 'Select at least one install target or destination.' }
+if ($requests.Count -eq 0) { throw 'Select at least one install target or destination.' }
+
+if ($Mode -eq 'Link' -and ('gemini' -in $namedTargets -or 't3-antigravity' -in $namedTargets)) {
+    Write-Warning 'Antigravity on Windows skips junction directories under config/skills/. Use -Mode Auto or -Mode Copy for Antigravity targets.'
+}
 
 $separator = [IO.Path]::DirectorySeparatorChar
 $separators = [char[]]@($separator, [IO.Path]::AltDirectorySeparatorChar)
-$sourcePrefix = $sourcePath.TrimEnd($separator) + $separator
 $comparison = [StringComparison]::OrdinalIgnoreCase
 $destinations = [Collections.Generic.List[string]]::new()
-$plans = @(
-    foreach ($requestedPath in $requestedPaths) {
-        if ([string]::IsNullOrWhiteSpace($requestedPath)) { throw 'Pass a non-empty install destination.' }
-        $providerInfo = $null
-        $driveInfo = $null
-        $absolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
-            $requestedPath, [ref]$providerInfo, [ref]$driveInfo)
-        if ($providerInfo.Name -ne 'FileSystem') { throw "Expected a filesystem path at '$requestedPath'." }
-        $pathRoot = [IO.Path]::GetPathRoot($absolutePath)
-        $absolutePath = $absolutePath.TrimEnd($separators)
-        if ($absolutePath -ieq $pathRoot.TrimEnd($separators)) {
-            throw "Cannot use a filesystem root as an install target ('$requestedPath')."
+$plansByPath = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+$planList = [Collections.Generic.List[object]]::new()
+foreach ($request in $requests) {
+    $requestedPath = $request.Path
+    if ([string]::IsNullOrWhiteSpace($requestedPath)) { throw 'Pass a non-empty install destination.' }
+    $providerInfo = $null
+    $driveInfo = $null
+    $absolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        $requestedPath, [ref]$providerInfo, [ref]$driveInfo)
+    if ($providerInfo.Name -ne 'FileSystem') { throw "Expected a filesystem path at '$requestedPath'." }
+    $pathRoot = [IO.Path]::GetPathRoot($absolutePath)
+    $absolutePath = $absolutePath.TrimEnd($separators)
+    if ($absolutePath -ieq $pathRoot.TrimEnd($separators)) {
+        throw "Cannot use a filesystem root as an install target ('$requestedPath')."
+    }
+    $parent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($absolutePath))
+    $destinationPath = [IO.Path]::Combine($parent, [IO.Path]::GetFileName($absolutePath))
+    if ($plansByPath.ContainsKey($destinationPath)) {
+        if ($request.TargetMode -eq 'Copy' -and $plansByPath[$destinationPath].TargetMode -ne 'Copy') {
+            $plansByPath[$destinationPath].TargetMode = 'Copy'
         }
-        $parent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($absolutePath))
-        $destinationPath = [IO.Path]::Combine($parent, [IO.Path]::GetFileName($absolutePath))
-        if ($destinationPath -in $destinations) { continue }
-        if ($sourcePath -ieq $destinationPath -or $sourcePath.StartsWith($destinationPath + $separator, $comparison) -or
-            $destinationPath.StartsWith($sourcePrefix, $comparison)) {
-            throw "Source '$sourcePath' overlaps install target '$destinationPath'. Use a separate source directory."
-        }
-        foreach ($otherDestination in $destinations) {
-            if ($destinationPath.StartsWith($otherDestination + $separator, $comparison) -or
-                $otherDestination.StartsWith($destinationPath + $separator, $comparison)) {
-                throw "Install targets '$otherDestination' and '$destinationPath' overlap. Select them separately."
-            }
-        }
-        $destinations.Add($destinationPath)
-        [pscustomobject]@{
-            Parent = $parent
-            Path = $destinationPath
-            Action = Get-Action $destinationPath $sourcePath
+        continue
+    }
+    if (Test-PathOverlap $sourcePath $destinationPath) {
+        throw "Source '$sourcePath' overlaps install target '$destinationPath'. Use a separate source directory."
+    }
+    foreach ($otherDestination in $destinations) {
+        if (Test-PathOverlap $destinationPath $otherDestination) {
+            throw "Install targets '$otherDestination' and '$destinationPath' overlap. Select them separately."
         }
     }
-)
+    $destinations.Add($destinationPath)
+    $plan = [pscustomobject]@{
+        Parent = $parent
+        Path = $destinationPath
+        TargetMode = $request.TargetMode
+        Action = $null
+    }
+    $plansByPath[$destinationPath] = $plan
+    $planList.Add($plan)
+}
+foreach ($plan in $planList) {
+    $plan.Action = Get-Action $plan.Path $sourcePath $plan.TargetMode
+}
+$plans = @($planList)
+if ('Copy' -in $plans.TargetMode) { Assert-CopySource $sourceItem }
 
 $conflicts = @($plans | Where-Object { $_.Action -in @('Conflict', 'FileConflict') })
 if ($conflicts.Count -gt 0) {
@@ -267,7 +321,10 @@ if ($conflicts.Count -gt 0) {
     throw 'Resolve the install target conflicts or select a different set of targets.'
 }
 
-$operation = if ($Mode -eq 'Link') { 'Create junction' } else { 'Copy skill to' }
+foreach ($plan in $plans) {
+    if ($plan.Action -eq 'Replace') { Get-BackupRoot $plan.Parent | Out-Null }
+}
+
 foreach ($plan in $plans) {
     if ($plan.Action -eq 'Linked') {
         "Already linked '$($plan.Path)' -> '$sourcePath'."
@@ -276,8 +333,10 @@ foreach ($plan in $plans) {
     if ($DryRun) {
         if (-not [IO.Directory]::Exists($plan.Parent)) { "DRY RUN  Create parent '$($plan.Parent)'." }
         if ($plan.Action -eq 'Replace') {
-            "DRY RUN  Move '$($plan.Path)' to '$(Get-BackupPath $plan.Path)'."
+            $backupRoot = Get-BackupRoot $plan.Parent
+            "DRY RUN  Move '$($plan.Path)' to '$(Get-BackupPath $backupRoot $plan.Path)'."
         }
+        $operation = if ($plan.TargetMode -eq 'Link') { 'Create junction' } else { 'Copy skill to' }
         "DRY RUN  $operation '$($plan.Path)' from '$sourcePath'."
         continue
     }
@@ -293,7 +352,7 @@ foreach ($plan in $plans) {
     $candidate = [IO.Path]::Combine($stagingPath, 'agent-teams')
     $backupPath = $null
     try {
-        if ($Mode -eq 'Link') {
+        if ($plan.TargetMode -eq 'Link') {
             $junctionTarget = $sourcePath
             if ($PSVersionTable.PSEdition -eq 'Desktop') {
                 # Windows PowerShell expands wildcards in the junction target.
@@ -305,20 +364,22 @@ foreach ($plan in $plans) {
             Copy-Item -LiteralPath $sourcePath -Destination $candidate -Recurse -Force
         }
 
-        $action = Get-Action $destinationPath $sourcePath
+        $action = Get-Action $destinationPath $sourcePath $plan.TargetMode
         if ($action -eq 'Linked') {
             "Already linked '$destinationPath' -> '$sourcePath'."
             continue
         }
         if ($action -in @('Conflict', 'FileConflict')) { throw (Get-ConflictMessage $action $destinationPath) }
         if ($action -eq 'Replace') {
-            $backup = Get-BackupPath $destinationPath
+            $backupRoot = Get-BackupRoot $plan.Parent
+            $backup = Get-BackupPath $backupRoot $destinationPath
+            [IO.Directory]::CreateDirectory($backupRoot) | Out-Null
             Move-Entry (Get-Entry $destinationPath) $backup
             $backupPath = $backup
             "Moved '$destinationPath' to '$backupPath'."
         }
         [IO.Directory]::Move($candidate, $destinationPath)
-        if ($Mode -eq 'Link') { "Linked '$destinationPath' -> '$sourcePath'." }
+        if ($plan.TargetMode -eq 'Link') { "Linked '$destinationPath' -> '$sourcePath'." }
         else { "Copied '$sourcePath' to '$destinationPath'." }
     }
     catch {
@@ -328,7 +389,7 @@ foreach ($plan in $plans) {
         throw
     }
     finally {
-        if ($Mode -eq 'Link' -and $null -ne (Get-Entry $candidate)) {
+        if ($plan.TargetMode -eq 'Link' -and $null -ne (Get-Entry $candidate)) {
             [IO.Directory]::Delete($candidate)
         }
         [IO.Directory]::Delete($stagingPath, $true)

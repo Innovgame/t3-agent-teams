@@ -66,7 +66,7 @@ pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
 ./scripts/install.ps1 -Targets codex,agents
 ./scripts/install.ps1 -Targets codex -Mode Copy -Force
 ./scripts/install.ps1 -Targets t3-antigravity -DryRun
-./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams'
+./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams' -Mode Copy
 ./scripts/install.ps1 -SkipCodeGraph
 ```
 
@@ -95,7 +95,9 @@ bash scripts/install.sh --skip-codegraph
 | `agents` | `~/.agents/skills/agent-teams` |
 | `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
 
-链接模式在 Windows 上创建目录联接，在 macOS 和 Linux 上创建符号链接。保持检出目录的位置，链接即可持续生效。链接已指向同一解析后源目录时，重跑会复用已有的技能链接。需要独立副本时可选复制模式。已有目录或其他链接需要显式指定强制替换，原路径会先移到同级的带时间戳 `<destination>.bak.*`。任一目标被阻塞时，预演和正式安装都会先回报冲突并以非零状态退出。若 `mv` 不支持 `-T`，Bash 安装器使用 Perl 按指定路径重命名。[PowerShell 安装器](scripts/install.ps1)、[Bash 安装器](scripts/install.sh)
+Windows 上默认使用 `-Mode Auto`。Antigravity 会跳过 `config/skills/` 下的目录联接，因此 `gemini` 和 `t3-antigravity` 使用 `Copy`，而 `claude`、`codex`、`agents` 和自定义目标使用 `Link`（目录联接）。也可显式指定 `-Mode Copy` 或 `-Mode Link`。在 macOS 和 Linux 上，`--mode auto` 默认创建符号链接。保持检出目录的位置，链接即可持续生效。链接已指向同一解析后源目录时，重跑会复用已有的技能链接。
+
+使用 `-Force` 或 `--force` 替换已有目录或其他链接时，安装器会将原内容移到目标父目录外的同级 `<parent>-backup/` 目录（默认命名目标为 `../skills-backup/`；位于文件系统根目录下的目标为该根目录下的 `.agent-teams-backup/`），并为备份加上时间戳，避免智能体重复加载 `SKILL.md`。任一目标被阻塞时，预演和正式安装都会先回报冲突并以非零状态退出。若 `mv` 不支持 `-T`，Bash 安装器使用 Perl 按指定路径重命名。[PowerShell 安装器](scripts/install.ps1)、[Bash 安装器](scripts/install.sh)
 
 在 T3 Code 中，通过 MCP 设置或 `t3_mcp_server_update` 注册服务。命令填 `codegraph`，参数填 `serve --mcp --no-telemetry`。Windows 上通过 npm 安装后，也可用 `node` 作为命令。将 `npm prefix -g` 返回目录下的 `node_modules/@colbymchenry/codegraph/npm-shim.js` 绝对路径放在参数首位。
 

@@ -4,9 +4,10 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage: bash scripts/install.sh [--source PATH] [--targets TARGETS] [--dest PATH]...
-                               [--mode link|copy] [--force] [--dry-run] [--skip-codegraph]
+                               [--mode auto|link|copy] [--force] [--dry-run] [--skip-codegraph]
 TARGETS is a comma-separated list of gemini, claude, codex, agents, and t3-antigravity.
 Without --targets or --dest, the default targets are gemini, claude, codex, and agents.
+The default mode, auto, uses links.
 Use --skip-codegraph to install only the skill.
 USAGE
 }
@@ -83,10 +84,27 @@ conflict_message() {
     fi
 }
 
+get_backup_root() {
+    local parent=$1 root resolved target
+    if [[ $parent == / ]]; then
+        root=/.agent-teams-backup
+    else
+        root="${parent%/*}/${parent##*/}-backup"
+    fi
+    resolved=$(resolve_parent "$root") || return 1
+    [[ $resolved == "$root" ]] || fail "Backup directory '$root' redirects outside its expected path."
+    for target in "$source_path" "${destinations[@]}"; do
+        if contains_path "$root" "$target" || contains_path "$target" "$root"; then
+            fail "Backup directory '$root' overlaps source or install target '$target'."
+        fi
+    done
+    printf '%s\n' "$root"
+}
+
 get_backup_path() {
-    local path=$1 timestamp base backup suffix=1
+    local root=$1 path=$2 timestamp base backup suffix=1
     timestamp=$(date -u +%Y%m%dT%H%M%SZ)
-    base="$path.bak.$timestamp"
+    base="$root/${path##*/}.bak.$timestamp"
     backup=$base
     while path_exists "$backup"; do
         backup="$base.$suffix"
@@ -115,7 +133,7 @@ move_entry() {
 }
 
 install_target() (
-    local destination=$1 parent=${1%/*} stage staged action backup_path backup=
+    local destination=$1 parent=${1%/*} stage staged action backup_root backup_path backup=
     parent=${parent:-/}
     mkdir -p "$parent"
 
@@ -157,7 +175,9 @@ install_target() (
     fi
 
     if [[ $action == replace ]]; then
-        backup_path=$(get_backup_path "$destination")
+        backup_root=$(get_backup_root "$parent")
+        backup_path=$(get_backup_path "$backup_root" "$destination")
+        mkdir -p "$backup_root"
         move_entry "$destination" "$backup_path"
         backup=$backup_path
         printf "Moved '%s' to '%s'.\n" "$destination" "$backup"
@@ -245,7 +265,7 @@ source_path="$script_directory/../skills/agent-teams"
 target_list=
 targets=()
 requested_paths=()
-mode=link
+mode=auto
 force=0
 dry_run=0
 skip_codegraph=0
@@ -270,7 +290,11 @@ while (( $# > 0 )); do
     esac
 done
 
-[[ $mode == link || $mode == copy ]] || fail "Unknown mode '$mode'. Choose link or copy."
+case $mode in
+    auto) mode=link ;;
+    link|copy) ;;
+    *) fail "Unknown mode '$mode'. Choose auto, link, or copy." ;;
+esac
 if [[ -z $target_list && -z ${requested_paths[0]:-} ]]; then
     target_list=gemini,claude,codex,agents
 fi
@@ -358,6 +382,12 @@ done
 (( ! has_conflict )) || fail 'Resolve the install target conflicts or select a different set of targets.'
 
 if (( ! dry_run )); then
+    for index in "${!destinations[@]}"; do
+        if [[ ${actions[index]} == replace ]]; then
+            parent=${destinations[index]%/*}
+            get_backup_root "${parent:-/}" >/dev/null
+        fi
+    done
     mv_supports_no_target=0
     if mv -T --help >/dev/null 2>&1; then
         mv_supports_no_target=1
@@ -378,7 +408,9 @@ for index in "${!destinations[@]}"; do
             printf "DRY RUN  Create parent '%s'.\n" "$parent"
         fi
         if [[ $action == replace ]]; then
-            printf "DRY RUN  Move '%s' to '%s'.\n" "$destination" "$(get_backup_path "$destination")"
+            backup_root=$(get_backup_root "$parent")
+            backup_path=$(get_backup_path "$backup_root" "$destination")
+            printf "DRY RUN  Move '%s' to '%s'.\n" "$destination" "$backup_path"
         fi
         if [[ $mode == link ]]; then
             printf "DRY RUN  Create symlink '%s' -> '%s'.\n" "$destination" "$source_path"

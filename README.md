@@ -68,7 +68,7 @@ pwsh -NoProfile -File ./scripts/install.ps1 -DryRun
 ./scripts/install.ps1 -Targets codex,agents
 ./scripts/install.ps1 -Targets codex -Mode Copy -Force
 ./scripts/install.ps1 -Targets t3-antigravity -DryRun
-./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams'
+./scripts/install.ps1 -Destination '~/.t3/userdata/providers/antigravity/PROVIDER_ID/config/skills/agent-teams' -Mode Copy
 ./scripts/install.ps1 -SkipCodeGraph
 ```
 
@@ -97,7 +97,9 @@ Pass full skill destination paths as a PowerShell `-Destination` array or with o
 | `agents` | `~/.agents/skills/agent-teams` |
 | `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` |
 
-Link mode creates a junction on Windows and a symlink on macOS and Linux. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source reuses the skill links. Use copy mode for a standalone snapshot. An existing directory or different link requires explicit force, which moves it to a timestamped `<destination>.bak.*` sibling before replacement. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
+On Windows, `-Mode Auto` (the default) uses `Copy` for `gemini` and `t3-antigravity` because Antigravity skips junctions under `config/skills/`. It uses `Link` (a junction) for `claude`, `codex`, `agents`, and custom destinations. Use `-Mode Copy` or `-Mode Link` to select a mode explicitly. On macOS and Linux, `--mode auto` defaults to symlinks. Keep the checkout at its installed path so links continue to resolve. Re-running link mode for the same resolved source reuses the skill links.
+
+To replace an existing directory or different link, use `-Force` or `--force`. The installer moves the old entry to a timestamped backup in a sibling `<parent>-backup/` directory outside the target parent (for named targets, `../skills-backup/`; for targets directly under a filesystem root, `.agent-teams-backup/` under that root), so agents do not discover duplicate `SKILL.md` entries. When any target is blocked, both dry runs and live runs report conflicts and exit nonzero before proceeding. The Bash installer uses Perl for exact-path moves when `mv` lacks `-T`. [PowerShell installer](scripts/install.ps1), [Bash installer](scripts/install.sh)
 
 For T3 Code, register the server in T3 MCP settings or with `t3_mcp_server_update`. Set the command to `codegraph` and the arguments to `serve --mcp --no-telemetry`. With npm on Windows, you can use `node` as the command. Prepend the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under the directory returned by `npm prefix -g` to those arguments.
 
