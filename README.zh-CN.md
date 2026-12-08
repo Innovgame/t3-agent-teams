@@ -55,6 +55,10 @@ S/M/L 决定审查深度。实施切片和定向 P0/P1 修复默认用 `reasonin
 
 两位审查者指出同一 P0/P1 缺陷时，主会话将其视为高置信发现。单方有具体证据时，核实所述行为后定级。过滤纯主观偏好。用户明确要求串行终审时，全新的 Neon XHigh 审查者先独立检查原始 diff 和规格，再逐条核验 Astra 的发现，并单列独立发现。见 [任务与审查模板](skills/agent-teams/references/task-templates.md)。
 
+## 防挂起与剪枝重启
+
+子任务使用有退出边界的非交互命令，在同一命令或同类门禁连续失败 2 次后立即熔断并回报阻塞。T3 按异步唤醒推进，禁止轮询、`sleep` 或定时器监控。仅在用户提示卡住或明显超时时，主会话用单次 `t3_thread_read` 查看活动记录，确认卡死后用 `task_cancel` 终止旧任务，收紧范围并新建 `delegate_task`。
+
 ## 快速开始
 
 在本仓库的检出目录运行。安装器默认使用随仓库提供的 [技能文件](skills/agent-teams/SKILL.md)，并选择 Gemini、Claude、Codex 和共享 agents 四个目标。可按 T3 Code 的实际配置选择目标。

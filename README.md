@@ -57,6 +57,10 @@ S/M/L governs review depth. For implementation slices and targeted P0/P1 fixes, 
 
 When both reviewers identify the same P0/P1 defect, the lead treats it as high confidence. When one reviewer supplies concrete evidence, the lead verifies the cited behavior and assigns severity. Drop subjective preferences. If the user explicitly asks for serial final verification, the fresh Neon XHigh reviewer examines the raw diff and spec independently before checking each Astra finding and listing additional gaps. See the [task and review templates](skills/agent-teams/references/task-templates.md).
 
+## Stall guardrails and prune-and-respawn
+
+Subagents run non-interactive commands with a defined exit condition and use a 2-strike circuit breaker to stop and report a blocker after two consecutive failures of the same command or gate type. The lead waits for T3’s asynchronous wakeups without polling, sleeps, or timers. If the user reports a stall or the task clearly times out, the lead diagnoses it with a single `t3_thread_read` activity check, then uses `task_cancel` and starts a fresh, narrower `delegate_task` when the stall is confirmed.
+
 ## Quick start
 
 Open a checkout of this repository. The installer defaults to the bundled [skill](skills/agent-teams/SKILL.md) and the Gemini, Claude, Codex, and shared agents targets. Choose the roots that match your T3 Code setup.

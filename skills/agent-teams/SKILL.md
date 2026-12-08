@@ -31,6 +31,8 @@ Neon 默认负责编排和 UI 定调，Neon 与 Claude 主会话按原子实施�
 - 每个线程首次调用 `delegate_task` 前先调用一次 `orchestrator_capabilities`。核对 provider、model 和对应选项。若目标不可用，告知用户，按其已授权的模型或当前会话可直接完成的范围推进。
 - 用 T3 Code 的 `delegate_task` 委派，禁止使用 Antigravity 的 `invoke_subagent` 或 `swarm`。每次审查、复查或定向修复都新建一次 `delegate_task`，禁止用 `t3_thread_send` 续接旧工作线程。
 - 使用异步委派，按工具返回的唤醒流程继续。禁止轮询 `task_status` 或用 `sleep` 等待。并行盲审时先发出两个独立任务，随后按唤醒流程收集两份结果。
+- **子任务防挂起与自熔断。** 在每份简报中要求命令非交互且有退出边界（如 `git --no-pager`，禁止无超时的阻塞式 watch/dev server）。同一命令或同类门禁连续失败 **2 次**，或陷入 A-B 来回修改时，立即停手并回报已尝试方案、精确报错、根因假设及需主会话决策项。
+- **卡死诊断与剪枝重启（不主动轮询）。** 平时按异步唤醒推进，禁止轮询 `task_status` 或用 `sleep`、定时器监控。仅在用户提示卡住或明显超时时，主会话用单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断。仍在推进则如实回报并继续等唤醒。确认停滞在 `Provider retry`、反复调用工具无进展或任务发散时，立即用 `task_cancel` 结束旧任务，禁用 `t3_thread_interrupt` 和 `t3_thread_send`，压缩失败原因并收紧范围后新建 `delegate_task`。
 - 设置 `delegate_task` 的 `role`。实施和定向修复用 `implementation`，审查和复审用 `review`，只读 UI 顾问用 `design`，只读探索用 `research`。
 - 子 Agent 不继承父会话对话。`task` 必须自包含，按角色提供所需证据或精确引用。审查者、探索者和 UI 顾问的任务明确要求只读。委派时按阶段选用 [任务与审查模板](./references/task-templates.md)。
 - 任何读取未提交工作树改动的只读审查者、探索者或 UI 顾问都必须用 `isolation: "shared"`。主会话在读取期间保持工作树不变。`worktree` 从提交基线创建，无法读取这些未提交改动。
