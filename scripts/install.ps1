@@ -113,11 +113,11 @@ function Get-T3Destinations {
 }
 
 function Find-ToolPath([string]$Name) {
-    $command = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue
+    $command = Get-Command -Name $Name -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
     if ($null -eq $command) {
-        $command = Get-Command -Name $Name -CommandType ExternalScript -ErrorAction SilentlyContinue
+        $command = Get-Command -Name $Name -CommandType ExternalScript -TotalCount 1 -ErrorAction SilentlyContinue
     }
-    if ($null -ne $command) { $command.Source }
+    if ($null -ne $command) { [string](@($command)[0].Source) }
 }
 
 function Install-CodeGraph([string]$TargetCsv) {
