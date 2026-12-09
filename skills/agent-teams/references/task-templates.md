@@ -4,13 +4,14 @@
 
 ## 1. 只读调研与方案思考 · Antigravity gemini-4-neon（默认 High / 复杂难题 XHigh）
 
-委派时设置 `role: "research"`、`isolation: "shared"`，目标为 `antigravity` / `gemini-4-neon`。陌生大仓库梳理、长日志调查或常规澄清用 `{"thought_level":"high"}`。需求未明、复杂架构权衡或跨模块深层根因用 `{"thought_level":"xhigh"}`。在非纯只读开发任务派发调研前，若根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，由主会话在根目录执行 `codegraph init`，然后将 `.codegraph/` 追加至 `git rev-parse --git-path info/exclude` 所指的本地排除文件（非 Git 仓库或已忽略时跳过追加）。调研子任务始终保持只读。
+委派时设置 `role: "research"`、`isolation: "shared"`，目标为 `antigravity` / `gemini-4-neon`。陌生大仓库梳理、长日志调查或常规澄清用 `{"thought_level":"high"}`。需求未明、复杂架构权衡或跨模块深层根因用 `{"thought_level":"xhigh"}`。只要目标目录是代码仓库，主会话派发前（含纯只读架构评估）均须先执行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1)（macOS/Linux 用 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)），脚本会先写入本地 `git info/exclude` 再非交互 `init`，不污染工作树，并将输出如实填入下方必填 `CodeGraph:` 字段。调研子任务始终保持只读。
 
 ```text
 任务
 在全新上下文中调研这项需求或已观察到的故障，厘清实现方案与接口边界。[一句话目标或实际症状]
 可读范围：[相关目录、文件、日志片段与可用的只读复现命令]
-约束：保持只读。仓库已有 .codegraph/ 索引时，优先用 CodeGraph 的 codegraph_explore MCP 工具，也可用只读 CLI codegraph explore / node / callers / impact / affected 定位符号源码、调用路径和影响范围。CodeGraph 不可用或仓库未建索引时，定向检索并读取文件。索引初始化由主会话负责。
+CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codegraph_explore，MCP 未加载时直接用只读 CLI：codegraph explore / node / callers / impact / affected；无需重复探测 .codegraph，严禁子任务自行 init/sync） | 不可用（原因：...）]
+约束：保持只读。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。
 证据要求：每个符号、接口及依赖必须引用实际读过的 file:line 或已核实的 CodeGraph 输出。将未核实的假设标为「待证」，列出下一步取证位置。主会话只能将已核实的前提作为事实写入实施简报。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
 
@@ -31,6 +32,7 @@
 目标：[一个可验收的改动，以及必要的业务背景]
 验收：[可观察行为和边界条件]
 工作基线：[当前提交或明确的依赖结果]
+CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explore 或只读 CLI 定位调用方，无需探测 .codegraph，不自行 init/sync）」或「不可用（原因：...）」；`worktree` 隔离目录不含主仓未跟踪索引，填「不可用（worktree 隔离基线，依赖下方已核实前提）」]
 可读文件：[精确路径]
 已核实前提与接口引用：[每条关键接口、符号或依赖附 file:line 或已核实的 CodeGraph 输出；未核实的待证项留在主会话，不写入本简报]
 可修改文件：[精确路径，与其他并行实施者互不重叠]
@@ -47,11 +49,14 @@
 
 ## 3. 深度逻辑与安全审查 · Codex gpt-6.2-astra Max
 
+派发审查前，主会话在保持工作树代码不变的前提下先执行 `ensure-codegraph.ps1 -Sync`（或 `ensure-codegraph.sh --sync`）刷新索引，并可将核心改动符号的 `codegraph callers / impact` 摘要附入输入区。
+
 ```text
 任务
 在全新上下文中做只读审查。保持文件及仓库状态不变。
 静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
-输入：规格和验收标准、固定的原始 git diff、改动文件清单。
+输入：规格和验收标准、固定的原始 git diff、改动文件清单（可选：主会话附带的核心符号 codegraph callers/impact 摘要）。
+CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore 或只读 CLI codegraph explore / node / callers / impact / affected 追查调用方与影响面；无需重复探测，严禁自行 init/sync） | 不可用（原因：...）]
 焦点：逻辑正确性、边界条件、并发或状态竞态、安全、性能、回归和测试覆盖缺口。
 
 回报
@@ -61,13 +66,14 @@
 
 ## 4. 全局规格与架构审查 · Antigravity gemini-4-neon XHigh
 
-委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。
+委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。派发前与第 3 节共用同一次 `ensure-codegraph -Sync` 结果。
 
 ```text
 任务
 在全新上下文中做独立、只读审查。保持文件及仓库状态不变。
 静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
-输入：规格和验收标准、固定的原始 git diff、改动文件清单。
+输入：规格和验收标准、固定的原始 git diff、改动文件清单（可选：主会话附带的核心符号 codegraph callers/impact 摘要）。
+CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore，MCP 未加载时直接用只读 CLI codegraph explore / node / callers / impact / affected 核查跨模块隐式契约；无需重复探测，严禁自行 init/sync） | 不可用（原因：...）]
 焦点：规格漏项或偏离、跨模块隐式契约、架构一致性、过度设计、UI 或文档同步。
 
 回报
@@ -82,6 +88,7 @@
 ```text
 阶段一
 保持只读。先阅读原始规格、验收标准、固定的原始 git diff 与改动文件。
+CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore，MCP 未加载时直接用只读 CLI codegraph explore / node / callers / impact / affected；严禁自行 init/sync） | 不可用（原因：...）]
 静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
 独立记录疑点、触发条件、影响和行号。完成本阶段后再打开 Astra 报告。
 
@@ -108,6 +115,7 @@
 - [P0/P1] [精确文件:行号] [触发条件、实际影响、预期行为]
 
 改动范围：[精确可修改文件]
+CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explore 或只读 CLI 定位调用方，无需探测 .codegraph，不自行 init/sync）」或「不可用（原因：...）」；`worktree` 填「不可用（worktree 隔离基线，依赖上述已核实定位）」]
 验证命令：[能证明修复的命令及适用门禁]
 简报前提冲突：源码或编译、类型检查报错与简报前提冲突时，立即停手，向主会话回报冲突前提与具体源码行号或诊断。禁止猜测或绕过冲突。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。

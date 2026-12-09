@@ -150,7 +150,86 @@ function Find-ToolPath([string]$Name) {
     if ($null -ne $command) { [string](@($command)[0].Source) }
 }
 
-function Install-CodeGraph([string]$TargetCsv) {
+function Resolve-RuleFileTarget([string]$Path, [int]$Depth = 0) {
+    if ($Depth -ge 40) { throw "Too many symlink hops while resolving '$Path'." }
+    $entry = Get-Entry $Path
+    if ($null -eq $entry) { return $Path }
+    if ($entry.LinkType -eq 'SymbolicLink') {
+        $target = [string](@($entry.Target)[0])
+        if (-not $target) { return $Path }
+        $parent = [IO.Path]::GetDirectoryName($Path)
+        $next = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $target))
+        return Resolve-RuleFileTarget $next ($Depth + 1)
+    }
+    return $Path
+}
+
+function Reconcile-CodeGraphGlobalRules([string[]]$CodeGraphTargets) {
+    $ruleFiles = [Collections.Generic.List[string]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($target in $CodeGraphTargets) {
+        $full = switch ($target) {
+            'gemini' { Join-Path $HOME '.gemini/GEMINI.md' }
+            'antigravity' { Join-Path $HOME '.gemini/GEMINI.md' }
+            'claude' {
+                $claudeDir = if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_CONFIG_DIR)) {
+                    $pInfo = $null; $dInfo = $null
+                    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CLAUDE_CONFIG_DIR.Trim(), [ref]$pInfo, [ref]$dInfo)
+                }
+                else { Join-Path $HOME '.claude' }
+                Join-Path $claudeDir 'CLAUDE.md'
+            }
+            'codex' {
+                $codexDir = if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
+                    $pInfo = $null; $dInfo = $null
+                    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME.Trim(), [ref]$pInfo, [ref]$dInfo)
+                }
+                else { Join-Path $HOME '.codex' }
+                Join-Path $codexDir 'AGENTS.md'
+            }
+            default { $null }
+        }
+        if ($full -and $seen.Add($full)) { $ruleFiles.Add($full) }
+    }
+    $emDash = [string][char]0x2014
+    $legacyLine = 'If there is no `.codegraph/` directory, skip CodeGraph entirely ' + $emDash + ' indexing is the user''s decision.'
+    $reconciledLine = 'If there is no `.codegraph/` directory, skip CodeGraph in ad-hoc chats ' + $emDash + ' indexing is the user''s decision, except when an active workflow skill (such as `$agent-teams`) explicitly authorizes initializing `.codegraph/` via local Git `info/exclude`.'
+    $blockPattern = '(?ms)(^[ \t]*<!-- CODEGRAPH_START -->[ \t]*\r?\n.*?)(^[ \t]*<!-- CODEGRAPH_END -->[ \t]*(?:\r?\n|$))'
+    foreach ($ruleFile in $ruleFiles) {
+        if ($DryRun) {
+            "DRY RUN  Reconcile CodeGraph global rule exception in '$ruleFile' if present."
+            continue
+        }
+        if (-not [IO.File]::Exists($ruleFile)) { continue }
+        $writeTarget = Resolve-RuleFileTarget $ruleFile
+        if (-not [IO.File]::Exists($writeTarget)) { continue }
+        $bytes = [IO.File]::ReadAllBytes($writeTarget)
+        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $encoding = New-Object System.Text.UTF8Encoding($hasBom)
+        $content = if ($hasBom) { $encoding.GetString($bytes, 3, $bytes.Length - 3) } else { $encoding.GetString($bytes) }
+        $match = [regex]::Match($content, $blockPattern)
+        if (-not $match.Success) { continue }
+        $block = $match.Groups[1].Value
+        if (-not $block.Contains($legacyLine)) { continue }
+        $updatedBlock = $block.Replace($legacyLine, $reconciledLine)
+        if ($updatedBlock -ceq $block) { continue }
+        $updated = $content.Substring(0, $match.Groups[1].Index) + $updatedBlock + $content.Substring($match.Groups[1].Index + $match.Groups[1].Length)
+        $parent = [IO.Path]::GetDirectoryName($writeTarget)
+        $tempFile = [IO.Path]::Combine($parent, ".$([IO.Path]::GetFileName($writeTarget)).tmp.$([guid]::NewGuid().ToString('N'))")
+        try {
+            [IO.File]::WriteAllText($tempFile, $updated, $encoding)
+            [IO.File]::Replace($tempFile, $writeTarget, [NullString]::Value)
+        }
+        catch {
+            if ([IO.File]::Exists($tempFile)) { [IO.File]::Delete($tempFile) }
+            throw
+        }
+        "Reconciled CodeGraph rule exception in '$ruleFile'."
+    }
+}
+
+function Install-CodeGraph([string[]]$CodeGraphTargets) {
+    $TargetCsv = ($CodeGraphTargets | Select-Object -Unique) -join ','
     $codeGraph = Find-ToolPath 'codegraph'
     if (-not $DryRun) { 'Skill installation succeeded.' }
     if (-not $codeGraph) {
@@ -164,6 +243,7 @@ function Install-CodeGraph([string]$TargetCsv) {
         else { "DRY RUN  Run 'npm install -g @colbymchenry/codegraph'." }
         if ($TargetCsv) { "DRY RUN  Run 'codegraph install --target $TargetCsv --location global --yes'." }
         else { 'DRY RUN  No named targets selected for CodeGraph registration.' }
+        if ($CodeGraphTargets.Count -gt 0) { Reconcile-CodeGraphGlobalRules $CodeGraphTargets }
     }
     else {
         # Handle native exit codes explicitly on both Windows PowerShell and PowerShell 7.
@@ -201,9 +281,10 @@ function Install-CodeGraph([string]$TargetCsv) {
                 "& '$retryPath' install --target $TargetCsv --location global --yes"
                 throw "CodeGraph agent registration failed (exit $LASTEXITCODE). Skill installation already succeeded."
             }
+            Reconcile-CodeGraphGlobalRules $CodeGraphTargets
         }
     }
-    'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project.'
+    'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project or let agent-teams preflight run ensure-codegraph.ps1.'
 }
 
 if (-not $PSBoundParameters.ContainsKey('Source')) {
@@ -397,9 +478,11 @@ foreach ($plan in $plans) {
 }
 
 if (-not $SkipCodeGraph) {
-    $codeGraphTargets = switch ($namedTargets) {
-        { $_ -in @('claude', 'codex', 'gemini') } { $_ }
-        't3-antigravity' { 'antigravity' }
-    }
-    Install-CodeGraph (($codeGraphTargets | Select-Object -Unique) -join ',')
+    $codeGraphTargets = @(
+        switch ($namedTargets) {
+            { $_ -in @('claude', 'codex', 'gemini') } { $_ }
+            't3-antigravity' { 'antigravity' }
+        }
+    )
+    Install-CodeGraph $codeGraphTargets
 }

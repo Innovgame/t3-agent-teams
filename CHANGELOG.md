@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **跨平台幂等 CodeGraph 预检脚本（`skills/agent-teams/scripts/ensure-codegraph.ps1` / `ensure-codegraph.sh`）**：自动识别 Git 根路径及索引目录（支持 `CODEGRAPH_DIR` 与 WSL `.codegraph-wsl`），先用 `git check-ignore` 与本地 `git info/exclude`（拒绝符号链接）保证排除生效，再非交互执行 `codegraph init --yes --local-only`（禁用无 watch 时的自动 Git hooks 写入，支持 `-Sync` / `--sync` 与 `-DryRun` / `--dry-run`），以 `codegraph.db` 及已索引文件数校验真实就绪状态，确保 `git status`、Git hooks 与工作树零污染。
+- **模板必填 `CodeGraph:` 交接字段**：在 `skills/agent-teams/references/task-templates.md` 的全部 6 套模板（调研、原子实施、三类审查与定向 P0/P1 修复）中统一新增必填 `CodeGraph:` 状态字段，明确区分 `shared` 与 `worktree` 隔离边界，并约定 MCP 截断时直接降级只读 CLI（`codegraph explore / node / callers / impact / affected`）。
+
+### Changed
+
+- **强化 `SKILL.md` CodeGraph 预检触发时机**：将 CodeGraph 预检提拔至「T3 Code 委派协议」顶部，移除容易误伤架构评审的“非纯只读开发任务”豁免口，改为代码仓库首次委派前必跑、M/L 级审查前必跑 `-Sync` / `--sync`（主文件保持 69 行 ≤ 70 行）。
+- **安装器自动对齐全局 CodeGraph 规则冲突**：`scripts/install.ps1` 与 `scripts/install.sh` 在运行 `codegraph install` 后，通过独立行标记匹配与原子替换（兼容 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`、`node` 优先 / `perl` 兜底、保留原编码与 BOM），幂等修正 `GEMINI.md`、`CLAUDE.md`、`AGENTS.md` 中 `<!-- CODEGRAPH_START -->` 块内的无条件跳过语句，允许 `$agent-teams` 等工作流技能通过本地 `info/exclude` 授权初始化。
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

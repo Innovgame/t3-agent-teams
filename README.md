@@ -43,7 +43,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-The bundled skill and templates are authored in compact Chinese (~68 lines in [SKILL.md](skills/agent-teams/SKILL.md)) for token efficiency; summaries and task outputs follow the user's conversation language.
+The bundled skill and templates are authored in compact Chinese (~69 lines in [SKILL.md](skills/agent-teams/SKILL.md)) for token efficiency; summaries and task outputs follow the user's conversation language.
 
 ## Table of Contents
 
@@ -88,8 +88,8 @@ The default preset uses three models across five specialized roles:
 2. **Code-evidence grounding and premise-conflict fast-fail.**
    - Every symbol, interface, and dependency in research output must cite an actual `file:line` read or verified CodeGraph result; unverified assumptions are marked `待证` and stay with the lead.
    - If actual source code or compiler/typecheck diagnostics contradict a brief premise, Sol stops immediately on the first conflict and reports concrete evidence instead of guessing or hacking around it.
-3. **Zero-pollution CodeGraph automation.**
-   - Before dispatching research on a writable development task in an unindexed repo, the lead runs `codegraph init` at the root (if `codegraph` is installed) and appends `.codegraph/` to the repo's local Git exclude file (`git rev-parse --git-path info/exclude`), leaving `git status` and shared `.gitignore` clean. In indexed repos, researchers prefer `codegraph_explore` MCP and read-only CLI queries (`explore / node / callers / impact / affected`, refreshing with `codegraph sync` after large refactors if CLI results go stale).
+3. **Zero-pollution CodeGraph preflight and handoffs.**
+   - Before the first `delegate_task` in any code repository (including read-only architecture evaluations, implementation, and reviews), the lead runs the bundled [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh) preflight. It writes an anchored root exclude pattern into the repo's local Git exclude file (`git rev-parse --git-path info/exclude`) **before** running non-interactive `codegraph init --yes --local-only` (with automatic Git hook installation disabled in watch-disabled environments), keeping `git status`, `git diff`, Git hooks, and shared `.gitignore` completely clean. Before M/L-tier reviews, the lead runs `-Sync` / `--sync` and records the status in the mandatory `CodeGraph:` template handoff field; delegates prefer `codegraph_explore` MCP and fall back directly to read-only CLI (`explore / node / callers / impact / affected`) whenever a host truncates MCP tool budgets.
 4. **Atomic slicing with capped `worktree` handoffs.**
    - Fan out 2–3 disjoint modules to concurrent `isolation: "worktree"` Sol workers (hard cap: 3). Each `worktree` worker passes gates, creates a local atomic commit, and reports its branch and commit SHA without pushing; the lead integrates slices in order and verifies the combined build before review.
 5. **Deterministic gates before review, bounded fixes after.**
@@ -151,6 +151,7 @@ bash ./scripts/install.sh
 
 - **Why `Auto` copies Antigravity targets on Windows:** Antigravity's Windows skill scanner silently skips junction (`ReparsePoint`) folders inside `config/skills/`. On macOS and Linux, `--mode auto` creates symlinks.
 - **Safe out-of-scan backups:** `-Force` / `--force` moves replaced entries to a timestamped backup in the sibling `<parent>-backup/` directory (`../skills-backup/` for named targets; `.agent-teams-backup/` under a filesystem root) so agents never discover duplicate `SKILL.md` files.
+- **Global CodeGraph rule alignment:** Unless `-SkipCodeGraph` / `--skip-codegraph` is set, the installers run `codegraph install` and atomically update only the single skip sentence inside `<!-- CODEGRAPH_START --> ... <!-- CODEGRAPH_END -->` in `~/.gemini/GEMINI.md`, `CLAUDE.md` (respecting `CLAUDE_CONFIG_DIR`), and `AGENTS.md` (respecting `CODEX_HOME`) while preserving symlinks, file permissions, and UTF-8 BOM. Existing v1.0.0 users should rerun the installer once (passing `-Force` / `--force` for `Copy` targets such as default Windows `gemini` / `t3-antigravity`, which moves the previous copy to the out-of-scan backup directory) to pick up this alignment.
 - **T3 Code MCP registration:** Register `codegraph` in T3 Code MCP settings or via `t3_mcp_server_update` with command `codegraph` and args `serve --mcp --no-telemetry` (on Windows with npm, you can also use `node` with the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under `npm prefix -g`).
 
 ## Customize the preset
@@ -182,12 +183,13 @@ Check supported providers and options with `orchestrator_capabilities` before yo
 
 ## Contribute
 
-Issues and pull requests are welcome. Before opening a PR, verify PowerShell 5.1 AST parsing, `bash -n`, LF line endings on `scripts/install.sh`, and Markdown link integrity.
+Issues and pull requests are welcome. Before opening a PR, verify PowerShell 5.1 AST parsing, `bash -n`, LF line endings on all `*.sh` scripts (`scripts/install.sh` and `skills/agent-teams/scripts/ensure-codegraph.sh`), and Markdown link integrity.
 
 | Path | Role |
 | --- | --- |
 | `skills/agent-teams/SKILL.md` | Compact core orchestration skill (kept ≤ 70 lines) |
 | `skills/agent-teams/references/` | On-demand delegation, review, stall SOP, and UI templates |
+| `skills/agent-teams/scripts/` | Idempotent cross-platform CodeGraph preflight scripts (`ensure-codegraph.ps1` / `.sh`) |
 | `presets/` | Default T3 Code preset and custom model mapping guide |
 | `scripts/` | Cross-platform PowerShell and Bash installers with CodeGraph setup |
 | `assets/` | Adaptive dark/light SVG logo marks, app icon, and workflow diagrams |

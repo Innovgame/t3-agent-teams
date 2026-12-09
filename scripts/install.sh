@@ -190,9 +190,126 @@ install_target() (
     fi
 )
 
+reconcile_codegraph_rules() {
+    local target rule_file seen_files=: dir rc
+    local legacy_line="If there is no \`.codegraph/\` directory, skip CodeGraph entirely — indexing is the user's decision."
+    local reconciled_line="If there is no \`.codegraph/\` directory, skip CodeGraph in ad-hoc chats — indexing is the user's decision, except when an active workflow skill (such as \`\$agent-teams\`) explicitly authorizes initializing \`.codegraph/\` via local Git \`info/exclude\`."
+    for target in "$@"; do
+        case $target in
+            gemini|antigravity) rule_file="${install_home%/}/.gemini/GEMINI.md" ;;
+            claude)
+                dir=${CLAUDE_CONFIG_DIR:-}
+                dir=${dir#"${dir%%[![:space:]]*}"}
+                dir=${dir%"${dir##*[![:space:]]}"}
+                if [[ -n $dir ]]; then
+                    rule_file="${dir%/}/CLAUDE.md"
+                else
+                    rule_file="${install_home%/}/.claude/CLAUDE.md"
+                fi
+                ;;
+            codex)
+                dir=${CODEX_HOME:-}
+                dir=${dir#"${dir%%[![:space:]]*}"}
+                dir=${dir%"${dir##*[![:space:]]}"}
+                if [[ -n $dir ]]; then
+                    rule_file="${dir%/}/AGENTS.md"
+                else
+                    rule_file="${install_home%/}/.codex/AGENTS.md"
+                fi
+                ;;
+            *) continue ;;
+        esac
+        if [[ $seen_files == *":$rule_file:"* ]]; then
+            continue
+        fi
+        seen_files+="$rule_file:"
+        if (( dry_run )); then
+            printf "DRY RUN  Reconcile CodeGraph global rule exception in '%s' if present.\n" "$rule_file"
+            continue
+        fi
+        [[ -f $rule_file ]] || continue
+        set +e
+        if command -v node >/dev/null 2>&1; then
+            node -e '
+                const fs = require("node:fs");
+                const path = require("node:path");
+                const [file, oldLine, newLine] = process.argv.slice(1);
+                const target = fs.realpathSync(file);
+                const mode = fs.statSync(target).mode & 0o777;
+                const raw = fs.readFileSync(target);
+                const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+                const text = (hasBom ? raw.subarray(3) : raw).toString("utf8");
+                const m = /(^[ \t]*<!-- CODEGRAPH_START -->[ \t]*\r?\n[\s\S]*?)(^[ \t]*<!-- CODEGRAPH_END -->[ \t]*(?:\r?\n|$))/m.exec(text);
+                if (!m || !m[1].includes(oldLine)) process.exit(2);
+                const replaced = m[1].replace(oldLine, newLine);
+                if (replaced === m[1]) process.exit(2);
+                const outText = text.slice(0, m.index) + replaced + text.slice(m.index + m[1].length);
+                const outBuf = hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
+                const tmp = path.join(path.dirname(target), "." + path.basename(target) + ".tmp." + process.pid + "." + Date.now());
+                try {
+                    fs.writeFileSync(tmp, outBuf, { mode });
+                    fs.chmodSync(tmp, mode);
+                    fs.renameSync(tmp, target);
+                } catch (err) {
+                    try { fs.unlinkSync(tmp); } catch {}
+                    throw err;
+                }
+            ' "$rule_file" "$legacy_line" "$reconciled_line"
+            rc=$?
+        elif command -v perl >/dev/null 2>&1; then
+            perl -e '
+                use strict;
+                use warnings;
+                use Cwd qw(abs_path);
+                use File::Basename qw(dirname basename);
+                my ($file, $old, $new) = @ARGV;
+                my $target = abs_path($file);
+                die "realpath: $!\n" unless defined $target;
+                my @st = stat($target) or die "stat: $!\n";
+                my $mode = $st[2] & 0777;
+                open my $fh, "<:raw", $target or die "open read: $!\n";
+                local $/;
+                my $raw = <$fh>;
+                close $fh or die "close read: $!\n";
+                my $bom = "";
+                my $s = $raw;
+                if (substr($raw, 0, 3) eq "\xEF\xBB\xBF") {
+                    $bom = "\xEF\xBB\xBF";
+                    $s = substr($raw, 3);
+                }
+                if ($s !~ /(^[ \t]*<!-- CODEGRAPH_START -->[ \t]*\r?\n.*?)(^[ \t]*<!-- CODEGRAPH_END -->[ \t]*(?:\r?\n|$))/ms) { exit 2; }
+                my ($bstart, $bend) = ($-[1], $+[1]);
+                my $block = substr($s, $bstart, $bend - $bstart);
+                my $pos = index($block, $old);
+                exit 2 if $pos < 0;
+                substr($block, $pos, length($old), $new);
+                substr($s, $bstart, $bend - $bstart, $block);
+                my $tmp = dirname($target) . "/." . basename($target) . ".tmp.$$." . time();
+                open my $out, ">:raw", $tmp or die "open write: $!\n";
+                print {$out} ($bom . $s) or do { close $out; unlink $tmp; die "write: $!\n"; };
+                close $out or do { unlink $tmp; die "close write: $!\n"; };
+                chmod($mode, $tmp) or do { unlink $tmp; die "chmod: $!\n"; };
+                rename($tmp, $target) or do { unlink $tmp; die "rename: $!\n"; };
+                exit 0;
+            ' -- "$rule_file" "$legacy_line" "$reconciled_line"
+            rc=$?
+        else
+            rc=127
+        fi
+        set -e
+        case $rc in
+            0) printf "Reconciled CodeGraph rule exception in '%s'.\n" "$rule_file" ;;
+            2) ;;
+            127) fail "Cannot reconcile CodeGraph rule exception in '$rule_file': neither node nor perl is available." ;;
+            *) fail "Failed to reconcile CodeGraph rule exception in '$rule_file' (exit $rc)." ;;
+        esac
+    done
+}
+
 setup_codegraph() {
     local target target_id target_csv= codegraph_path npm_path npm_prefix
     local codegraph_directory windows_directory registration_status
+    local cg_targets=()
     for target in "$@"; do
         case $target in
             claude|codex|gemini) target_id=$target ;;
@@ -201,6 +318,7 @@ setup_codegraph() {
         esac
         if [[ ",$target_csv," != *",$target_id,"* ]]; then
             target_csv=${target_csv:+$target_csv,}$target_id
+            cg_targets+=("$target_id")
         fi
     done
 
@@ -220,6 +338,7 @@ setup_codegraph() {
         fi
         if [[ -n $target_csv ]]; then
             printf "DRY RUN  Run 'codegraph install --target %s --location global --yes'.\n" "$target_csv"
+            reconcile_codegraph_rules "${cg_targets[@]}"
         else
             printf 'DRY RUN  No named targets selected for CodeGraph registration.\n'
         fi
@@ -255,9 +374,10 @@ setup_codegraph() {
                 fail "$(printf 'CodeGraph agent registration failed (exit %d). Skill installation already succeeded.\nRetry CodeGraph registration with this command.\n%q install --target %s --location global --yes' \
                     "$registration_status" "$codegraph_path" "$target_csv")"
             }
+            reconcile_codegraph_rules "${cg_targets[@]}"
         fi
     fi
-    printf '%s\n' 'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project.'
+    printf '%s\n' 'Register "codegraph serve --mcp --no-telemetry" in T3 Code MCP settings (t3_mcp_server_update). Run "codegraph init" in each project or let agent-teams preflight run ensure-codegraph.sh.'
 }
 
 script_directory=$(physical_directory "$(dirname -- "${BASH_SOURCE[0]}")")

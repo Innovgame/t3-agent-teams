@@ -43,7 +43,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 精炼控制在 68 行以节省常驻上下文，任务摘要与对外输出自动跟随用户当前对话语言。
+内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 精炼控制在 69 行以节省常驻上下文，任务摘要与对外输出自动跟随用户当前对话语言。
 
 ## 目录
 
@@ -88,8 +88,8 @@ bash ./t3-agent-teams/scripts/install.sh
 2. **代码证据锚定与前提冲突即停。**
    - 调研与方案中的每个符号、接口和依赖都必须引用实际读过的 `file:line` 或已核实的 CodeGraph 输出；未核实假设标为 `待证` 留在主会话，禁止作为既定事实传给实施者。
    - 若源码或编译/类型检查报错与简报前提冲突，Sol 首次发现即停手并回报冲突前提与具体证据，禁止猜测或绕路硬凑。
-3. **零污染 CodeGraph 自动初始化。**
-   - 非纯只读开发任务派发调研前，若根目录缺少 `.codegraph/` 且本机 `codegraph` 可用，主会话先执行 `codegraph init` 并将 `.codegraph/` 追加到本仓本地排除文件（`git rev-parse --git-path info/exclude`），不污染 `git status` 和团队 `.gitignore`。已索引时优先 `codegraph_explore` MCP 与只读 CLI（`explore / node / callers / impact / affected`，大改后纯 CLI 遇旧索引可先 `codegraph sync`）。
+3. **零污染 CodeGraph 强制预检与交接。**
+   - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
 4. **原子切片与 `worktree` 交接契约。**
    - 互不冲突的独立模块可用 `isolation: "worktree"` 并行 2–3 路（上限 3 路）；各 `worktree` 实施者跑通门禁后在各自 worktree 生成本地原子提交并回报 `branch + commit SHA`（禁止 push），主会话按依赖顺序合回主工作区、解决冲突并验证组合门禁。
 5. **实施门禁先行与有界修复收敛。**
@@ -151,6 +151,7 @@ bash ./scripts/install.sh
 
 - **为什么 Windows `Auto` 对 Antigravity 目标使用 Copy：** Windows 上 Antigravity 的技能扫描器会静默跳过 `config/skills/` 下的目录联接（`ReparsePoint`）。macOS / Linux 上 `--mode auto` 默认使用符号链接。
 - **扫描外安全备份：** 使用 `-Force` / `--force` 时，旧目录会被加上时间戳移至目标父目录外的同级 `<parent>-backup/`（默认目标即 `../skills-backup/`；文件系统根目录下为 `.agent-teams-backup/`），避免智能体重复扫描旧版 `SKILL.md`。
+- **全局 CodeGraph 规则自动对齐：** 未传 `-SkipCodeGraph` / `--skip-codegraph` 时，安装器在运行 `codegraph install` 后会以原子替换方式仅更新 `~/.gemini/GEMINI.md`、`CLAUDE.md`（兼容 `CLAUDE_CONFIG_DIR`）与 `AGENTS.md`（兼容 `CODEX_HOME`）中 `<!-- CODEGRAPH_START --> ... <!-- CODEGRAPH_END -->` 块内的无条件跳过语句，保留原有符号链接、文件权限与 UTF-8 BOM，不改动用户其他规则。v1.0.0 老用户重跑一次安装器即可自动完成对齐（`Copy` 目标如默认 Windows `gemini` / `t3-antigravity` 需加 `-Force` / `--force`，旧目录会先移至扫描外备份目录）。
 - **T3 Code 注册 CodeGraph MCP：** 在 T3 Code MCP 设置或通过 `t3_mcp_server_update` 注册 `codegraph`，命令填 `codegraph`、参数填 `serve --mcp --no-telemetry`（Windows 上通过 npm 安装后也可用 `node` 直启 `npm prefix -g` 下的 `node_modules/@colbymchenry/codegraph/npm-shim.js`）。
 
 ## 自定义模型预设
@@ -182,12 +183,13 @@ bash ./scripts/install.sh
 
 ## 参与贡献
 
-欢迎提交 Issue 和 Pull Request。提交前请确认 PowerShell 5.1 AST 零报错、`bash -n` 通过、`scripts/install.sh` 保持 LF 行尾，且全仓 Markdown 相对链接有效。
+欢迎提交 Issue 和 Pull Request。提交前请确认 PowerShell 5.1 AST 零报错、`bash -n` 通过、全部 `*.sh` 脚本（`scripts/install.sh` 与 `skills/agent-teams/scripts/ensure-codegraph.sh`）保持 LF 行尾，且全仓 Markdown 相对链接有效。
 
 | 路径 | 职责 |
 | --- | --- |
 | `skills/agent-teams/SKILL.md` | 精炼核心编排技能（控制在 70 行内） |
 | `skills/agent-teams/references/` | 按需加载的任务、审查、排障 SOP 与 UI 手册 |
+| `skills/agent-teams/scripts/` | 幂等跨平台 CodeGraph 预检脚本（`ensure-codegraph.ps1` / `.sh`） |
 | `presets/` | 默认 T3 Code 预设与自定义模型替换指南 |
 | `scripts/` | 支持自动配置 CodeGraph 的跨平台安装器 |
 | `assets/` | 深浅自适应 SVG 标志、应用图标与架构流程图 |
