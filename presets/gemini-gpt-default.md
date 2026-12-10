@@ -11,7 +11,7 @@ Use these exact `target` values with T3 Code `delegate_task`. Query `orchestrato
 | Orchestrator and arbiter / 主编排与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` |
 | Atomic Builder / 原子实施者 | `codex` | `gpt-6.2-sol` | `{"reasoningEffort":"high"}` by default, `{"reasoningEffort":"max"}` for hard coding only / 默认 High，仅疑难编码用 Max |
 | Read-only Researcher and Planner / 只读调研与方案思考者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` for discovery, `{"thought_level":"xhigh"}` for ambiguous requirements, complex trade-offs, or deep root causes / 常规调研用 High，需求未明、复杂权衡或深层根因用 XHigh |
-| Logic Reviewer / 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"max"}` |
+| Logic Reviewer / 深度逻辑审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"xhigh"}` by default, up to `{"reasoningEffort":"max"}` for high-risk L-tier core concurrency/security only / 默认 XHigh，仅 L 级高风险核心并发/安全最高升 Max |
 | Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"xhigh"}` |
 
 The preset assigns three models to five roles. Select Neon High as the default top-level session.
@@ -50,9 +50,9 @@ The Atomic Builder only writes or fixes code and runs deterministic gates from a
 
 原子实施者只按已厘清且无歧义的简报编写代码、定向修复并运行确定性门禁。开放式探索和架构研判由调研承担。`reasoningEffort` 仅允许默认的 `"high"` 与疑难编码专用的 `"max"`，后者适用于复杂并发、分布式竞态或底层算法等编码问题。若源码或编译、类型检查报错与简报前提冲突，立即停手，向主会话回报冲突前提与具体证据。禁止猜测或绕过冲突。
 
-For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra Max and Neon XHigh as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
+For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For reviewers use `role: "review"`, `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. On L-tier changes, start Astra (`XHigh` by default, up to `Max` for high-risk core concurrency or security review) and Neon XHigh as separate asynchronous calls with the same raw evidence and follow the host's wakeups.
 
-单线委派使用 `isolation: "shared"`。worktree 实施者需要可用的提交基线。审查使用 `role: "review"` 与 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。L 级分别异步启动 Astra Max 和 Neon XHigh，提供相同的原始证据并按工具唤醒继续。
+单线委派使用 `isolation: "shared"`。worktree 实施者需要可用的提交基线。审查使用 `role: "review"` 与 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。L 级分别异步启动 Astra（默认 `XHigh`，高风险核心并发/安全最高升 `Max`）和 Neon XHigh，提供相同的原始证据并按工具唤醒继续。
 
 Use `isolation: "shared"` for every read-only `review`, `research`, or `design` delegate inspecting uncommitted changes. Keep the parent's working tree steady while delegates read it. Worktrees start from a committed baseline.
 

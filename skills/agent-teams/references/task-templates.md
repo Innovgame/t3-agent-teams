@@ -47,17 +47,22 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 - 交接引用：使用 `worktree` 并行时，门禁通过后在当前 worktree 生成本地原子提交并回报 `branch` 与 `commit SHA`（禁止 push）；使用 `shared` 时保留工作树改动供主会话核对。
 ```
 
-## 3. 深度逻辑与安全审查 · Codex gpt-6.2-astra Max
+## 3. 深度逻辑与安全审查 · Codex gpt-6.2-astra（默认 XHigh / 高风险 L 级最高 Max）
+
+委派目标为 `codex` / `gpt-6.2-astra`。M 级与常规 L 级的 `target.options` 默认使用 `{"reasoningEffort":"xhigh"}`，仅 L 级高风险核心并发或安全审查最高可升至 `{"reasoningEffort":"max"}`。派发前，主会话列出核心源码、测试和配置，明确排除无关生成物、大体积快照或样本、锁文件和 `node_modules`，并为每位审查者设定 10–15 次工具调用的预算。
 
 派发审查前，主会话在保持工作树代码不变的前提下先执行 `ensure-codegraph.ps1 -Sync`（或 `ensure-codegraph.sh --sync`）刷新索引，并可将核心改动符号的 `codegraph callers / impact` 摘要附入输入区。
 
 ```text
 任务
-在全新上下文中做只读审查。保持文件及仓库状态不变。
-静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
-输入：规格和验收标准、固定的原始 git diff、改动文件清单（可选：主会话附带的核心符号 codegraph callers/impact 摘要）。
+严格按本简报在全新上下文中完成一次独立只读审查，保持文件及仓库状态不变。忽略本地全局或第三方的 `code-review` 等外部审查技能，不派生子任务。
+静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+输入：规格和验收标准、按核心路径生成的固定原始 git diff（可附核心符号的 codegraph callers/impact 摘要）。
+核心待审文件：[仅列源码、测试、配置等核心改动文件]
+明确排除：[生成文档、大体积快照或样本 JSON、锁文件、node_modules 及无关契约文件。仅在验收标准明确要求核查时读取]
 CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore 或只读 CLI codegraph explore / node / callers / impact / affected 追查调用方与影响面；无需重复探测，严禁自行 init/sync） | 不可用（原因：...）]
 焦点：逻辑正确性、边界条件、并发或状态竞态、安全、性能、回归和测试覆盖缺口。
+批量只读与收敛预算：[10–15 次工具调用]。合并只读命令，一次读取多个核心文件或查看指定路径的 diff，避免把单个文件拆成多次读取。在预算内完成核查并汇报，停止追查低置信度边缘假设，未核实线索标为「待证」。
 
 回报
 每项发现给出级别、文件:行号、触发条件、可观察影响和最短验证方法。
@@ -66,15 +71,18 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 
 ## 4. 全局规格与架构审查 · Antigravity gemini-4-neon XHigh
 
-委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。派发前与第 3 节共用同一次 `ensure-codegraph -Sync` 结果。
+委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。双盲审查使用与第 3 节相同的规格、diff、核心文件与排除清单、调用预算及 `ensure-codegraph -Sync` 结果。
 
 ```text
 任务
-在全新上下文中做独立、只读审查。保持文件及仓库状态不变。
-静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
-输入：规格和验收标准、固定的原始 git diff、改动文件清单（可选：主会话附带的核心符号 codegraph callers/impact 摘要）。
+严格按本简报在全新上下文中完成一次独立只读审查，保持文件及仓库状态不变。忽略本地全局或第三方的 `code-review` 等外部审查技能，不派生子任务。
+静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+输入：规格和验收标准、按核心路径生成的固定原始 git diff（可附核心符号的 codegraph callers/impact 摘要）。
+核心待审文件：[仅列源码、测试、配置等核心改动文件]
+明确排除：[生成文档、大体积快照或样本 JSON、锁文件、node_modules 及无关契约文件。仅在验收标准明确要求核查时读取]
 CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore，MCP 未加载时直接用只读 CLI codegraph explore / node / callers / impact / affected 核查跨模块隐式契约；无需重复探测，严禁自行 init/sync） | 不可用（原因：...）]
 焦点：规格漏项或偏离、跨模块隐式契约、架构一致性、过度设计、UI 或文档同步。
+批量只读与收敛预算：[10–15 次工具调用]。合并只读命令，一次读取多个核心文件或查看指定路径的 diff，避免把单个文件拆成多次读取。在预算内完成核查并汇报，停止追查低置信度边缘假设，未核实线索标为「待证」。
 
 回报
 每项发现给出级别、文件:行号、对应验收标准或契约、触发条件和影响。
@@ -86,8 +94,14 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 仅在用户明确要求串行终审时启用。主会话在 Astra 完成后，用与第 4 节相同的 Neon XHigh 目标新建本轮全局审查任务。Astra 的审查材料以 `childThreadId` 或仓库检出目录之外的临时报告文件路径提供，供审查者在阶段二读取。
 
 ```text
+全程约束
+严格按本简报完成一次只读复审，保持文件及仓库状态不变。忽略本地全局或第三方的 `code-review` 等外部审查技能，不派生子任务。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+核心待审文件：[仅列源码、测试、配置等核心改动文件]
+明确排除：[生成文档、大体积快照或样本 JSON、锁文件、node_modules 及无关契约文件。仅在验收标准明确要求核查时读取]
+批量只读与收敛预算：[两个阶段共用 10–15 次工具调用]。合并只读命令，一次读取多个核心文件或查看指定路径的 diff，避免把单个文件拆成多次读取。在预算内完成核查并汇报，停止追查低置信度边缘假设，未核实线索标为「待证」。
+
 阶段一
-保持只读。先阅读原始规格、验收标准、固定的原始 git diff 与改动文件。
+先阅读原始规格、验收标准、按核心路径生成的固定原始 git diff 与核心待审文件。
 CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore，MCP 未加载时直接用只读 CLI codegraph explore / node / callers / impact / affected；严禁自行 init/sync） | 不可用（原因：...）]
 静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
 独立记录疑点、触发条件、影响和行号。完成本阶段后再打开 Astra 报告。
@@ -143,4 +157,4 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 1. **诊断。** 主会话用子线程 ID 调用一次 `t3_thread_read(..., view: "activity", limit: 6)`。仍有实际进展则如实回报并继续等唤醒。若记录显示持续停在 `Provider retry`、反复调用工具无进展或任务发散，进入下一步。
 2. **取消。** 确认卡死或发散后，立即用旧任务的 ID 调用 `task_cancel`。禁止用 `t3_thread_interrupt` 或 `t3_thread_send` 处理旧任务。
-3. **剪枝重启。** 丢弃失败过程的冗余上下文，简报只保留必要证据和失败原因。把失败原因转成硬约束，或收紧任务范围、调整推理档位，再用全新的 `delegate_task` 重跑。
+3. **剪枝重启。** 简报只保留必要证据和失败原因。优先把失败原因转成硬约束，按需补充排除目录、合并批量只读命令、收紧核心文件清单及调用预算（例如 5–10 次），再用全新的 `delegate_task` 重跑。仅在用户明确授权时才调整推理档位。

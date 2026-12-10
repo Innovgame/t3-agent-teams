@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg" />
-    <img alt="t3-agent-teams orchestration architecture showing Lead Neon High, optional Read-Only Neon Thinker, Pure Coding Sol High, and Tiered Blind Review with Astra Max and Neon XHigh" src="assets/workflow-light.svg" />
+    <img alt="t3-agent-teams orchestration architecture showing Lead Neon High, optional Read-Only Neon Thinker, Pure Coding Sol High, and Tiered Blind Review with Astra (XHigh by default, up to Max for high-risk L-tier core concurrency or security) and Neon XHigh" src="assets/workflow-light.svg" />
   </picture>
 </p>
 
@@ -43,7 +43,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-The bundled skill and templates are authored in compact Chinese (~69 lines in [SKILL.md](skills/agent-teams/SKILL.md)) for token efficiency; summaries and task outputs follow the user's conversation language.
+The bundled skill and templates are written in Chinese, with [SKILL.md](skills/agent-teams/SKILL.md) kept to 69 lines for token efficiency. Summaries and task outputs follow the user's conversation language.
 
 ## Table of Contents
 
@@ -62,7 +62,7 @@ The bundled skill and templates are authored in compact Chinese (~69 lines in [S
 - **Pure separation of thinking and coding.** Gemini 4 Neon handles long-context orchestration, isolated repository research, and architectural reasoning. Codex `gpt-6.2-sol` stays focused purely on writing code, targeted fixes, and deterministic verification.
 - **Zero context rot across long sessions.** Large repository discovery, heavy UI skills, and code reviews run in disposable fresh-context delegates so neither the lead nor coding workers accumulate stale logs or search noise.
 - **CodeGraph-grounded handoffs.** Research tasks query a lightweight local Tree-sitter graph (`@colbymchenry/codegraph`, MIT) with a single MCP schema (`codegraph_explore`), anchoring every symbol and blast radius to verified `file:line` evidence.
-- **Orthogonal blind review.** High-risk changes are audited concurrently by two independent cross-family reviewers (`Astra Max` for logic/concurrency/safety and `Neon XHigh` for spec/architecture/contracts), eliminating self-review bias without doubling latency.
+- **Orthogonal blind review.** On L-tier changes, Astra reviews logic, concurrency, and security while `Neon XHigh` independently reviews the spec, architecture, and contracts in parallel. Astra defaults to `xhigh` and can rise to `max` only for high-risk L-tier core concurrency or security review.
 
 ## Default model lineup
 
@@ -73,7 +73,7 @@ The default preset uses three models across five specialized roles:
 | **Orchestrator & Arbiter** | `antigravity` | `gemini-4-neon` · `high` | Distill chat and references into briefs, confirm high-impact plans, integrate worktrees, and triage review findings. |
 | **Read-Only Researcher & Thinker** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | Map large repositories with CodeGraph (`high`) or untangle unclear requirements, architecture trade-offs, and cross-module root causes (`xhigh`). |
 | **Atomic Builder (Pure Coding)** | `codex` | `gpt-6.2-sol` · `high` (hard coding: `max`) | Write code, apply targeted P0/P1 fixes, and pass deterministic gates from an unambiguous brief. Never uses `xhigh`. |
-| **Deep Logic Reviewer** | `codex` | `gpt-6.2-astra` · `max` | Fresh read-only pass on diff and touched files for logic defects, edge cases, state races, security, performance, and test gaps. |
+| **Deep Logic Reviewer** | `codex` | `gpt-6.2-astra` · `xhigh` by default, up to `max` only for high-risk L-tier core concurrency or security review | Fresh read-only pass on diff and touched files for logic defects, edge cases, state races, security, performance, and test gaps. |
 | **Cross-Family Global Reviewer** | `antigravity` | `gemini-4-neon` · `xhigh` | Fresh read-only pass for spec compliance, cross-module implicit contracts, architecture coherence, over-engineering, and doc/UI drift. |
 
 - **Top-level compatibility:** Claude lead sessions delegate implementation to Sol; Codex lead sessions can implement single-track changes directly and fan out independent modules to Sol `worktree` workers.
@@ -103,8 +103,8 @@ The default preset uses three models across five specialized roles:
 | Tier | Scope | Review topology |
 | --- | --- | --- |
 | **S** | Single-file fix or tiny localized edit | Lead verifies raw diff and gate output directly — no review delegate. |
-| **M** | Routine feature, multi-file edit, or medium bugfix | One fresh read-only **Astra Max** review; lead arbitrates. |
-| **L** | Core architecture, complex refactor, security-sensitive work, multi-module delivery, or user-requested full review | **Astra Max** and **Neon XHigh** run in parallel blind to each other on the exact same spec and diff; lead deduplicates and triages. |
+| **M** | Routine feature, multi-file edit, or medium bugfix | One fresh read-only **Astra XHigh** review. The lead arbitrates. |
+| **L** | Core architecture, complex refactor, security-sensitive work, multi-module delivery, or user-requested full review | **Astra** (`xhigh` by default, up to `max` only for high-risk core concurrency or security review) and **Neon XHigh** run independent parallel reviews on the same spec and diff. The lead deduplicates, verifies, and triages findings. |
 
 When explicitly requested, an opt-in anti-anchoring serial re-review runs Neon XHigh after Astra (Neon records independent findings from raw diff first, then reads Astra's report out-of-band via `childThreadId` or an external scratch path).
 
@@ -113,6 +113,7 @@ When explicitly requested, an opt-in anti-anchoring serial re-review runs Neon X
 - **Bounded non-interactive execution:** Every brief forbids interactive prompts and unbounded blocking commands (e.g., `git --no-pager`, no unguarded watch/dev servers).
 - **2-strike self-circuit-breaker:** Two consecutive failures on the same command/gate or an A–B edit loop trigger an immediate structured blocker report (`attempted fixes / exact error / root-cause hypothesis / decision needed`).
 - **No-polling recovery SOP:** Normal execution follows T3 Code async wakeups with zero `task_status` polling or `sleep` loops. When a user flags a suspected stall, the lead runs a single `t3_thread_read(..., view: "activity", limit: 6)` check; if stuck on `Provider retry` or looping, it calls `task_cancel`, tightens scope, and dispatches a fresh `delegate_task`.
+- **Review convergence guardrails:** Astra defaults to `xhigh` for M-tier and routine L-tier reviews and can rise to `max` only for high-risk L-tier core concurrency or security review. Give each reviewer an explicit list of core files and exclusions for generated artifacts, large snapshots or samples, lockfiles, and `node_modules`. Reviewers batch read-only commands, ignore global or third-party review skills such as `code-review`, and report within a budget of 10–15 tool calls.
 
 ## Installation and quick start
 

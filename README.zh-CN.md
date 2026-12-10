@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg" />
-    <img alt="t3-agent-teams 编排架构图：主控 Neon High、可选只读思考者 Neon High/XHigh、纯写码 Sol High 与分级双盲审 Astra Max / Neon XHigh" src="assets/workflow-light.svg" />
+    <img alt="t3-agent-teams 编排架构图，含主控 Neon High、可选只读思考者 Neon High/XHigh、纯写码 Sol High，以及 Astra（默认 XHigh，仅 L 级高风险核心并发或安全审查最高升 Max）与 Neon XHigh 的分级双盲审" src="assets/workflow-light.svg" />
   </picture>
 </p>
 
@@ -62,7 +62,7 @@ bash ./t3-agent-teams/scripts/install.sh
 - **思考与写码彻底分离。** Gemini 4 Neon 负责长上下文编排、大仓库只读调研和复杂方案推演；Codex `gpt-6.2-sol` 只吃零歧义的施工简报，专注写代码、定向修复和确定性门禁验证。
 - **消除长会话上下文衰减。** 陌生大仓探索、重型 UI 技能加载与代码审查全都在用完即弃的全新子会话中执行，主会话和编码子任务始终停留在推理最敏锐的短上下文区间。
 - **CodeGraph 证据锚定交接。** 只读调研默认使用轻量本地 Tree-sitter 知识图谱（`@colbymchenry/codegraph`，MIT），仅暴露单一 `codegraph_explore` MCP 工具零 schema 膨胀，把每个接口、调用链和影响半径锚定到真实 `file:line`。
-- **正交跨家族并行双盲审。** 高风险改动同时由 `Astra Max`（逻辑/竞态/安全）与 `Neon XHigh`（规格/架构/跨模块契约）独立盲审，打破单模型自审偏差且不翻倍耗时。
+- **正交跨家族并行双盲审。** L 级改动由 Astra（逻辑/竞态/安全）与 `Neon XHigh`（规格/架构/跨模块契约）并行独立盲审。Astra 默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。
 
 ## 默认模型分工
 
@@ -73,7 +73,7 @@ bash ./t3-agent-teams/scripts/install.sh
 | **主编排与仲裁** | `antigravity` | `gemini-4-neon` · `high` | 吸收对话与参考压缩简报、高影响方案向用户确认、合回 worktree 并仲裁审查发现。 |
 | **只读调研与方案思考者** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | 配合 CodeGraph 梳理陌生大仓（`high`），或在需求未明、复杂架构权衡与跨模块深层根因时厘清方案与接口边界（`xhigh`）。 |
 | **原子实施者（纯写码）** | `codex` | `gpt-6.2-sol` · `high`（疑难升 `max`） | 按已厘清的施工简报写代码、定向修 P0/P1 并跑通确定性门禁。绝不使用 `xhigh`。 |
-| **深度逻辑审查者** | `codex` | `gpt-6.2-astra` · `max` | 全新只读短上下文，查逻辑缺陷、边界条件、并发/状态竞态、安全、性能与测试缺口。 |
+| **深度逻辑审查者** | `codex` | `gpt-6.2-astra` · 默认 `xhigh`，仅 L 级高风险核心并发或安全审查最高升 `max` | 全新只读短上下文，查逻辑缺陷、边界条件、并发/状态竞态、安全、性能与测试缺口。 |
 | **跨模型家族全局审查者** | `antigravity` | `gemini-4-neon` · `xhigh` | 全新只读上下文，查规格遗漏或偏离、跨模块隐式契约、架构一致性、过度设计与 UI/文档同步。 |
 
 - **多顶层兼容：** Claude 顶层会话同样委派 Sol 实施代码；Codex 顶层会话可直接完成单线实施，并按需派生 Sol `worktree` 处理独立并行模块。
@@ -103,8 +103,8 @@ bash ./t3-agent-teams/scripts/install.sh
 | 级别 | 适用场景 | 审查方式 |
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话直接核对原始 diff 与门禁结果，不派审查子任务。 |
-| **M** | 常规功能、多文件改动、中等缺陷修复 | 一次全新只读 **Astra Max** 深审，由主会话仲裁。 |
-| **L** | 核心架构、复杂重构、安全敏感、多模块大交付、用户要求全面审查 | **Astra Max** 与 **Neon XHigh** 接收相同规格与 diff 并行双盲审，主会话去重分级。 |
+| **M** | 常规功能、多文件改动、中等缺陷修复 | 一次全新只读 **Astra XHigh** 深审，由主会话仲裁。 |
+| **L** | 核心架构、复杂重构、安全敏感、多模块大交付、用户要求全面审查 | **Astra**（默认 `xhigh`，高风险核心并发或安全审查最高升 `max`）与 **Neon XHigh** 接收相同规格与 diff 并行双盲审，主会话去重、核实并分级。 |
 
 若用户明确要求串行终审，可按需启用抗锚定串行复审（Neon XHigh 先读原始 diff 独立记录发现，再通过 `childThreadId` 或仓库外临时路径核验 Astra 报告）。
 
@@ -113,6 +113,7 @@ bash ./t3-agent-teams/scripts/install.sh
 - **非交互与退出边界：** 所有命令必须非交互且自带退出边界（如 `git --no-pager`，禁止无超时启动阻塞式 watch / dev server）。
 - **同错 2 次自熔断：** 同一命令或同类门禁连续失败 2 次、或陷入 A–B 来回修改时立即停手，输出结构化阻塞报告（`已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项`）。
 - **不轮询排障 SOP：** 平时严格遵循 T3 Code 异步唤醒，禁止轮询 `task_status` 或用 `sleep`/定时器；仅在用户提示卡住或明显超时时，主会话单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断，确认 `Provider retry` 假死或死循环后立即 `task_cancel`，收紧范围新建 `delegate_task` 重跑。
+- **深度审查收敛护栏：** Astra 在 M 级与常规 L 级默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。主会话为每位审查者列出核心待审文件，并显式排除无关生成物、大体积快照或样本、锁文件和 `node_modules`。审查者批量执行只读命令，忽略本地全局或第三方的 `code-review` 等外部审查技能，在 10–15 次工具调用内汇报。
 
 ## 安装与快速开始
 
