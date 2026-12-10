@@ -103,8 +103,8 @@ The default preset uses three models across five specialized roles:
 | Tier | Scope | Review topology |
 | --- | --- | --- |
 | **S** | Single-file fix or tiny localized edit | Lead verifies raw diff and gate output directly — no review delegate. |
-| **M** | Routine feature, multi-file edit, or medium bugfix | One fresh read-only **Astra XHigh** review. The lead arbitrates. |
-| **L** | Core architecture, complex refactor, security-sensitive work, multi-module delivery, or user-requested full review | **Astra** (`xhigh` by default, up to `max` only for high-risk core concurrency or security review) and **Neon XHigh** run independent parallel reviews on the same spec and diff. The lead deduplicates, verifies, and triages findings. |
+| **M** | Routine feature, localized multi-file edit, or medium bugfix within a single package or module | One fresh read-only **Astra XHigh** review. When the Codex lead implements the change directly on a single track, add a parallel cross-family blind review by **Neon XHigh**. The lead arbitrates. |
+| **L** | L is mandatory for any change that crosses ≥2 packages/core modules, integrates multiple parallel slices/waves, touches public APIs/protocols/config/contracts/generators or security-sensitive/auth/redaction boundaries, affects core architecture, involves a complex refactor, or is subject to a user-requested full review. Never downgrade to M. | **Astra** (`xhigh` by default, up to `max` only for high-risk core concurrency or security review) and **Neon XHigh** run independent parallel blind reviews on the same spec and diff. The lead deduplicates, verifies, and triages findings. |
 
 When explicitly requested, an opt-in anti-anchoring serial re-review runs Neon XHigh after Astra (Neon records independent findings from raw diff first, then reads Astra's report out-of-band via `childThreadId` or an external scratch path).
 

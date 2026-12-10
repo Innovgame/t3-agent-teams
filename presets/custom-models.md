@@ -16,7 +16,7 @@ Map the roles to provider instances and models available in your T3 Code environ
 
 1. Call `orchestrator_capabilities` once per thread before its first delegation. Record the provider instance ID, model ID, option keys and values, and whether cross-provider delegation is available. Provider-specific options go under `target.options`.
 2. Select the Orchestrator model for the top-level session. Update the role table and frontmatter `description` in `skills/agent-teams/SKILL.md` and the model references in both reference files. With a linked install the live skill comes from the checkout. With a copied install, refresh the target after editing. [Skill workflow](../skills/agent-teams/SKILL.md), [task templates](../skills/agent-teams/references/task-templates.md), [UI playbook](../skills/agent-teams/references/ui-playbook.md)
-3. Keep S direct, M with one Logic Reviewer, and L with both reviewers launched separately in parallel and kept blind to one another. If a required reviewer is unavailable, report the missing coverage and get agreement on any substitute.
+3. Keep S direct, M with one Logic Reviewer (add the Global Reviewer in parallel when the lead implements an M-tier change directly within the same model family as the Logic Reviewer), and L with both reviewers launched separately in parallel and kept blind to one another. If a required reviewer is unavailable, report the missing coverage and get agreement on any substitute.
 4. Keep reviewer briefs read-only. For implementation tasks, require green gates before review and cap the fix loop at one automated round plus one incremental re-review. For standalone reviews, report existing gate failures with the findings. Enable serial anti-anchoring review only on explicit request.
 
 ## 简体中文
@@ -33,5 +33,5 @@ Map the roles to provider instances and models available in your T3 Code environ
 
 1. 每个线程首次委派前调用一次 `orchestrator_capabilities`。记录 provider 实例 ID、模型 ID、选项键值和跨 provider 委派能力。各 provider 的选项写在 `target.options` 下。
 2. 为顶层会话选择主编排模型。更新 `skills/agent-teams/SKILL.md` 中的角色表和 frontmatter `description`，并更新两份参考文件中的模型引用。链接安装直接使用检出目录中的技能。复制安装需要在修改后刷新目标副本。[技能工作流](../skills/agent-teams/SKILL.md)、[任务模板](../skills/agent-teams/references/task-templates.md)、[UI 编排手册](../skills/agent-teams/references/ui-playbook.md)
-3. S 级由主会话复核，M 级派一位逻辑审查者，L 级分别启动两位审查者并保持独立盲审。所需审查者不可用时，说明缺少的覆盖并就替代模型取得一致。
+3. S 级由主会话复核，M 级派一位逻辑审查者（当主会话在逻辑审查者同一模型家族内单线直接实施 M 级改动时，并行补派全局审查者确保跨家族覆盖），L 级分别启动两位审查者并保持独立盲审。所需审查者不可用时，说明缺少的覆盖并就替代模型取得一致。
 4. 保持审查只读。实施任务在门禁通过后审查，最多进行一轮自动修复和一轮增量复审。单独的审查将已有门禁失败与发现一并回报。抗锚定串行复审由用户明确启用。

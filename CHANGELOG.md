@@ -17,6 +17,7 @@
 - **细分 `gpt-6.2-astra` 审查档位**：M 级与常规 L 级默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。同步更新 `SKILL.md`、`task-templates.md`、`presets/gemini-gpt-default.md`、双语 README 与双主题架构图 SVG。
 - **强化 `SKILL.md` CodeGraph 预检触发时机**：将 CodeGraph 预检提拔至「T3 Code 委派协议」顶部，移除容易误伤架构评审的“非纯只读开发任务”豁免口，改为代码仓库首次委派前必跑、M/L 级审查前必跑 `-Sync` / `--sync`（主文件保持 69 行 ≤ 70 行）。
 - **安装器自动对齐全局 CodeGraph 规则冲突**：`scripts/install.ps1` 与 `scripts/install.sh` 在运行 `codegraph install` 后，通过独立行标记匹配与原子替换（兼容 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`、`node` 优先 / `perl` 兜底、保留原编码与 BOM），幂等修正 `GEMINI.md`、`CLAUDE.md`、`AGENTS.md` 中 `<!-- CODEGRAPH_START -->` 块内的无条件跳过语句，允许 `$agent-teams` 等工作流技能通过本地 `info/exclude` 授权初始化。
+- **明确 M/L 级审查门槛**：M 级限于单包/单模块。跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、涉及核心架构或复杂重构、用户要求全面审查，任一情况均强制 L 级双盲审查，禁止降判为 M。Codex 主会话单线直接实施 M 级改动时，在 Astra XHigh 之外并行补 Neon XHigh 跨家族盲审（同步更新 `presets/custom-models.md` 与双语文档）。
 
 ### Fixed
 
