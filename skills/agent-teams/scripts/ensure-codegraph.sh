@@ -270,8 +270,13 @@ if (( status_rc != 0 )); then
     exit 0
 fi
 
-status_project=$(printf '%s\n' "$status_out" | sed -nE 's/^[[:space:]]*Project:[[:space:]]*(.+)[[:space:]]*$/\1/p' | head -n 1)
-status_project=${status_project%$'\r'}
+esc=$(printf '\033')
+nbsp=$(printf '\302\240')
+nnbsp=$(printf '\342\200\257')
+status_text=$(printf '%s\n' "$status_out" | tr -d '\r' | sed -E "s|${esc}\\[[0-9:;<=>?]*[ -/]*[@-~]||g")
+
+status_project=$(printf '%s\n' "$status_text" | sed -nE 's/^[[:space:]]*Project:[[:space:]]*(.+)[[:space:]]*$/\1/p')
+status_project=${status_project%%$'\n'*}
 if [[ -n $status_project ]]; then
     if command -v cygpath >/dev/null 2>&1 && [[ $status_project =~ ^[A-Za-z]:[/\\] ]]; then
         status_project=$(cygpath -u -- "$status_project" 2>/dev/null || printf '%s' "$status_project")
@@ -285,12 +290,14 @@ if [[ -n $status_project ]]; then
     fi
 fi
 
-indexed_files=$(printf '%s\n' "$status_out" | sed -nE 's/^[[:space:]]*Files:[[:space:]]+([0-9]+)[[:space:]]*$/\1/p' | head -n 1)
+indexed_files=$(printf '%s\n' "$status_text" | sed -E "s|${nbsp}| |g; s|${nnbsp}| |g" | sed -nE 's/^[[:space:]]*Files:[[:space:]]+([0-9]{1,3}(,[0-9]{3})+|[0-9]{1,3}(\.[0-9]{3})+|[0-9]{1,3}( [0-9]{3})+|[0-9]{1,3}(_[0-9]{3})+|[0-9]+)[[:space:]]*$/\1/p')
+indexed_files=${indexed_files%%$'\n'*}
 if [[ -z $indexed_files ]]; then
     printf 'CODEGRAPH=unavailable reason=status_unverified action=%s dir=%s root=%s exclude=%s\n' "$action" "$data_dir" "$safe_root" "$exclude_state"
     exit 0
 fi
-if (( indexed_files <= 0 )); then
+indexed_files=$(printf '%s' "$indexed_files" | tr -cd '0-9')
+if [[ $indexed_files =~ ^0+$ ]]; then
     printf 'CODEGRAPH=unavailable reason=no_indexed_files action=%s dir=%s root=%s exclude=%s\n' "$action" "$data_dir" "$safe_root" "$exclude_state"
     exit 0
 fi

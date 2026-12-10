@@ -18,6 +18,10 @@
 - **强化 `SKILL.md` CodeGraph 预检触发时机**：将 CodeGraph 预检提拔至「T3 Code 委派协议」顶部，移除容易误伤架构评审的“非纯只读开发任务”豁免口，改为代码仓库首次委派前必跑、M/L 级审查前必跑 `-Sync` / `--sync`（主文件保持 69 行 ≤ 70 行）。
 - **安装器自动对齐全局 CodeGraph 规则冲突**：`scripts/install.ps1` 与 `scripts/install.sh` 在运行 `codegraph install` 后，通过独立行标记匹配与原子替换（兼容 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`、`node` 优先 / `perl` 兜底、保留原编码与 BOM），幂等修正 `GEMINI.md`、`CLAUDE.md`、`AGENTS.md` 中 `<!-- CODEGRAPH_START -->` 块内的无条件跳过语句，允许 `$agent-teams` 等工作流技能通过本地 `info/exclude` 授权初始化。
 
+### Fixed
+
+- 修复 `ensure-codegraph.ps1` / `ensure-codegraph.sh` 在索引文件数达到 1,000（含千位分隔符）或状态输出包含 ANSI 颜色转义序列时误报 `status_unverified`。
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

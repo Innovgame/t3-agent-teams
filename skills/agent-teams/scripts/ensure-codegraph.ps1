@@ -328,7 +328,10 @@ if ($statusResult.ExitCode -ne 0) {
     "CODEGRAPH=unavailable reason=status_failed exit=$($statusResult.ExitCode) action=$action dir=$dataDirName root=$safeRoot exclude=$excludeState"
     exit 0
 }
-$projectMatch = [regex]::Match($statusResult.StdOut, '(?m)^\s*Project:\s*(.+?)\s*$')
+$ansiCsiPattern = [char]27 + '\[[0-9:;<=>?]*[ -/]*[@-~]'
+$statusText = $statusResult.StdOut -replace $ansiCsiPattern, ''
+$statusText = $statusText -replace "`r`n?", "`n"
+$projectMatch = [regex]::Match($statusText, '(?m)^[^\S\r\n]*Project:[^\S\r\n]*(.+?)[^\S\r\n]*$')
 if ($projectMatch.Success) {
     $statusProject = [IO.Path]::GetFullPath($projectMatch.Groups[1].Value.Trim()).TrimEnd('\', '/')
     $expectedProject = $root.TrimEnd('\', '/')
@@ -337,12 +340,13 @@ if ($projectMatch.Success) {
         exit 0
     }
 }
-$filesMatch = [regex]::Match($statusResult.StdOut, '(?m)^\s*Files:\s+(\d+)\s*$')
+$filesMatch = [regex]::Match($statusText, '(?m)^[^\S\r\n]*Files:[^\S\r\n]+((?:[0-9]{1,3}(?<sep>[,._ \u00A0\u202F])[0-9]{3}(?:\k<sep>[0-9]{3})*|[0-9]+))[^\S\r\n]*$')
 if (-not $filesMatch.Success) {
     "CODEGRAPH=unavailable reason=status_unverified action=$action dir=$dataDirName root=$safeRoot exclude=$excludeState"
     exit 0
 }
-if ([int]$filesMatch.Groups[1].Value -le 0) {
+$indexedFilesText = $filesMatch.Groups[1].Value -replace '[^0-9]', ''
+if ($indexedFilesText -match '^0+$') {
     "CODEGRAPH=unavailable reason=no_indexed_files action=$action dir=$dataDirName root=$safeRoot exclude=$excludeState"
     exit 0
 }
