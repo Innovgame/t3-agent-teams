@@ -62,7 +62,7 @@ defaults=$(cat <<'DEFAULTS'
   "orchestrator": {"providerInstanceId":"antigravity","model":"gemini-4-neon","options":{"thought_level":"high"},"modes":{},"fallbacks":[]},
   "builder": {"providerInstanceId":"codex","model":"gpt-6.3-astra","options":{"reasoningEffort":"high"},"modes":{"hard_coding":{"reasoningEffort":"xhigh"}},"fallbacks":[]},
   "researcher": {"providerInstanceId":"antigravity","model":"gemini-4-neon","options":{"thought_level":"high"},"modes":{"deep":{"thought_level":"xhigh"}},"fallbacks":[]},
-  "logic_reviewer": {"providerInstanceId":"codex","model":"gpt-6.2-astra","options":{"reasoningEffort":"xhigh"},"modes":{"plan_critique":{"reasoningEffort":"high"},"plan_critique_high_risk":{"reasoningEffort":"xhigh"},"code_review_max":{"reasoningEffort":"max"}},"fallbacks":[]},
+  "logic_reviewer": {"providerInstanceId":"codex","model":"gpt-6.3-astra","options":{"reasoningEffort":"xhigh"},"modes":{"plan_critique":{"reasoningEffort":"high"},"plan_critique_high_risk":{"reasoningEffort":"xhigh"},"code_review_max":{"reasoningEffort":"max"}},"fallbacks":[]},
   "global_reviewer": {"providerInstanceId":"antigravity","model":"gemini-4-neon","options":{"thought_level":"high"},"modes":{"deep":{"thought_level":"xhigh"}},"fallbacks":[]},
   "designer": {"providerInstanceId":"antigravity","model":"gemini-4-neon","options":{"thought_level":"high"},"modes":{"deep":{"thought_level":"xhigh"}},"fallbacks":[]},
   "visual_reviewer": {"providerInstanceId":"codex","model":"gpt-6.3-astra","options":{"reasoningEffort":"high"},"modes":{"deep":{"reasoningEffort":"xhigh"}},"fallbacks":[]}

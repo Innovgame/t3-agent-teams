@@ -19,7 +19,7 @@ description: >-
 | `orchestrator` · 主编排、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` | 汇总对话、探索结论和参考图，提炼验收标准和任务简报，集成改动并核实审查发现。 |
 | `builder` · 原子实施者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"high"}`（默认），`hard_coding` 为 `xhigh` | 按已厘清的简报写代码、定向修复并运行确定性门禁。 |
 | `researcher` · 只读调研与方案思考者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}`（默认），`deep` 为 `xhigh` | 全新上下文、只读。用 CodeGraph 厘清问题和接口边界，为符号、接口及依赖提供代码证据。 |
-| `logic_reviewer` · 深度逻辑与方案审查者 | `codex` | `gpt-6.2-astra` | `{"reasoningEffort":"xhigh"}`（默认），`plan_critique` 为 `high`，`plan_critique_high_risk` 为 `xhigh`，`code_review_max` 为 `max` | 全新上下文、只读。核查方案前提、调用方及代码中的逻辑、边界、竞态、安全、性能与测试缺口。 |
+| `logic_reviewer` · 深度逻辑与方案审查者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"xhigh"}`（默认），`plan_critique` 为 `high`，`plan_critique_high_risk` 为 `xhigh`，`code_review_max` 为 `max` | 全新上下文、只读。核查方案前提、调用方及代码中的逻辑、边界、竞态、安全、性能与测试缺口。 |
 | `global_reviewer` · 全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}`（默认），`deep` 为 `xhigh` | 全新上下文、只读。核查规格偏移、跨模块契约、架构一致性及 UI 和文档同步。 |
 
 上表为 Layer 0 默认值。`designer` 默认 `antigravity` / `gemini-4-neon`，`thought_level` 为 `high`，`deep` 为 `xhigh`。`visual_reviewer` 默认 `codex` / `gpt-6.3-astra`，`reasoningEffort` 为 `high`，`deep` 为 `xhigh`。Neon 与 Claude 主会话用已解析的 `builder` 委派实施。Codex 主会话可直接完成单线实施，并行模块仍用 `builder`。复杂并发、分布式竞态和复杂底层算法等疑难编码用 `modes.hard_coding`。

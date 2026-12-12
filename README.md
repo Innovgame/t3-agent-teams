@@ -62,18 +62,18 @@ The bundled skill and templates are written in Chinese, with [SKILL.md](skills/a
 - **Pure separation of thinking and coding.** Gemini 4 Neon handles long-context orchestration, isolated repository research, and architectural reasoning. Codex `gpt-6.3-astra` stays focused purely on writing code, targeted fixes, and deterministic verification.
 - **Zero context rot across long sessions.** Large repository discovery, heavy UI skills, and code reviews run in disposable fresh-context delegates so neither the lead nor coding workers accumulate stale logs or search noise.
 - **CodeGraph-grounded handoffs.** Research tasks query a lightweight local Tree-sitter graph (`@colbymchenry/codegraph`, MIT) with a single MCP schema (`codegraph_explore`), anchoring every symbol and blast radius to verified `file:line` evidence.
-- **Orthogonal pre-code & post-code cross-family critique.** Complex or high-risk plans pass through a single bounded adversarial critique by Astra 6.2 (`high` default, `xhigh` for core concurrency/security/major refactors; 6–10 tool calls) before the `builder` starts coding. After implementation, L-tier changes get independent parallel blind reviews from Astra 6.2 (`xhigh` default, up to `max` for high-risk core concurrency/security) and `Neon High` (`xhigh` for high-risk core architecture/concurrency/security or complex refactors).
+- **Orthogonal pre-code & post-code cross-family critique.** Complex or high-risk plans pass through a single bounded adversarial critique by Astra 6.3 (`high` default, `xhigh` for core concurrency/security/major refactors; 6–10 tool calls) before the `builder` starts coding. After implementation, L-tier changes get independent parallel blind reviews from Astra 6.3 (`xhigh` default, up to `max` for high-risk core concurrency/security) and `Neon High` (`xhigh` for high-risk core architecture/concurrency/security or complex refactors).
 
 ## Default model lineup
 
-The default preset uses three models across seven specialized roles:
+The default preset uses two models across seven specialized roles:
 
 | Role | Provider | Model & Effort | Responsibility |
 | --- | --- | --- | --- |
 | **Orchestrator & Arbiter** | `antigravity` | `gemini-4-neon` · `high` | Distill chat and references into briefs, confirm high-impact plans, integrate worktrees, and triage review findings. |
 | **Atomic Builder (Pure Coding)** | `codex` | `gpt-6.3-astra` · `high` (hard coding: `xhigh`) | Write code, apply targeted P0/P1 fixes, and pass deterministic gates from an unambiguous brief. |
 | **Read-Only Researcher & Thinker** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | Map large repositories with CodeGraph (`high`) or untangle unclear requirements, architecture trade-offs, and cross-module root causes (`xhigh`). |
-| **Deep Logic & Plan Reviewer** | `codex` | `gpt-6.2-astra` · plan critique `high` (`xhigh` for core concurrency/security/major refactors); code review `xhigh` (`max` only for high-risk L-tier core concurrency/security) | Fresh read-only pass: stress-tests complex plans before coding (premises, races, edge cases, missing callers, over-engineering) and audits diffs for logic, races, security, performance, and test gaps. |
+| **Deep Logic & Plan Reviewer** | `codex` | `gpt-6.3-astra` · plan critique `high` (`xhigh` for core concurrency/security/major refactors); code review `xhigh` (`max` only for high-risk L-tier core concurrency/security) | Fresh read-only pass: stress-tests complex plans before coding (premises, races, edge cases, missing callers, over-engineering) and audits diffs for logic, races, security, performance, and test gaps. |
 | **Cross-Family Global Reviewer** | `antigravity` | `gemini-4-neon` · `high` (deep: `xhigh`) | Fresh read-only pass for spec compliance, cross-module implicit contracts, architecture coherence, over-engineering, and doc/UI drift. |
 | **UI Designer** | `antigravity` | `gemini-4-neon` · `high` (deep: `xhigh`) | Set the visual direction and lock a repo-anchored design spec before implementation. |
 | **Visual Aesthetic Reviewer** | `codex` | `gpt-6.3-astra` · `high` (deep: `xhigh`) | Independently inspect the rendered UI with a different model family from the actual design author. |
@@ -184,7 +184,7 @@ The file supports all seven roles. Override only the roles you need. Replace `yo
       "fallbacks": [
         {
           "providerInstanceId": "codex",
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "options": {
             "reasoningEffort": "xhigh"
           }

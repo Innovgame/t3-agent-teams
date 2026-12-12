@@ -11,14 +11,14 @@ Use the resolved `target` values with T3 Code `delegate_task`. Query `orchestrat
 | Orchestrator and arbiter / 主编排与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` |
 | Atomic Builder / 原子实施者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"high"}` by default, `{"reasoningEffort":"xhigh"}` for hard coding / 默认 High，疑难编码用 XHigh |
 | Read-only Researcher and Planner / 只读调研与方案思考者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` for discovery, `{"thought_level":"xhigh"}` for ambiguous requirements, complex trade-offs, or deep root causes / 常规调研用 High，需求未明、复杂权衡或深层根因用 XHigh |
-| Logic & Plan Reviewer / 深度逻辑与方案审查者 | `codex` | `gpt-6.2-astra` | Code review: `{"reasoningEffort":"xhigh"}` by default (up to `"max"` for high-risk L-tier core concurrency/security only); Pre-code plan critique: `{"reasoningEffort":"high"}` by default (`"xhigh"` for core concurrency/security/major refactors) / 代码审查默认 XHigh（仅 L 级高风险核心并发/安全最高升 Max）；方案前置对抗审默认 High（核心并发/安全/大型重构升 XHigh） |
+| Logic & Plan Reviewer / 深度逻辑与方案审查者 | `codex` | `gpt-6.3-astra` | Code review: `{"reasoningEffort":"xhigh"}` by default (up to `"max"` for high-risk L-tier core concurrency/security only); Pre-code plan critique: `{"reasoningEffort":"high"}` by default (`"xhigh"` for core concurrency/security/major refactors) / 代码审查默认 XHigh（仅 L 级高风险核心并发/安全最高升 Max）；方案前置对抗审默认 High（核心并发/安全/大型重构升 XHigh） |
 | Global Reviewer / 跨模型家族全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` by default, `modes.deep`: `{"thought_level":"xhigh"}` for high-risk core architecture/concurrency/security or complex refactors / 默认 High，高风险核心架构/并发/安全或复杂重构用 `modes.deep`（XHigh） |
 | UI Designer / UI 定调设计师 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` by default, `modes.deep`: `{"thought_level":"xhigh"}` / 默认 High，`modes.deep` 为 XHigh |
 | Visual Aesthetic Reviewer / 视觉审美审查者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"high"}` by default, `modes.deep`: `{"reasoningEffort":"xhigh"}` / 默认 High，`modes.deep` 为 XHigh |
 
-The built-in Layer 0 defaults use three models across seven roles (`gemini-4-neon`, `gpt-6.3-astra`, and `gpt-6.2-astra`). At runtime, `resolve-models.ps1` / `resolve-models.sh` read `~/.t3/agent-teams.json` for per-role model and mode overrides. Config edits take effect without editing the skill or reinstalling a Windows Copy install. [Custom model preset](custom-models.md)
+The built-in Layer 0 defaults use two models across seven roles (`gemini-4-neon` and `gpt-6.3-astra`). At runtime, `resolve-models.ps1` / `resolve-models.sh` read `~/.t3/agent-teams.json` for per-role model and mode overrides. Config edits take effect without editing the skill or reinstalling a Windows Copy install. [Custom model preset](custom-models.md)
 
-Layer 0 内置默认值由三种模型承担七个角色，分别是 `gemini-4-neon`、`gpt-6.3-astra` 和 `gpt-6.2-astra`。运行时由 `resolve-models.ps1` / `resolve-models.sh` 读取 `~/.t3/agent-teams.json`，可按角色局部覆写模型与档位。配置修改后生效，无需改技能文件，Windows Copy 安装也无需重装。[自定义模型预设](custom-models.md)
+Layer 0 内置默认值由两种模型承担七个角色，分别是 `gemini-4-neon` 和 `gpt-6.3-astra`。运行时由 `resolve-models.ps1` / `resolve-models.sh` 读取 `~/.t3/agent-teams.json`，可按角色局部覆写模型与档位。配置修改后生效，无需改技能文件，Windows Copy 安装也无需重装。[自定义模型预设](custom-models.md)
 
 Select Neon High as the default top-level session.
 

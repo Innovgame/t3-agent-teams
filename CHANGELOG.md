@@ -18,6 +18,8 @@
 
 ### Changed
 
+- **为审查模板增加 CodeGraph 内联引用剪枝护栏。** 在 `task-templates.md` 方案前置审与三类代码审查模板中要求先据 `codegraph explore` 内联引用行排除明显低风险依赖，仅对疑似 P0/P1 文件展开读取，避免图谱全量展开导致 `read_file` 与 token 膨胀。
+- **更新逻辑与方案审查者（`logic_reviewer`）的 Layer 0 默认模型。** 改用 `codex` / `gpt-6.3-astra`（保持默认 `xhigh`、`plan_critique: high`、`plan_critique_high_risk: xhigh`、`code_review_max: max`）。同步更新跨平台解析脚本、`SKILL.md`（保持 70 行）、任务模板、双语预设与双语 README；默认阵容由 2 个模型（`gemini-4-neon`、`gpt-6.3-astra`）承担 7 个角色。
 - **细化实施者前提冲突停手边界。** 在 `SKILL.md` 与 `task-templates.md` 明确区分语义/契约/范围/编译报错冲突（立即停手回报）与纯行号/空行偏移（同文件可唯一按内容定位时继续并在回报中注明真实行号），减少非实质偏移造成的无效委派往返。
 - **更新全局审查者（`global_reviewer`）的 Layer 0 默认档位。** `antigravity` / `gemini-4-neon` 改为默认 `high`，高风险核心架构/并发/安全或复杂重构用 `modes.deep`（`xhigh`）。`models.schema.json` 复用 `deepRole` 定义，并同步更新跨平台解析脚本、`SKILL.md`（保持 70 行）、任务模板、双语预设、双语 README 与双主题 SVG。
 - **更新原子实施者（`builder`）的 Layer 0 默认值。** 改用 `codex` / `gpt-6.3-astra`，默认档位为 `high`，疑难编码（`modes.hard_coding`）为 `xhigh`。同步更新跨平台解析脚本、`SKILL.md`（保持 70 行）、任务模板、UI 手册、双语预设、双语 README 和双主题 SVG。默认阵容由 3 个模型承担 7 个角色。
