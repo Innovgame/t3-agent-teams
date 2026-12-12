@@ -1,4 +1,4 @@
-# Tier R 与 Tier R-Hard 代码审查评测及线程遥测
+# Tier R、Tier R-Hard 与 Golden-PR 代码审查评测及线程遥测
 
 在仓库根目录运行，建议 Node.js 20+。脚本只使用 Node 内置模块，可在 Windows、macOS 和 Linux 上离线运行。不会启动模型、委派任务或上传日志。
 
@@ -32,6 +32,60 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-hard-bench --comp
 ```
 
 演示预测各命中 4/6，重合 2 个，各独有 2 个。合并召回率从单审的 66.7% 提升至 100%。其中部分发现定位在调用链的另一端。正式盲审时请隐藏本节和原目录名，提供完整源码快照，允许在未改动的文件上报告本次变更引入的问题。
+
+## 真实业务仓 Golden-PR 回放
+
+从本机 Git 仓库挑选历史 PR，给独立审查者提供当时的代码与需求。只读访问来源仓，无需 checkout 或创建 worktree。以下示例在本工具仓库根目录运行，业务仓位于同级的 `business` 目录。扫描结果、清单、答案和预测都由评测方保管。
+
+### 扫描候选
+
+```sh
+node evals/scripts/build-golden-pr-pack.mjs --scan --repo ../business --limit 100
+node evals/scripts/build-golden-pr-pack.mjs --scan --repo ../business --json > ../scan.json
+```
+
+默认查最近 100 个非合并提交。脚本按提交消息中的 fix、hotfix、revert、bug 等词筛选修复，在同一窗口向前找改过相同代码文件的最近非修复祖先，取该提交为 `head`、其父提交为 `base`。纯文档、图片和常见锁文件变更不参与匹配。文件重叠只能提示关联，需核对实际引入点、多提交 PR 的起点、修复归因和测试范围。
+
+### 编辑清单并打包
+
+将扫描结果中的 `manifest` 对象另存为 UTF-8 的 `../manifest.json`，也可直接编辑完整扫描结果的 `manifest.cases`。把下例的提交占位符换成真实 SHA，随机分配无提示性的唯一 `blindId`。若用旧版 Windows PowerShell 保存 JSON，请使用 `| Set-Content -Encoding utf8 ../scan.json`。
+
+```json
+{
+  "cases": [
+    {
+      "id": "G01-cart", "blindId": "B17",
+      "base": "<base>", "head": "<head>", "fix": "<fix>",
+      "title": "调整购物车数量", "exclude": ["generated/*"]
+    },
+    {
+      "id": "G02-format", "blindId": "B04",
+      "base": "<other-base>", "head": "<other-head>",
+      "spec": "统一金额格式，保留现有舍入规则。"
+    }
+  ]
+}
+```
+
+```sh
+node evals/scripts/build-golden-pr-pack.mjs --repo ../business --manifest ../manifest.json --out ../pack
+```
+
+输出目录必须在来源仓之外，也不能包含来源仓。请使用专用空目录。显式传入 `--force` 会在新包校验通过后清空该目录的旧内容。传入 `--json` 可获取路径、统计、题号映射和提交明细。
+
+- 每题的 `blind/<blindId>/repo/` 来自 `git archive <head>`，内置 POSIX/PAX 解包器拒绝路径穿越和 `.git`，把符号链接保存为目标文本。快照遵循 Git 的归档属性，不展开子模块。导出时关闭外部过滤器，LFS 文件保留指针。未提交的本地改动和后续修复历史不会随包导出。
+- 同目录的 `patch.diff` 和 `changed-files.txt` 采用一致的排除规则，过滤常见锁文件、图片、WASM、source map 等，并叠加 `exclude` 中相对仓库根目录的 Git 路径模式。排除只影响差异、清单和草案，不裁剪快照。`spec.md` 优先使用 `spec`，其次用 `title`，最后取 `base..head` 中的非合并提交消息。分发前检查自填内容、提交消息及源码，移除答案提示和敏感信息。
+- `answer-key/` 与 `blind/` 分开保存。评测方保留 `mapping.json`、各题的 `golden.json` 和修复题的完整 `fix.diff`。省略 `fix` 表示人工确认的干净对照。指定 `fix` 时，所选 `head` 不能已包含该修复。可用 `defects` 提交人工标注，例如 `[{"id":"D1","severity":"P1","file":"src/cart.js","lineRange":[8,11],"keywords":["quantity","limit"]}]`。
+- 修复题省略 `defects` 时，每个未排除的代码文件合并所有修复区块，生成一条 P1 草案。行号来自修复前的版本，可能偏离 `head`。按 `draft-notes.md` 回看快照并校准行号、严重度和关键词。无可用区块时须手工填写。正式评测前将标注写回清单并重新打包。
+
+### 盲审与评分
+
+只将单题的 `blind/<blindId>/` 复制到无 Git 父仓库的独立环境，限制审查者访问来源仓和答案区。按下文「运行盲审」收集预测，用 `answer-key/mapping.json` 的 `mapping` 将盲号还原为 `G01-cart` 等真实题号，文件名相对快照根目录填写。评分器直接读取答案区。
+
+```sh
+node evals/scripts/score-review-bench.mjs --bench ../pack/answer-key --pred ../predictions.json
+node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs
+```
 
 ## 六个观测维度
 

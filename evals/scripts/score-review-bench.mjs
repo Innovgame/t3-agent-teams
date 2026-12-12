@@ -16,13 +16,13 @@ function validAnchor(anchor) {
 
 export function loadBench(root) {
   const names = readdirSync(root, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && /^(?:R|H)\d+-/.test(entry.name))
+    .filter(entry => entry.isDirectory() && /^(?:R|H|G)\d+-/.test(entry.name))
     .map(entry => entry.name).sort();
-  if (!names.length) throw new Error('No Tier R or R-Hard cases in ' + root);
+  if (!names.length) throw new Error('No Tier R, R-Hard or Golden-PR cases in ' + root);
   return names.map(name => {
     const item = readJson(join(root, name, 'golden.json'));
     const { caseId, tier, isCleanControl, defects } = item;
-    if (caseId !== name || !['R', 'R-Hard'].includes(tier) || !Array.isArray(defects) ||
+    if (caseId !== name || !['R', 'R-Hard', 'Golden-PR'].includes(tier) || !Array.isArray(defects) ||
         isCleanControl !== (defects.length === 0)) throw new Error('Invalid case ' + name);
     const seen = new Set();
     for (const defect of defects) {
