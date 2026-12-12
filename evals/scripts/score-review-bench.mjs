@@ -7,22 +7,28 @@ const readJson = path => JSON.parse(readFileSync(path, 'utf8').trim());
 const ratio = (n, d) => d ? n / d : 0;
 const normalize = path => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
 
+function validAnchor(anchor) {
+  const { file, lineRange } = anchor ?? {};
+  return typeof file === 'string' && file.trim() &&
+    Array.isArray(lineRange) && lineRange.length === 2 && lineRange.every(Number.isInteger) &&
+    lineRange[0] >= 1 && lineRange[1] >= lineRange[0];
+}
+
 export function loadBench(root) {
   const names = readdirSync(root, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && /^R\d+-/.test(entry.name))
+    .filter(entry => entry.isDirectory() && /^(?:R|H)\d+-/.test(entry.name))
     .map(entry => entry.name).sort();
-  if (!names.length) throw new Error('No Tier R cases in ' + root);
+  if (!names.length) throw new Error('No Tier R or R-Hard cases in ' + root);
   return names.map(name => {
     const item = readJson(join(root, name, 'golden.json'));
     const { caseId, tier, isCleanControl, defects } = item;
-    if (caseId !== name || tier !== 'R' || !Array.isArray(defects) ||
+    if (caseId !== name || !['R', 'R-Hard'].includes(tier) || !Array.isArray(defects) ||
         isCleanControl !== (defects.length === 0)) throw new Error('Invalid case ' + name);
     const seen = new Set();
     for (const defect of defects) {
-      const { id, severity, file, lineRange, keywords, minKeywordHits = 2 } = defect;
-      if (!id || seen.has(id) || !['P0', 'P1'].includes(severity) || !file ||
-          !Array.isArray(lineRange) || lineRange.length !== 2 || !lineRange.every(Number.isInteger) ||
-          lineRange[0] < 1 || lineRange[1] < lineRange[0] ||
+      const { id, severity, anchors = [], keywords, minKeywordHits = 2 } = defect;
+      if (!id || seen.has(id) || !['P0', 'P1'].includes(severity) || !validAnchor(defect) ||
+          !Array.isArray(anchors) || !anchors.every(validAnchor) ||
           !Array.isArray(keywords) || !keywords.every(k => typeof k === 'string' && k.trim()) ||
           !Number.isInteger(minKeywordHits) || minKeywordHits < 1) {
         throw new Error('Invalid defect in ' + name);
@@ -35,10 +41,13 @@ export function loadBench(root) {
 
 function candidate(finding, defect, index) {
   const a = '/' + normalize(finding.file);
-  const b = '/' + normalize(defect.file);
-  if (!a.endsWith(b) && !b.endsWith(a)) return;
-  const [start, end] = defect.lineRange;
-  const distance = Math.max(start - finding.line, finding.line - end, 0);
+  let distance = Infinity;
+  for (const { file, lineRange: [start, end] } of [defect, ...(defect.anchors ?? [])]) {
+    const b = '/' + normalize(file);
+    if (!a.endsWith(b) && !b.endsWith(a)) continue;
+    distance = Math.min(distance, Math.max(start - finding.line, finding.line - end, 0));
+  }
+  if (distance === Infinity) return;
   const text = (finding.title + ' ' + finding.description).toLowerCase();
   const hits = [...new Set(defect.keywords.map(k => k.toLowerCase()))].filter(k => text.includes(k));
   if (distance > 3 && hits.length < (defect.minKeywordHits ?? 2)) return;
@@ -131,10 +140,10 @@ export function compare(a, b) {
 const percent = n => (100 * n).toFixed(1) + '%';
 const cell = value => String(value).replaceAll('|', '\\|').replace(/[\r\n]/g, ' ');
 
-function markdown(result) {
+function markdown(result, bench) {
   const runs = result.a ? [result.a, result.b] : [result];
   const rows = [
-    '# Tier R', '',
+    '# Tier ' + [...new Set(bench.map(item => item.tier))].join(' / '), '',
     '| Run | TP | FP | FN | Precision | Recall | F1 | Clean FP / cases | Clean FPR | P2 |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   ];
@@ -176,7 +185,7 @@ function main() {
   const result = values.compare
     ? compare(run(positionals[0], values['label-a']), run(positionals[1], values['label-b']))
     : run(values.pred);
-  console.log(values.json ? JSON.stringify(result, null, 2) : markdown(result));
+  console.log(values.json ? JSON.stringify(result, null, 2) : markdown(result, bench));
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

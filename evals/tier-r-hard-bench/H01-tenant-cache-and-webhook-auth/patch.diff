@@ -1,0 +1,152 @@
+diff --git a/src/app.js b/src/app.js
+index a77d3ed9e7a12fc29bc4ef6ddae727ae8ca6ee96..65a0d96d0199b493faef0e68b995dfcad2c75aaa 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,12 +1,14 @@
+ 'use strict';
+
+ const { tenantContext } = require('./middleware/tenantContext');
++const { ResponseCache } = require('./cache/responseCache');
+ const { exportOrders } = require('./routes/exports');
+ const { ReplayStore } = require('./webhooks/replayStore');
+ const { createHandler } = require('./webhooks/handler');
+ const verifier = require('./webhooks/verifier');
+
+ function createApp({ sessions, orders, secret, deliver, clock = Date.now }) {
++  const cache = new ResponseCache({ ttl: 30_000, capacity: 500 });
+   const replayStore = new ReplayStore();
+   const receive = createHandler({ secret, verifier, replayStore, deliver });
+
+@@ -24,7 +26,7 @@ function createApp({ sessions, orders, secret, deliver, clock = Date.now }) {
+     if (!context) return { status: 401 };
+     if (!context.canExport) return { status: 403 };
+
+-    return exportOrders(context, { orders });
++    return exportOrders(context, { orders, cache, now });
+   }
+
+   return { dispatch };
+diff --git a/src/cache/responseCache.js b/src/cache/responseCache.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..caeac3dbbc827b002b00e42d10e834690a8a8901
+--- /dev/null
++++ b/src/cache/responseCache.js
+@@ -0,0 +1,44 @@
++'use strict';
++
++function requestKey({ method, path, query }, scope = 'public') {
++  const params = Object.keys(query).sort().map(key => [key, query[key]]);
++  return JSON.stringify([scope, method, path, params]);
++}
++
++class ResponseCache {
++  constructor({ ttl, capacity }) {
++    this.ttl = ttl;
++    this.capacity = capacity;
++    this.entries = new Map();
++  }
++
++  get(key, now) {
++    const entry = this.entries.get(key);
++    if (!entry) return undefined;
++
++    if (entry.expiresAt <= now) {
++      this.entries.delete(key);
++      return undefined;
++    }
++
++    // Move this response to the most recently used end.
++    this.entries.delete(key);
++    this.entries.set(key, entry);
++    return entry.body;
++  }
++
++  put(key, body, now) {
++    this.entries.delete(key);
++    if (this.entries.size >= this.capacity) {
++      const oldest = this.entries.keys().next().value;
++      this.entries.delete(oldest);
++    }
++    this.entries.set(key, { body, expiresAt: now + this.ttl });
++  }
++
++  clear() {
++    this.entries.clear();
++  }
++}
++
++module.exports = { ResponseCache, requestKey };
+diff --git a/src/routes/exports.js b/src/routes/exports.js
+index f736dc8f9b8ce68a4874bac65efd506bd88329f8..fff2f31d4f923ae1fb0d06addbcc7ff1e51574c3 100644
+--- a/src/routes/exports.js
++++ b/src/routes/exports.js
+@@ -1,5 +1,7 @@
+ 'use strict';
+
++const { requestKey } = require('../cache/responseCache');
++
+ const statuses = new Set(['pending', 'settled', 'refunded']);
+
+ function validFilters(query) {
+@@ -29,10 +31,15 @@ function buildReport(req, orders) {
+   return JSON.stringify({ count: rows.length, rows });
+ }
+
+-function exportOrders(req, { orders }) {
++function exportOrders(req, { orders, cache, now }) {
+   if (!validFilters(req.query)) return { status: 400 };
+
+-  const body = buildReport(req, orders);
++  const key = requestKey(req);
++  let body = cache.get(key, now);
++  if (body === undefined) {
++    body = buildReport(req, orders);
++    cache.put(key, body, now);
++  }
+
+   return {
+     status: 200,
+diff --git a/src/webhooks/handler.js b/src/webhooks/handler.js
+index cef6d395aa875575e6826f28109b656cf20255e3..78fbc21bfd4ad7e444ddd8457b1a5ab92aaaf96a 100644
+--- a/src/webhooks/handler.js
++++ b/src/webhooks/handler.js
+@@ -26,14 +26,13 @@ function createHandler({ secret, verifier, replayStore, deliver }) {
+     if (!settlement) return { status: 400 };
+
+     const { eventId } = envelope;
++    if (!replayStore.markSeen(eventId, now)) {
++      return { status: 409, code: 'duplicate' };
++    }
+     if (!verifier.verifySignature(secret, envelope, req.rawBody)) {
+       return { status: 401, code: 'invalid_signature' };
+     }
+-    if (replayStore.has(eventId)) {
+-      return { status: 409, code: 'duplicate' };
+-    }
+
+-    replayStore.record(eventId, now);
+     deliver({ eventId, ...settlement });
+     return { status: 202 };
+   };
+diff --git a/src/webhooks/replayStore.js b/src/webhooks/replayStore.js
+index 6df27704ff71434aad48c421459480f01ddab218..2b8e4581f992d78ed980c184991f7eb34fb0257b 100644
+--- a/src/webhooks/replayStore.js
++++ b/src/webhooks/replayStore.js
+@@ -4,12 +4,13 @@
+ class ReplayStore {
+   #receipts = new Map();
+
+-  has(eventId) {
+-    return this.#receipts.has(eventId);
+-  }
++  markSeen(eventId, now) {
++    if (this.#receipts.has(eventId)) {
++      return false;
++    }
+
+-  record(eventId, now) {
+     this.#receipts.set(eventId, now);
++    return true;
+   }
+
+   receivedAt(eventId) {

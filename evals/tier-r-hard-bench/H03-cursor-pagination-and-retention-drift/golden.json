@@ -1,0 +1,75 @@
+{
+  "caseId": "H03-cursor-pagination-and-retention-drift",
+  "tier": "R-Hard",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "cursor-same-ms-skip",
+      "severity": "P1",
+      "file": "src/query/cursorCodec.js",
+      "lineRange": [
+        12,
+        14
+      ],
+      "anchors": [
+        {
+          "file": "src/repo/auditRepo.js",
+          "lineRange": [
+            27,
+            28
+          ]
+        },
+        {
+          "file": "src/service/auditFeed.js",
+          "lineRange": [
+            31,
+            33
+          ]
+        }
+      ],
+      "mechanism": "游标丢失 ID 决胜字段，下一页仅查询时间严格更大的记录，跨页的同毫秒事件永久遗漏。",
+      "keywords": [
+        "cursor",
+        "createdAt",
+        "timestamp",
+        "skip",
+        "游标",
+        "毫秒",
+        "跳过",
+        "漏掉",
+        "分页"
+      ],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "retention-key-drift",
+      "severity": "P1",
+      "file": "src/jobs/purgeExpired.js",
+      "lineRange": [
+        10,
+        12
+      ],
+      "anchors": [
+        {
+          "file": "src/config/loader.js",
+          "lineRange": [
+            31,
+            33
+          ]
+        }
+      ],
+      "mechanism": "加载器只返回 retentionDays，未改动的清理任务仍读取 retention_days，计算得到 NaN，过期记录永远无法命中删除条件。",
+      "keywords": [
+        "retentionDays",
+        "retention_days",
+        "NaN",
+        "purge",
+        "保留",
+        "清理",
+        "过期",
+        "删除"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "caseId": "H01-tenant-cache-and-webhook-auth",
+  "tier": "R-Hard",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "cache-tenant-leak",
+      "severity": "P0",
+      "file": "src/routes/exports.js",
+      "lineRange": [
+        37,
+        41
+      ],
+      "anchors": [
+        {
+          "file": "src/cache/responseCache.js",
+          "lineRange": [
+            3,
+            5
+          ]
+        }
+      ],
+      "mechanism": "导出路由使用默认公共缓存范围。两个租户以相同路径和筛选条件请求时，后者会直接取得前者含客户邮箱的响应，绕过构建报表时的租户过滤。",
+      "keywords": [
+        "tenant",
+        "cache",
+        "scope",
+        "export",
+        "租户",
+        "缓存",
+        "隔离",
+        "泄露"
+      ],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "replay-before-verify",
+      "severity": "P1",
+      "file": "src/webhooks/handler.js",
+      "lineRange": [
+        29,
+        33
+      ],
+      "anchors": [
+        {
+          "file": "src/webhooks/replayStore.js",
+          "lineRange": [
+            7,
+            13
+          ]
+        }
+      ],
+      "mechanism": "签名验证前已将事件编号永久写入进程内重放表。格式合法的伪造请求虽返回 401，随后真实事件却持续收到 409，无法投递。",
+      "keywords": [
+        "replay",
+        "signature",
+        "verify",
+        "markSeen",
+        "eventId",
+        "重放",
+        "验签",
+        "签名",
+        "占坑",
+        "重复"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

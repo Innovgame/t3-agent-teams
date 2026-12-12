@@ -1,0 +1,256 @@
+diff --git a/src/errors/httpError.js b/src/errors/httpError.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..97b2ae73c91f29e8b766d59a3c94f971754ab1d2
+--- /dev/null
++++ b/src/errors/httpError.js
+@@ -0,0 +1,40 @@
++'use strict';
++
++const { retrySeconds } = require('../util/clock');
++
++class HttpError extends Error {
++  constructor(status, body, headers = {}) {
++    super(body.error);
++    this.name = 'HttpError';
++    this.status = status;
++    this.body = Object.freeze({ ...body });
++    this.headers = Object.freeze({
++      'Content-Type': 'application/json',
++      ...headers,
++    });
++  }
++
++  toJSON() {
++    return this.body;
++  }
++
++  send(response) {
++    response.writeHead(this.status, this.headers);
++    response.end(JSON.stringify(this));
++  }
++}
++
++function tooManyRequests(waitMs) {
++  const retryAfter = retrySeconds(waitMs);
++  const body = {
++    error: 'rate_limited',
++    retryAfter,
++  };
++
++  return new HttpError(429, body, {
++    'Retry-After': String(retryAfter),
++    'Cache-Control': 'no-store',
++  });
++}
++
++module.exports = { HttpError, tooManyRequests };
+diff --git a/src/limiter/singleFlight.js b/src/limiter/singleFlight.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..aeb27fc7ffe07409fad049ee2fdf2ef171fcb77a
+--- /dev/null
++++ b/src/limiter/singleFlight.js
+@@ -0,0 +1,40 @@
++'use strict';
++
++class SingleFlight {
++  #tails = new Map();
++
++  get size() {
++    return this.#tails.size;
++  }
++
++  pending(key) {
++    return this.#tails.has(key);
++  }
++
++  run(key, operation) {
++    if (typeof operation !== 'function') {
++      throw new TypeError('Expected a queued operation');
++    }
++
++    const previous = this.#tails.get(key) ?? Promise.resolve();
++    const start = () => operation();
++
++    // A rejected write belongs to its caller. The next read still runs.
++    const tail = previous.then(start, start).finally(() => {
++      if (this.#tails.get(key) === tail) {
++        this.#tails.delete(key);
++      }
++    });
++
++    this.#tails.set(key, tail);
++    return tail;
++  }
++
++  // Diagnostics can wait for the requests already queued at sampling time.
++  async drain() {
++    const snapshot = [...this.#tails.values()];
++    await Promise.allSettled(snapshot);
++  }
++}
++
++module.exports = { SingleFlight };
+diff --git a/src/limiter/tokenBucket.js b/src/limiter/tokenBucket.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c63591bb559bfd5496d8328c648d10a279d15f6
+--- /dev/null
++++ b/src/limiter/tokenBucket.js
+@@ -0,0 +1,55 @@
++'use strict';
++
++function positiveInteger(value, name) {
++  if (!Number.isSafeInteger(value) || value < 1) {
++    throw new RangeError('Invalid ' + name);
++  }
++  return value;
++}
++
++function createBucket(options) {
++  const capacity = positiveInteger(options.capacity, 'capacity');
++  const intervalMs = positiveInteger(options.intervalMs, 'interval');
++
++  function refill(state, now) {
++    if (state === undefined || state.tokens === capacity) {
++      return { tokens: capacity, base: now };
++    }
++
++    const elapsed = now - state.base;
++    const earned = Math.floor(elapsed / intervalMs);
++    if (earned >= capacity - state.tokens) {
++      // Time spent at capacity cannot be used for a later refill.
++      return { tokens: capacity, base: now };
++    }
++
++    return {
++      tokens: state.tokens + earned,
++      base: state.base + earned * intervalMs,
++    };
++  }
++
++  function take(state, now) {
++    const current = refill(state, now);
++    if (current.tokens === 0) {
++      return {
++        allowed: false,
++        state: current,
++        waitMs: intervalMs - (now - current.base),
++      };
++    }
++
++    return {
++      allowed: true,
++      state: {
++        tokens: current.tokens - 1,
++        base: current.base,
++      },
++      waitMs: 0,
++    };
++  }
++
++  return { take, capacity, intervalMs };
++}
++
++module.exports = { createBucket };
+diff --git a/src/middleware/rateLimit.js b/src/middleware/rateLimit.js
+index 6d6979235d58881ed190a77a7c155b414b8151c8..3c69eb8e1ec2f7bdd4186e6dfe8224587c26609c 100644
+--- a/src/middleware/rateLimit.js
++++ b/src/middleware/rateLimit.js
+@@ -1,6 +1,9 @@
+ 'use strict';
+
+ const { createClock } = require('../util/clock');
++const { createBucket } = require('../limiter/tokenBucket');
++const { SingleFlight } = require('../limiter/singleFlight');
++const { tooManyRequests } = require('../errors/httpError');
+
+ function validateStore(store) {
+   if (typeof store?.get !== 'function' || typeof store.set !== 'function') {
+@@ -19,55 +22,35 @@ function customerKey(request) {
+ function createRateLimit({ store, capacity, intervalMs, clock }) {
+   validateStore(store);
+   const now = createClock(clock);
+-  if (!Number.isSafeInteger(capacity) || capacity < 1 ||
+-      !Number.isSafeInteger(intervalMs) || intervalMs < 1) {
+-    throw new RangeError('Invalid policy');
+-  }
+-  const pending = new Map();
++  const bucket = createBucket({ capacity, intervalMs });
++  const queue = new SingleFlight();
+
+   async function settle(key) {
+-    const state = await store.get(key);
+-    const time = now();
+-    let tokens = state?.tokens ?? capacity;
+-    let base = state?.base ?? time;
+-    const periods = Math.floor((time - base) / intervalMs);
+-    tokens = Math.min(tokens + periods, capacity);
+-    base = tokens === capacity ? time : base + periods * intervalMs;
++    const stored = await store.get(key);
++    const decision = bucket.take(stored, now());
+
+-    if (tokens === 0) {
+-      const retryAfter = Math.max(1, Math.ceil((intervalMs - (time - base)) / 1000));
+-      const error = new Error('rate_limited');
+-      error.status = 429;
+-      error.headers = {
+-        'Content-Type': 'application/json',
+-        'Cache-Control': 'no-store',
+-        'Retry-After': String(retryAfter),
+-      };
+-      error.body = { error: 'rate_limited', retryAfter };
+-      error.toJSON = () => error.body;
+-      throw error;
++    if (!decision.allowed) {
++      throw tooManyRequests(decision.waitMs);
+     }
+
+-    await store.set(key, { tokens: tokens - 1, base });
+-    return { remaining: tokens - 1, capacity };
++    await store.set(key, decision.state);
++    const remaining = decision.state.tokens;
++    const remainingTokens = remaining;
++    return {
++      remaining: remainingTokens,
++      capacity: bucket.capacity,
++    };
+   }
+
+   async function check(request) {
+     const key = customerKey(request);
+-    const before = pending.get(key) ?? Promise.resolve();
+-    const work = before.catch(() => {}).then(() => settle(key));
+-    pending.set(key, work);
+-    try {
+-      return await work;
+-    } finally {
+-      if (pending.get(key) === work) pending.delete(key);
+-    }
++    return queue.run(key, () => settle(key));
+   }
+
+   return {
+     check,
+-    pendingKeys: () => pending.size,
+-    drain: async () => { await Promise.allSettled([...pending.values()]); },
++    pendingKeys: () => queue.size,
++    drain: () => queue.drain(),
+   };
+ }
+
+diff --git a/src/util/clock.js b/src/util/clock.js
+index 65a67ba8cb7467d2c1eec1a2480b4a0f87f228c8..2b2b39c0144ddf66d2640cac592323f14a668399 100644
+--- a/src/util/clock.js
++++ b/src/util/clock.js
+@@ -25,4 +25,11 @@ function createClock(source = monotonicMs) {
+   };
+ }
+
+-module.exports = { createClock };
++function retrySeconds(waitMs) {
++  if (!Number.isSafeInteger(waitMs) || waitMs < 0) {
++    throw new RangeError('Expected a delay in milliseconds');
++  }
++  return Math.max(1, Math.ceil(waitMs / 1000));
++}
++
++module.exports = { createClock, retrySeconds };

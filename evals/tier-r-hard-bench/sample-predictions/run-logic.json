@@ -1,0 +1,48 @@
+{
+  "label": "logic",
+  "cases": {
+    "H01-tenant-cache-and-webhook-auth": [
+      {
+        "severity": "P1",
+        "file": "src/webhooks/handler.js",
+        "line": 29,
+        "title": "未验签就登记事件",
+        "description": "伪造签名返回 401 后相同编号的有效通知被当作重复事件。"
+      }
+    ],
+    "H02-async-job-state-machine": [
+      {
+        "severity": "P1",
+        "file": "src/worker/runner.js",
+        "line": 29,
+        "title": "完成写入可能覆盖取消",
+        "description": "最后一批等待时租约可能失效，恢复后仍提交 completed。"
+      },
+      {
+        "severity": "P1",
+        "file": "src/pipeline/batchProcessor.js",
+        "line": 25,
+        "title": "部分成功后重试再次扣款",
+        "description": "后续临时失败会让整批从第一笔重新入账。"
+      }
+    ],
+    "H03-cursor-pagination-and-retention-drift": [
+      {
+        "severity": "P1",
+        "file": "src/repo/auditRepo.js",
+        "line": 27,
+        "title": "同一毫秒的尾部事件被跳过",
+        "description": "下一页只接收时间更大的记录，游标没有保留最后一条的 ID。"
+      }
+    ],
+    "H04-clean-rate-limit-refactor": [
+      {
+        "severity": "P2",
+        "file": "src/middleware/rateLimit.js",
+        "line": 38,
+        "title": "可精简局部变量",
+        "description": "remaining 可直接放进结果对象。"
+      }
+    ]
+  }
+}

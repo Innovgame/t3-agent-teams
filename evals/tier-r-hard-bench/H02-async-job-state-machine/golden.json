@@ -1,0 +1,67 @@
+{
+  "caseId": "H02-async-job-state-machine",
+  "tier": "R-Hard",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "cancel-overwrite-race",
+      "severity": "P1",
+      "file": "src/worker/runner.js",
+      "lineRange": [
+        28,
+        29
+      ],
+      "anchors": [
+        {
+          "file": "src/store/jobStore.js",
+          "lineRange": [
+            54,
+            58
+          ]
+        }
+      ],
+      "mechanism": "最后一批等待期间取消会撤销租约，但工作者恢复后直接写入完成状态，存储层也未检查版本，已取消任务被改回 completed。",
+      "keywords": [
+        "cancel",
+        "completed",
+        "lease",
+        "token",
+        "取消",
+        "覆盖",
+        "租约",
+        "完成"
+      ],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "retry-double-charge",
+      "severity": "P1",
+      "file": "src/pipeline/batchProcessor.js",
+      "lineRange": [
+        21,
+        26
+      ],
+      "anchors": [
+        {
+          "file": "src/sink/ledgerSink.js",
+          "lineRange": [
+            32,
+            33
+          ]
+        }
+      ],
+      "mechanism": "批中一笔暂时失败会从头重跑整批，账本直接追加交易，未按条目编号去重，导致此前成功的记录再次扣款。",
+      "keywords": [
+        "retry",
+        "duplicate",
+        "debit",
+        "idempotent",
+        "重试",
+        "重复",
+        "扣款",
+        "幂等"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

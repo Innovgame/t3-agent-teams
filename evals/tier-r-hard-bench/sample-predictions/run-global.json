@@ -1,0 +1,40 @@
+{
+  "label": "global",
+  "cases": {
+    "H01-tenant-cache-and-webhook-auth": [
+      {
+        "severity": "P0",
+        "file": "src/cache/responseCache.js",
+        "line": 5,
+        "title": "导出缓存跨租户复用",
+        "description": "导出请求没有传递租户范围，同一查询会泄露另一租户的客户邮箱。"
+      }
+    ],
+    "H02-async-job-state-machine": [
+      {
+        "severity": "P1",
+        "file": "src/store/jobStore.js",
+        "line": 56,
+        "title": "存储层允许取消后写回完成",
+        "description": "最后一批结束后无条件覆盖已取消状态，缺少租约校验。"
+      }
+    ],
+    "H03-cursor-pagination-and-retention-drift": [
+      {
+        "severity": "P1",
+        "file": "src/service/auditFeed.js",
+        "line": 33,
+        "title": "续传标记丢失边界记录",
+        "description": "上页末条只有时间进入游标，下一页无法返回剩余同毫秒记录。"
+      },
+      {
+        "severity": "P1",
+        "file": "src/config/loader.js",
+        "line": 32,
+        "title": "保留期改名后清理任务失效",
+        "description": "旧任务读 retention_days 得到 undefined，截止时间为 NaN。"
+      }
+    ],
+    "H04-clean-rate-limit-refactor": []
+  }
+}

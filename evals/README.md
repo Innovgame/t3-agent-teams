@@ -1,8 +1,8 @@
-# Tier R 代码审查评测与线程遥测
+# Tier R 与 Tier R-Hard 代码审查评测及线程遥测
 
 在仓库根目录运行，建议 Node.js 20+。脚本只使用 Node 内置模块，可在 Windows、macOS 和 Linux 上离线运行。不会启动模型、委派任务或上传日志。
 
-## 快速验证
+## Tier R 烟雾验证
 
 ```sh
 node --test evals/tests/evals.test.mjs
@@ -11,6 +11,27 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --co
 ```
 
 模拟数据中，两位审查者各找到 3/5 个缺陷，重合 1 个，各独有 2 个，合并召回率 100%，比任一单审高 40 个百分点。样例只演示计算方式，不能据此推断模型能力。
+
+## Tier R-Hard 跨模块审查
+
+当 Tier R 小样本的分数接近满分时，可用 `evals/tier-r-hard-bench/` 继续区分审查表现，减轻天花板效应。四题各有 6–7 个可运行的 CommonJS 文件。前三题共含 6 个阻断缺陷（1 个 P0、5 个 P1），第四题为高干扰干净 PR。两套题分别评分。
+
+| 题号 | 业务场景 | 评测重点 |
+|---|---|---|
+| H01 | 多租户导出和支付回调 | 沿调用链追踪请求身份、缓存范围及签名信任边界 |
+| H02 | 异步结算队列 | 跨异步步骤追踪任务状态、重试和账本副作用 |
+| H03 | 审计订阅和数据保留 | 核对分页契约，并追踪补丁中未改动的下游调用方是否回归 |
+| H04 | 网关限流重构 | 区分并发正确性与历史代码、局部命名等非阻断干扰项 |
+
+运行以下命令需要本机 Git。测试在 `evals/` 下的临时目录执行 `git apply --reverse --check`、还原旧版并重新应用补丁，核对 Git 对象哈希和完整快照，再对变更前后模块运行相同的业务场景。
+
+```sh
+node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs
+node evals/scripts/score-review-bench.mjs --bench evals/tier-r-hard-bench --pred evals/tier-r-hard-bench/sample-predictions/run-logic.json
+node evals/scripts/score-review-bench.mjs --bench evals/tier-r-hard-bench --compare evals/tier-r-hard-bench/sample-predictions/run-logic.json evals/tier-r-hard-bench/sample-predictions/run-global.json --label-a logic_reviewer --label-b global_reviewer
+```
+
+演示预测各命中 4/6，重合 2 个，各独有 2 个。合并召回率从单审的 66.7% 提升至 100%。其中部分发现定位在调用链的另一端。正式盲审时请隐藏本节和原目录名，提供完整源码快照，允许在未改动的文件上报告本次变更引入的问题。
 
 ## 六个观测维度
 
@@ -46,7 +67,7 @@ node evals/scripts/extract-transcript-metrics.mjs transcript.jsonl --skill-path 
 
 1. 评测方保留题号映射。每题仅向审查者提供 `spec.md`、`patch.diff` 和 `files/` 下的变更后快照。把题目复制到中性编号的独立目录，隐藏原目录名、golden、样例、测试代码和本说明。每题每轮使用全新上下文，限制读取范围。两位审查者独立收集结果，结束前不互看意见。
 2. 固定审查提示、工具额度、输入顺序或随机种子、模型版本及缓存条件。要求审查者按变更后文件的 1 起始行号，逐条输出严重度、文件、位置、标题和可验证的机制。P0/P1 为阻断项，偏好建议放 P2。没有发现返回空数组。
-3. 评测方将结果还原为题号，分别保存为 UTF-8 JSON。显式填写五题，区分空结果和运行失败。脚本会把缺题当作空数组，未知题号或格式错误会报错。不要把中断的运行当成完成的干净审查。
+3. 评测方将结果还原为题号，分别保存为 UTF-8 JSON。显式填写所选套题的全部题号（Tier R 五题，Tier R-Hard 四题），区分空结果和运行失败。脚本会把缺题当作空数组，未知题号或格式错误会报错。不要把中断的运行当成完成的干净审查。
 
 ```json
 {
@@ -72,6 +93,7 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --co
 
 ### 评分口径
 
+- 每个 golden 缺陷必须有主 `file` 和 `lineRange`，还可提供 `anchors` 数组，例如 `[{"file":"src/service.js","lineRange":[20,23]}]`。所有区间都按变更后源码的 1 起始行号计算，含首尾行。主锚点与辅锚点等价，取所有匹配路径中的最小行距，同一缺陷只计一次。
 - 仅 P0/P1 参与匹配。路径统一为正斜杠，按完整路径段后缀匹配。文件匹配后，预测行距 golden 区间最多 3 行，或标题与描述合计命中至少 minKeywordHits 个不同关键词（默认 2 个，不分大小写的子串），即可成为候选。
 - 全题候选按同严重度优先、距区间更近优先贪心分配，同分按输入顺序。每个预测与缺陷各只能使用一次。重复阻断报告计 FP，未匹配缺陷计 FN。P2 只计数。JSON 的 perCase 给出零起始预测索引、命中关键词、距离和遗漏 ID。位置相近但原因不同也可能得分，正式结论需要人工复核机制。
 - Precision = TP / (TP + FP)，Recall = TP / (TP + FN)，F1 = 2TP / (2TP + FP + FN)。cleanCaseFPR 是有至少一项阻断误报的干净题数除以全部干净题数。分母为 0 时记 0。
@@ -87,4 +109,4 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --co
 | 规格可见性 | 仅 diff 和变更后源码 | 相同输入加规格 | R03 契约缺陷召回与误报 |
 | 技能材料长度 | 当前技能全文 | 等义精简版 | estTokens、峰值上下文、前置检查和召回 |
 
-每次只改变表中指定条件，按题配对重复多轮，交替 A/B 顺序，并记录失败与重试。全套仅有 5 个阻断缺陷和 2 道干净对照，一次误报就会让干净题 FPR 变化 50 个百分点。报告原始计数和逐题结果，再讨论差异。
+每次只改变表中指定条件，按题配对重复多轮，交替 A/B 顺序，并记录失败与重试。Tier R 有 2 道干净对照，Tier R-Hard 只有 1 道。首次对一道干净题误报会让该套题的 FPR 分别上升 50 和 100 个百分点。报告原始计数和逐题结果，再讨论差异。

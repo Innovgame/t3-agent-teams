@@ -1,0 +1,86 @@
+diff --git a/src/config/defaults.js b/src/config/defaults.js
+index 23ae49f743796fb579b5e5f98b15db38453f1237..db7308b7d1fe6c9eae696edbdd10c9096cc4f874 100644
+--- a/src/config/defaults.js
++++ b/src/config/defaults.js
+@@ -3,7 +3,7 @@
+ const DAY_MS = 24 * 60 * 60 * 1000;
+
+ const defaults = Object.freeze({
+-  retention_days: 30,
++  retentionDays: 30,
+   pageSize: 50,
+   maxPageSize: 250,
+   dryRun: false,
+@@ -11,7 +11,7 @@ const defaults = Object.freeze({
+
+ // The deployment UI uses these bounds for its numeric controls.
+ const limits = Object.freeze({
+-  retention_days: Object.freeze([1, 3650]),
++  retentionDays: Object.freeze([1, 3650]),
+   pageSize: Object.freeze([1, 1000]),
+   maxPageSize: Object.freeze([1, 1000]),
+ });
+diff --git a/src/config/loader.js b/src/config/loader.js
+index bcda1718849fae61cbc506a8612b6514a812b8f6..a74e31b8b6df60732e1a9e73766aa160d7b3d7d3 100644
+--- a/src/config/loader.js
++++ b/src/config/loader.js
+@@ -29,7 +29,7 @@ function loadConfig(input = {}) {
+   const pageSize = integer('pageSize', values.pageSize);
+   const maxPageSize = integer('maxPageSize', values.maxPageSize);
+   return Object.freeze({
+-    retention_days: integer('retention_days', values.retention_days),
++    retentionDays: integer('retentionDays', values.retentionDays),
+     pageSize: Math.min(pageSize, maxPageSize),
+     maxPageSize,
+     dryRun: values.dryRun,
+diff --git a/src/query/cursorCodec.js b/src/query/cursorCodec.js
+index 2d82c4bc857217bafb306260a738181415e2a96d..1530d44ec45103f3c4af6e39a4ba8854b619c165 100644
+--- a/src/query/cursorCodec.js
++++ b/src/query/cursorCodec.js
+@@ -1,6 +1,6 @@
+ 'use strict';
+
+-const VERSION = 1;
++const VERSION = 2;
+
+ class CursorError extends Error {
+   constructor() {
+@@ -10,7 +10,7 @@ class CursorError extends Error {
+ }
+
+ function encode(row) {
+-  const fields = [VERSION, row.createdAt, row.id];
++  const fields = [VERSION, row.createdAt];
+   return Buffer.from(JSON.stringify(fields)).toString('base64url');
+ }
+
+@@ -26,13 +26,12 @@ function decode(token) {
+     throw new CursorError();
+   }
+
+-  if (!Array.isArray(fields) || fields.length !== 3) throw new CursorError();
+-  const [version, createdAt, id] = fields;
++  if (!Array.isArray(fields) || fields.length !== 2) throw new CursorError();
++  const [version, createdAt] = fields;
+   if (version !== VERSION || !Number.isSafeInteger(createdAt)) {
+     throw new CursorError();
+   }
+-  if (typeof id !== 'string' || !id) throw new CursorError();
+-  return { createdAt, id };
++  return { createdAt };
+ }
+
+ module.exports = { encode, decode, CursorError };
+diff --git a/src/repo/auditRepo.js b/src/repo/auditRepo.js
+index 9896aab949ec8d637d7ac30aaa0b750b0bf0ff20..b840dec8d92193514db4d7eb7e8f0886f501c56c 100644
+--- a/src/repo/auditRepo.js
++++ b/src/repo/auditRepo.js
+@@ -24,7 +24,7 @@ class AuditRepo {
+     const rows = [];
+     for (const row of this.#events.values()) {
+       if (row.workspace !== workspace) continue;
+-      if (!cursor || compareEvents(row, cursor) > 0) {
++      if (!cursor || row.createdAt > cursor.createdAt) {
+         rows.push(row);
+       }
+     }

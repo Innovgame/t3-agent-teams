@@ -1,0 +1,105 @@
+diff --git a/src/pipeline/batchProcessor.js b/src/pipeline/batchProcessor.js
+index 685cb2e3ffb4d78b9d586bb29e779882f54462cb..0ac22f78016e63160e2a04582cc732d767a8a758 100644
+--- a/src/pipeline/batchProcessor.js
++++ b/src/pipeline/batchProcessor.js
+@@ -18,17 +18,18 @@ function validateBatch(entries) {
+ async function processBatch(entries, ledgerSink, sleep = delay) {
+   validateBatch(entries);
+
+-  for (const entry of entries) {
+-    for (let attempt = 0; ; attempt++) {
+-      try {
++  for (let attempt = 0; ; attempt++) {
++    try {
++      // Preserve the merchant's statement order within a batch.
++      for (const entry of entries) {
+         await ledgerSink.applyEntry(entry);
+-        break;
+-      } catch (error) {
+-        if (error.code !== 'TEMPORARY' || attempt >= RETRY_DELAYS.length) {
+-          throw error;
+-        }
+-        await sleep(RETRY_DELAYS[attempt]);
+       }
++      return;
++    } catch (error) {
++      if (error.code !== 'TEMPORARY' || attempt >= RETRY_DELAYS.length) {
++        throw error;
++      }
++      await sleep(RETRY_DELAYS[attempt]);
+     }
+   }
+ }
+diff --git a/src/sink/ledgerSink.js b/src/sink/ledgerSink.js
+index bfe2fd5bb45d8eb89986c7cd0ab0ab5c8c09e7a1..a324aac4d484d1b6d68819d32311bc90932528cd 100644
+--- a/src/sink/ledgerSink.js
++++ b/src/sink/ledgerSink.js
+@@ -34,9 +34,9 @@ class LedgerSink {
+     return posting;
+   }
+
+-  statement(account) {
++  statement(account, after = 0) {
+     return this.#journal.filter(row =>
+-      row.account === account);
++      row.account === account && row.sequence > after);
+   }
+ }
+
+diff --git a/src/store/checkpointStore.js b/src/store/checkpointStore.js
+index 60560122a4a68feae583bb7df221fad083168169..0ea9c4badf1d844d71690cdbca46be951fbbc32d 100644
+--- a/src/store/checkpointStore.js
++++ b/src/store/checkpointStore.js
+@@ -27,8 +27,13 @@ class CheckpointStore {
+     return {
+       batches: rows.length,
+       processed: rows.at(-1)?.offset ?? 0,
++      totalCents: rows.reduce((sum, row) => sum + row.cents, 0),
+     };
+   }
++
++  history(jobId) {
++    return [...(this.#history.get(jobId) ?? [])];
++  }
+ }
+
+ module.exports = { CheckpointStore };
+diff --git a/src/worker/runner.js b/src/worker/runner.js
+index da65eca83624f49f53c502f77627e39897e6a3cc..a2af7aa6fb5feb674e3197903d6dcb90843cc49e 100644
+--- a/src/worker/runner.js
++++ b/src/worker/runner.js
+@@ -8,20 +8,25 @@ function createRunner({ jobStore, checkpoints, ledgerSink, batchSize = 50, sleep
+     throw new RangeError('Invalid settlement batch size');
+   }
+
++  async function settle(jobId, lease) {
++    const { entries } = lease;
++    for (let start = 0; start < entries.length; start += batchSize) {
++      lease.assertActive();
++      const batch = entries.slice(start, start + batchSize);
++      await processBatch(batch, ledgerSink, sleep);
++      checkpoints.append(jobId, start, batch);
++    }
++
++    return checkpoints.progress(jobId);
++  }
++
+   return async function run(jobId) {
+     const lease = acquire(jobStore, jobId);
+     if (!lease) return jobStore.get(jobId);
+
+     try {
+-      for (let start = 0; start < lease.entries.length; start += batchSize) {
+-        lease.assertActive();
+-        const batch = lease.entries.slice(start, start + batchSize);
+-        await processBatch(batch, ledgerSink, sleep);
+-        checkpoints.append(jobId, start, batch);
+-      }
+-
+-      lease.assertActive();
+-      jobStore.markCompleted(jobId, checkpoints.progress(jobId));
++      const result = await settle(jobId, lease);
++      jobStore.markCompleted(jobId, result);
+     } catch (error) {
+       if (!(error instanceof LeaseLost)) {
+         jobStore.markFailed(jobId, lease.token, error);
