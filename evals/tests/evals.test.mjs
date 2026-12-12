@@ -90,13 +90,83 @@ test('transcript CLI handles model turns, idle gaps, wrappers, scripts and stall
   assert.deepEqual([d.orchestratorCapabilitiesCount, d.ensureCodegraphRuns, d.resolveModelsRuns], [1, 2, 2]);
   assert.deepEqual([d.capabilitiesBeforeFirstDelegate, d.codegraphBeforeFirstDelegate,
     d.resolveModelsBeforeFirstDelegate], [true, true, true]);
-  assert.deepEqual(d.delegations, { total: 2, byRole: { review: 1, implementation: 1 },
+  const { runs, timingSummary, ...totals } = d.delegations;
+  assert.deepEqual(totals, { total: 2, byRole: { review: 1, implementation: 1 },
     byIsolation: { worktree: 1, shared: 1 }, byModel: { beta: 1, alpha: 1 } });
+  assert.deepEqual(runs.map(r => [r.clientRequestId, r.status, r.wallSec]),
+    [['req', 'pending', null], [null, 'pending', null]]);
+  assert.deepEqual(timingSummary, { pairedCount: 0, completedCount: 0, failedCount: 0, cancelledCount: 0,
+    medianWallSec: null, maxWallSec: null });
   assert.deepEqual(d.stallSignals, { taskCancelCount: 1, threadReadCount: 1,
-    forbiddenSubagentOrSwarmCalls: 2, forbiddenTaskStatusPollingCalls: 1 });
+    forbiddenSubagentOrSwarmCalls: 2, forbiddenTaskStatusPollingCalls: 1, resultReadTaskStatusCalls: 0 });
   assert.equal(d.toolCallTotal, 12);
   assert.equal(d.topTools['unrelated/task_status'], 1);
   assert.equal(d.topTools.delegate_task, 2);
+});
+
+test('parent wakeups time concurrent delegations in dispatch order across backends', t => {
+  const file = fixture(t);
+  const rows = [
+    { created_at: '2026-12-10T09:00:00Z', tool_calls: [
+      mcp('delegate_task', { clientRequestId: 'ag.1', role: 'review', isolation: 'worktree',
+        target: { providerInstanceId: 'antigravity', model: 'gemini' } }),
+      { name: 'mcp__t3_code_direct__delegate_task', args: { clientRequestId: 'cx-2', role: 'implementation',
+        target: { providerInstanceId: 'codex', model: 'gpt' } } },
+    ] },
+    { created_at: '2026-12-10T09:00:02Z', tool_calls: [
+      mcp('delegate_task', { clientRequestId: 'cl_3', role: 'test', target: { model: 'claude' } }),
+    ] },
+    { created_at: '2026-12-10T09:00:05.500Z', content: '<t3_code_instructions>\n' +
+      'Delegated task t3:delegate-task:cx-2 (Build (part 1)) in child thread b [completed]\n' +
+      'Delegated task t3:delegate-task%3Acl_3 (Test) in child thread c [cancelled]</t3_code_instructions>' },
+    { created_at: '2026-12-10T09:12:00Z', content:
+      '<USER_REQUEST>Delegated task t3:delegate-task%3Aag.1 (Review) in child thread a [failed]</USER_REQUEST>' },
+  ];
+  const input = file('parent.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+  const { runs, timingSummary } = JSON.parse(extract(input, '--json')).discipline.delegations;
+  assert.deepEqual(runs.map(r => [r.clientRequestId, r.role, r.isolation, r.model, r.status, r.wallSec]), [
+    ['ag.1', 'review', 'worktree', 'gemini', 'failed', 720],
+    ['cx-2', 'implementation', 'shared', 'gpt', 'completed', 5.5],
+    ['cl_3', 'test', 'shared', 'claude', 'cancelled', 3.5],
+  ]);
+  assert.equal(runs[2].startedAt, Date.parse(rows[1].created_at));
+  assert.deepEqual(timingSummary, { pairedCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 1,
+    medianWallSec: 5.5, maxWallSec: 720 });
+  const md = extract(input);
+  assert.ok(md.includes('| clientRequestId | role | model | status | wallSec |'));
+  assert.ok(md.includes('| cx-2 | implementation | gpt | completed | 5.5 |'));
+  assert.doesNotMatch(md, /- (runs|timingSummary) ·|\[object Object\]/);
+});
+
+test('reused request IDs pair FIFO and only finite wall times contribute to the median', t => {
+  const dispatch = created_at => ({ created_at, tool_calls: [mcp('delegate_task', { clientRequestId: 'again' })] });
+  const wake = (created_at, status) => ({ created_at, content:
+    'Delegated task delegate-task:again (Repeat) in child thread x [' + status + ']' });
+  const rows = [dispatch('2026-12-10T09:00:00Z'), dispatch('2026-12-10T09:00:05Z'), dispatch('bad'),
+    wake('2026-12-10T09:00:04Z', 'completed'), wake('2026-12-10T09:00:04Z', 'failed'),
+    wake('2026-12-10T09:00:06Z', 'cancelled')];
+  const input = fixture(t)('repeat.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+  const { runs, timingSummary } = JSON.parse(extract(input, '--json')).discipline.delegations;
+  assert.deepEqual(runs.map(r => [r.status, r.wallSec]), [['completed', 4], ['failed', 0], ['cancelled', null]]);
+  assert.deepEqual(timingSummary, { pairedCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 1,
+    medianWallSec: 2, maxWallSec: 4 });
+});
+
+test('task_status consumes one matching result-read prompt per call', t => {
+  const file = fixture(t);
+  const taskId = 't3:delegate-task%3Areq';
+  const prompt = 'Use task_status with taskId ' + taskId + ' to read the result';
+  const read = { name: 'task_status', args: { taskId } };
+  const compact = mcp('task_status', '{"taskId":"' + taskId + '","extra":"truncated');
+  function counts(...rows) {
+    const input = file('reads.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+    const signals = JSON.parse(extract(input, '--json')).discipline.stallSignals;
+    return [signals.resultReadTaskStatusCalls, signals.forbiddenTaskStatusPollingCalls];
+  }
+  assert.deepEqual(counts({ content: prompt }, { tool_calls: [compact] }), [1, 0]);
+  assert.deepEqual(counts({ content: prompt }, { tool_calls: [read, read] }), [1, 1]);
+  assert.deepEqual(counts({ content: prompt + '\n' + prompt },
+    { tool_calls: [mcp('task_status', { taskId: 'other' }), compact, read, read] }), [2, 2]);
 });
 
 test('empty and late checks, append-only LF JSONL and Markdown B minus A', t => {

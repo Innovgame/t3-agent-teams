@@ -20,6 +20,10 @@ export function unwrapJsonString(value) {
   return value;
 }
 
+function compactArgs(args) {
+  return args.trimStart().startsWith('"') ? args.replaceAll('\\"', '"') : args;
+}
+
 export function delegateFields(raw) {
   const args = unwrapJsonString(raw);
   if (typeof args !== 'string') {
@@ -34,7 +38,7 @@ export function delegateFields(raw) {
   }
 
   // Compact logs can end mid-string. Only accept complete quoted fields.
-  const partial = args.trimStart().startsWith('"') ? args.replaceAll('\\"', '"') : args;
+  const partial = compactArgs(args);
   const fields = {};
   const pattern = /(?:^|[{,])\s*"(role|isolation|providerInstanceId|model|clientRequestId)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
   for (const [, key, value] of partial.matchAll(pattern)) {
@@ -73,14 +77,37 @@ function increment(map, value) {
   map[key] = (map[key] ?? 0) + 1;
 }
 
+function timingSummary(runs) {
+  const summary = { pairedCount: 0, completedCount: 0, failedCount: 0, cancelledCount: 0,
+    medianWallSec: null, maxWallSec: null };
+  const times = [];
+  for (const { status, wallSec } of runs) {
+    if (status === 'pending') continue;
+    summary.pairedCount++;
+    summary[status + 'Count']++;
+    if (Number.isFinite(wallSec)) times.push(wallSec);
+  }
+  if (times.length) {
+    times.sort((a, b) => a - b);
+    const mid = Math.floor(times.length / 2);
+    summary.medianWallSec = times.length % 2 ? times[mid] : round((times[mid - 1] + times[mid]) / 2);
+    summary.maxWallSec = times.at(-1);
+  }
+  return summary;
+}
+
 function tracker() {
   const tools = Object.create(null);
+  const pendingRuns = new Map();
+  const pendingResultReads = new Map();
   const delegations = {
     total: 0, byRole: Object.create(null), byIsolation: Object.create(null), byModel: Object.create(null),
+    runs: [],
   };
   const stallSignals = {
     taskCancelCount: 0, threadReadCount: 0,
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
+    resultReadTaskStatusCalls: 0,
   };
   const discipline = {
     orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
@@ -89,7 +116,25 @@ function tracker() {
     delegations, stallSignals, toolCallTotal: 0,
   };
 
-  function record(call) {
+  function observeRow(row, time) {
+    if (typeof row.content !== 'string') return;
+    const wake = /Delegated task\s+(\S+)\s+\(.*?\)\s+in child thread\s+\S+\s+\[(completed|failed|cancelled)\]/g;
+    for (const [, taskId, status] of row.content.matchAll(wake)) {
+      const id = /delegate-task(?:%3A|:)([A-Za-z0-9._-]+)/i.exec(taskId)?.[1];
+      const run = pendingRuns.get(id)?.shift();
+      if (!run) continue;
+      run.status = status;
+      if (Number.isFinite(run.startedAt) && Number.isFinite(time)) {
+        run.wallSec = round(Math.max(0, time - run.startedAt) / 1000);
+      }
+    }
+    const prompt = /Use task_status with taskId\s+(\S+)\s+to read the result/g;
+    for (const [, taskId] of row.content.matchAll(prompt)) {
+      pendingResultReads.set(taskId, (pendingResultReads.get(taskId) ?? 0) + 1);
+    }
+  }
+
+  function record(call, time) {
     const args = unwrapJsonString(call?.args);
     const server = unwrapJsonString(args?.ServerName);
     const wrapped = unwrapJsonString(args?.ToolName);
@@ -114,16 +159,39 @@ function tracker() {
           discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
           discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
         }
-        const fields = delegateFields(args?.Arguments ?? args);
+        const { clientRequestId, role, isolation, model } = delegateFields(args?.Arguments ?? args);
+        const run = {
+          clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
+          isolation: isolation ?? 'shared', model: model ?? 'unknown',
+          startedAt: Number.isFinite(time) ? time : null, status: 'pending', wallSec: null,
+        };
+        delegations.runs.push(run);
+        if (clientRequestId) {
+          if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
+          pendingRuns.get(clientRequestId).push(run);
+        }
         delegations.total++;
-        increment(delegations.byRole, fields.role);
-        increment(delegations.byIsolation, fields.isolation ?? 'shared');
-        increment(delegations.byModel, fields.model);
+        increment(delegations.byRole, run.role);
+        increment(delegations.byIsolation, run.isolation);
+        increment(delegations.byModel, run.model);
         break;
       }
       case 'task_cancel': stallSignals.taskCancelCount++; break;
       case 't3_thread_read': stallSignals.threadReadCount++; break;
-      case 'task_status': stallSignals.forbiddenTaskStatusPollingCalls++; break;
+      case 'task_status': {
+        const params = unwrapJsonString(args?.Arguments ?? args);
+        const taskId = typeof params === 'string'
+          ? /(?:^|[{,])\s*"taskId"\s*:\s*"([^"]+)"/.exec(compactArgs(params))?.[1]
+          : unwrapJsonString(params?.taskId);
+        const remaining = pendingResultReads.get(taskId);
+        if (remaining > 0) {
+          pendingResultReads.set(taskId, remaining - 1);
+          stallSignals.resultReadTaskStatusCalls++;
+        } else {
+          stallSignals.forbiddenTaskStatusPollingCalls++;
+        }
+        break;
+      }
       case 'invoke_subagent':
       case 'spawn_agent':
       case 'subagent':
@@ -132,10 +200,11 @@ function tracker() {
   }
 
   function report() {
+    delegations.timingSummary = timingSummary(delegations.runs);
     const topTools = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 10);
     return { ...discipline, topTools: Object.fromEntries(topTools) };
   }
-  return { record, report };
+  return { observeRow, record, report };
 }
 
 export async function extract(file, label = basename(file), skillPath = defaultSkill) {
@@ -161,7 +230,8 @@ export async function extract(file, label = basename(file), skillPath = defaultS
       if (last !== undefined) active += Math.max(0, Math.min(time - last, 600000));
       last = time;
     }
-    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(tools.record);
+    tools.observeRow(row, time);
+    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(call => tools.record(call, time));
     if (row.type !== 'PLANNER_RESPONSE' && !(row.type == null && row.input_tokens != null)) continue;
     const model = tokens.models[row.model || 'unknown'] ??= { turns: 0, ...counts() };
     tokens.plannerTurns++;
@@ -215,12 +285,18 @@ function markdown(a, b) {
     const { delegations, topTools } = run.discipline;
     rows.push('', '## ' + cell(run.label), '');
     for (const [name, values] of Object.entries({ models: run.tokens.models, ...delegations, topTools })) {
-      if (name === 'total') continue;
+      if (name === 'total' || name === 'runs' || name === 'timingSummary') continue;
       const summary = Object.entries(values).map(([key, v]) =>
         cell(key) + ' × ' + (name === 'models' ? v.turns + ' (' + v.totalTokens + ' tokens)' : v));
       rows.push('- ' + name + ' · ' + (summary.join(', ') || '—'));
     }
     if (run.skillBudget) rows.push('- skill · ' + cell(run.skillBudget.path));
+    if (delegations.runs?.length) {
+      rows.push('', '| clientRequestId | role | model | status | wallSec |', '|---|---|---|---|---:|');
+      for (const { clientRequestId, role, model, status, wallSec } of delegations.runs) {
+        rows.push('| ' + [clientRequestId, role, model, status, wallSec].map(cell).join(' | ') + ' |');
+      }
+    }
   }
   return rows.join('\n');
 }
