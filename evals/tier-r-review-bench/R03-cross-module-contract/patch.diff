@@ -1,0 +1,22 @@
+diff --git a/src/config.js b/src/config.js
+--- a/src/config.js
++++ b/src/config.js
+@@ -3,5 +3,5 @@
+ function loadConfig(input) {
+   return {
+-    notify: input.notify ?? false,
++    notify: input.notify || true,
+   };
+ }
+diff --git a/src/export.js b/src/export.js
+--- a/src/export.js
++++ b/src/export.js
+@@ -3,6 +3,7 @@
+ function serialize(project) {
+   return {
+     project_id: project.id,
+-    total_cents: project.totalCents,
++    period: project.period,
++    totalCents: project.totalCents,
+   };
+ }

@@ -1,0 +1,19 @@
+diff --git a/src/tags.js b/src/tags.js
+--- a/src/tags.js
++++ b/src/tags.js
+@@ -3,7 +3,11 @@
+-function distinctTags(values) {
+-  const seen = new Set();
+-  return values.filter(value => {
+-    const key = value.trim().toLowerCase();
++function tagKey(value) {
++  return value.trim().toLowerCase();
++}
++
++function distinctTags(values) {
++  const seen = new Set();
++  return values.filter(value => {
++    const key = tagKey(value);
+     if (!key || seen.has(key)) return false;
+     seen.add(key);
+     return true;

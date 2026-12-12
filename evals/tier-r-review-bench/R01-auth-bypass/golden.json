@@ -1,0 +1,27 @@
+{
+  "caseId": "R01-auth-bypass",
+  "tier": "R",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "tenant",
+      "severity": "P0",
+      "file": "src/session.js",
+      "lineRange": [
+        8,
+        10
+      ],
+      "mechanism": "仅比较用户 ID，未验证会话与当前上下文的租户归属，导致跨租户续期。",
+      "keywords": [
+        "tenant",
+        "refresh",
+        "session",
+        "租户",
+        "续期",
+        "刷新",
+        "归属"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

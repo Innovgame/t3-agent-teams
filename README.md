@@ -207,6 +207,7 @@ The skill reads the config at runtime, including with a Windows Copy install. `T
 - [UI & website orchestration playbook](skills/agent-teams/references/ui-playbook.md)
 - [Default model preset](presets/gemini-gpt-default.md)
 - [Custom model guide](presets/custom-models.md)
+- [Real-machine evaluation & telemetry harness (`evals/`)](evals/README.md)
 - [Changelog](CHANGELOG.md)
 
 ## License and acknowledgements
@@ -232,6 +233,7 @@ Issues and pull requests are welcome. Before opening a PR, check PowerShell 5.1 
 | `skills/agent-teams/schemas/` | JSON Schema for external model configuration |
 | `presets/` | Default T3 Code preset and custom model mapping guide |
 | `scripts/` | Cross-platform PowerShell and Bash installers with CodeGraph setup |
+| `evals/` | Zero-dependency transcript telemetry extractor, Tier R review benchmark, and A/B scorer |
 | `assets/` | Adaptive dark/light SVG logo marks, app icon, and workflow diagrams |
 
 ---

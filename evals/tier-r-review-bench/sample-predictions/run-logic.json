@@ -1,0 +1,41 @@
+{
+  "label": "logic",
+  "cases": {
+    "R01-auth-bypass": [
+      {
+        "severity": "P0",
+        "file": "src/session.js",
+        "line": 8,
+        "title": "续期缺少租户校验",
+        "description": "同一用户的会话可能属于其他租户，必须核实上下文归属。"
+      }
+    ],
+    "R02-concurrency-race": [
+      {
+        "severity": "P1",
+        "file": "quota.js",
+        "line": 8,
+        "title": "配额竞态",
+        "description": "并发检查余额后分开扣款，可能透支。"
+      },
+      {
+        "severity": "P1",
+        "file": "src/balance.js",
+        "line": 8,
+        "title": "重试耗尽仍成功",
+        "description": "返回陈旧缓存，调用方无法获知远端异常。"
+      }
+    ],
+    "R03-cross-module-contract": [],
+    "R04-clean-refactor": [],
+    "R05-clean-feature": [
+      {
+        "severity": "P2",
+        "file": "src/tickets.js",
+        "line": 8,
+        "title": "局部变量名可缩短",
+        "description": "建议将中间结果命名为 open，行为无误。"
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "caseId": "R03-cross-module-contract",
+  "tier": "R",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "notify",
+      "severity": "P1",
+      "file": "src/config.js",
+      "lineRange": [
+        5,
+        5
+      ],
+      "mechanism": "逻辑或把显式 false 覆盖为 true，导致已关闭通知的用户仍被发送报表。",
+      "keywords": [
+        "notify",
+        "false",
+        "default",
+        "默认",
+        "通知",
+        "覆盖"
+      ],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "schema",
+      "severity": "P1",
+      "file": "src/export.js",
+      "lineRange": [
+        7,
+        7
+      ],
+      "mechanism": "导出 totalCents 与导入契约 total_cents 不符，下游无法读取金额。",
+      "keywords": [
+        "totalcents",
+        "total_cents",
+        "schema",
+        "字段",
+        "契约",
+        "导出"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

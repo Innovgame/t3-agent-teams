@@ -1,0 +1,11 @@
+diff --git a/src/tickets.js b/src/tickets.js
+--- a/src/tickets.js
++++ b/src/tickets.js
+@@ -7,1 +7,6 @@
+-module.exports = { openTickets };
++function ticketsForOwner(tickets, ownerId) {
++  const listOfCurrentlyOpenTickets = openTickets(tickets);
++  return listOfCurrentlyOpenTickets.filter(ticket => ticket.ownerId === ownerId);
++}
++
++module.exports = { openTickets, ticketsForOwner };

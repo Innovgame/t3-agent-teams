@@ -1,0 +1,253 @@
+import { appendFileSync, createReadStream, existsSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const defaultSkill = fileURLToPath(new URL('../../skills/agent-teams/SKILL.md', import.meta.url));
+const round = n => Number(n.toFixed(4));
+const ratio = (n, d) => d ? round(n / d) : 0;
+
+export function unwrapJsonString(value) {
+  for (let depth = 0; depth < 3 && typeof value === 'string'; depth++) {
+    if (!/^\s*["{\[]/.test(value)) break;
+    try {
+      value = JSON.parse(value);
+    } catch {
+      break;
+    }
+  }
+  return value;
+}
+
+export function delegateFields(raw) {
+  const args = unwrapJsonString(raw);
+  if (typeof args !== 'string') {
+    const target = unwrapJsonString(args?.target);
+    return {
+      role: unwrapJsonString(args?.role),
+      isolation: unwrapJsonString(args?.isolation),
+      providerInstanceId: unwrapJsonString(target?.providerInstanceId ?? args?.providerInstanceId),
+      model: unwrapJsonString(target?.model ?? args?.model),
+      clientRequestId: unwrapJsonString(args?.clientRequestId),
+    };
+  }
+
+  // Compact logs can end mid-string. Only accept complete quoted fields.
+  const partial = args.trimStart().startsWith('"') ? args.replaceAll('\\"', '"') : args;
+  const fields = {};
+  const pattern = /(?:^|[{,])\s*"(role|isolation|providerInstanceId|model|clientRequestId)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  for (const [, key, value] of partial.matchAll(pattern)) {
+    fields[key] = unwrapJsonString('"' + value + '"');
+  }
+  return fields;
+}
+
+function timestamp(value) {
+  if (typeof value !== 'string') return NaN;
+  const parts = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d?):(\d\d):(\d\d)$/.exec(value);
+  if (!parts) return Date.parse(value);
+  const [, y, m, d, h, min, s] = parts;
+  return Date.parse(y + '-' + m + '-' + d + 'T' + h.padStart(2, '0') + ':' + min + ':' + s);
+}
+
+function skillBudget(path) {
+  const bytes = readFileSync(path);
+  const source = bytes.toString('utf8');
+  const lines = source ? source.replace(/\r?\n$/, '').split(/\r?\n/) : [];
+  let chars = 0;
+  let cjk = 0;
+  for (const ch of source) {
+    chars++;
+    if (/\p{Script=Han}/u.test(ch)) cjk++;
+  }
+  return {
+    path, lines: lines.length, chars, bytes: bytes.length,
+    maxLineChars: lines.reduce((max, line) => Math.max(max, [...line].length), 0),
+    estTokens: Math.ceil(cjk * 0.75 + (chars - cjk) * 0.28),
+  };
+}
+
+function increment(map, value) {
+  const key = typeof value === 'string' && value ? value : 'unknown';
+  map[key] = (map[key] ?? 0) + 1;
+}
+
+function tracker() {
+  const tools = Object.create(null);
+  const delegations = {
+    total: 0, byRole: Object.create(null), byIsolation: Object.create(null), byModel: Object.create(null),
+  };
+  const stallSignals = {
+    taskCancelCount: 0, threadReadCount: 0,
+    forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
+  };
+  const discipline = {
+    orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
+    ensureCodegraphRuns: 0, codegraphBeforeFirstDelegate: null,
+    resolveModelsRuns: 0, resolveModelsBeforeFirstDelegate: null,
+    delegations, stallSignals, toolCallTotal: 0,
+  };
+
+  function record(call) {
+    const args = unwrapJsonString(call?.args);
+    const server = unwrapJsonString(args?.ServerName);
+    const wrapped = unwrapJsonString(args?.ToolName);
+    const tool = wrapped || call?.name || 'unknown';
+    // Keep unrelated MCP servers' task_status etc. out of T3 discipline counts.
+    const name = wrapped && server && !/^t3[-_]code(?:_direct)?$/i.test(server)
+      ? server + '/' + wrapped
+      : String(tool).replace(/^(?:mcp__t3[-_]code(?:_direct)?__|t3-code[./:])/, '');
+    increment(tools, name);
+    discipline.toolCallTotal++;
+    switch (name) {
+      case 'orchestrator_capabilities': discipline.orchestratorCapabilitiesCount++; break;
+      case 'run_command': {
+        const cmd = String(unwrapJsonString(args?.CommandLine ?? args?.command) ?? '');
+        if (/\bensure-codegraph\.(ps1|sh)\b/i.test(cmd)) discipline.ensureCodegraphRuns++;
+        if (/\bresolve-models\.(ps1|sh)\b/i.test(cmd)) discipline.resolveModelsRuns++;
+        break;
+      }
+      case 'delegate_task': {
+        if (!delegations.total) {
+          discipline.capabilitiesBeforeFirstDelegate = discipline.orchestratorCapabilitiesCount > 0;
+          discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
+          discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
+        }
+        const fields = delegateFields(args?.Arguments ?? args);
+        delegations.total++;
+        increment(delegations.byRole, fields.role);
+        increment(delegations.byIsolation, fields.isolation ?? 'shared');
+        increment(delegations.byModel, fields.model);
+        break;
+      }
+      case 'task_cancel': stallSignals.taskCancelCount++; break;
+      case 't3_thread_read': stallSignals.threadReadCount++; break;
+      case 'task_status': stallSignals.forbiddenTaskStatusPollingCalls++; break;
+      case 'invoke_subagent':
+      case 'spawn_agent':
+      case 'subagent':
+      case 'swarm': stallSignals.forbiddenSubagentOrSwarmCalls++; break;
+    }
+  }
+
+  function report() {
+    const topTools = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    return { ...discipline, topTools: Object.fromEntries(topTools) };
+  }
+  return { record, report };
+}
+
+export async function extract(file, label = basename(file), skillPath = defaultSkill) {
+  const counts = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 });
+  const tokens = { plannerTurns: 0, ...counts(), peakContextTokens: 0, models: Object.create(null) };
+  const tools = tracker();
+  let first, last;
+  let active = 0;
+  let lineNumber = 0;
+  const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
+  for await (const line of lines) {
+    lineNumber++;
+    if (!line.trim()) continue;
+    let row;
+    try {
+      row = JSON.parse(line.trim());
+    } catch {
+      throw new Error(file + ':' + lineNumber + ' invalid JSONL');
+    }
+    const time = timestamp(row.created_at);
+    if (Number.isFinite(time)) {
+      first ??= time;
+      if (last !== undefined) active += Math.max(0, Math.min(time - last, 600000));
+      last = time;
+    }
+    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(tools.record);
+    if (row.type !== 'PLANNER_RESPONSE' && !(row.type == null && row.input_tokens != null)) continue;
+    const model = tokens.models[row.model || 'unknown'] ??= { turns: 0, ...counts() };
+    tokens.plannerTurns++;
+    model.turns++;
+    const input = Number(row.input_tokens) || 0;
+    const cache = Number(row.cache_read_tokens) || 0;
+    const output = Number(row.output_tokens) || 0;
+    for (const target of [tokens, model]) {
+      target.inputTokens += input;
+      target.cacheReadTokens += cache;
+      target.outputTokens += output;
+      target.totalTokens += input + cache + output;
+    }
+    tokens.peakContextTokens = Math.max(tokens.peakContextTokens, input + cache);
+  }
+  tokens.cacheHitRatio = ratio(tokens.cacheReadTokens, tokens.inputTokens + tokens.cacheReadTokens);
+  const timing = {
+    wallClockSec: first === undefined ? 0 : Math.max(0, last - first) / 1000,
+    activeSpanSec: active / 1000,
+    avgSecPerTurn: ratio(active / 1000, tokens.plannerTurns),
+  };
+  const report = { label, tokens, timing, discipline: tools.report() };
+  if (existsSync(skillPath)) report.skillBudget = skillBudget(skillPath);
+  return report;
+}
+
+function metrics(report) {
+  const { tokens, timing, discipline, skillBudget } = report;
+  const { models, ...totals } = tokens;
+  const { delegations, stallSignals, topTools, ...checks } = discipline;
+  const { path, ...budget } = skillBudget ?? {};
+  return { ...totals, ...timing, ...checks, delegations: delegations.total, ...stallSignals, ...budget };
+}
+
+const cell = value => String(value ?? '—').replaceAll('|', '\\|').replace(/[\r\n]/g, ' ');
+
+function markdown(a, b) {
+  const left = metrics(a);
+  const right = b ? metrics(b) : {};
+  const rows = [
+    '# Transcript metrics', '',
+    b ? '| Metric | ' + cell(a.label) + ' | ' + cell(b.label) + ' | Δ B−A |' : '| Metric | ' + cell(a.label) + ' |',
+    b ? '|---|---:|---:|---:|' : '|---|---:|',
+  ];
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    const x = left[key], y = right[key];
+    const delta = typeof x === 'number' && typeof y === 'number' ? round(y - x) : null;
+    rows.push('| ' + key + ' | ' + cell(x) + ' |' + (b ? ' ' + cell(y) + ' | ' + cell(delta) + ' |' : ''));
+  }
+  for (const run of b ? [a, b] : [a]) {
+    const { delegations, topTools } = run.discipline;
+    rows.push('', '## ' + cell(run.label), '');
+    for (const [name, values] of Object.entries({ models: run.tokens.models, ...delegations, topTools })) {
+      if (name === 'total') continue;
+      const summary = Object.entries(values).map(([key, v]) =>
+        cell(key) + ' × ' + (name === 'models' ? v.turns + ' (' + v.totalTokens + ' tokens)' : v));
+      rows.push('- ' + name + ' · ' + (summary.join(', ') || '—'));
+    }
+    if (run.skillBudget) rows.push('- skill · ' + cell(run.skillBudget.path));
+  }
+  return rows.join('\n');
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      compare: { type: 'boolean' }, json: { type: 'boolean' }, label: { type: 'string' },
+      out: { type: 'string' }, 'skill-path': { type: 'string' },
+    },
+  });
+  if (values.compare && positionals.length === 2) {
+    console.log(markdown(...positionals.map(path => JSON.parse(readFileSync(path, 'utf8').trim()))));
+    return;
+  }
+  if (values.compare || positionals.length !== 1) {
+    throw new Error('Expected transcript.jsonl [--json] [--out file] or --compare a.json b.json');
+  }
+  const report = await extract(positionals[0], values.label, values['skill-path']);
+  if (values.out) appendFileSync(values.out, JSON.stringify(report) + '\n');
+  console.log(values.json ? JSON.stringify(report, null, 2) : markdown(report));
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

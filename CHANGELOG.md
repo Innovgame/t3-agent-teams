@@ -8,6 +8,7 @@
 
 ### Added
 
+- **零依赖真机评测与遥测骨架（`evals/`）。** 新增 `evals/scripts/extract-transcript-metrics.mjs`（解析真实 Antigravity / T3 Code `transcript.jsonl`，统计 token/缓存命中率/峰值上下文、活跃耗时、编排纪律与 `SKILL.md` 预算并支持 `--compare` A/B 对比）、5 题 Tier R 注错代码审查基准集 `evals/tier-r-review-bench/`（含 2 题干净对照 PR）、`evals/scripts/score-review-bench.mjs`（自动计算 P0/P1 Precision/Recall/F1、干净 PR 误报率与双盲并集召回增益）、`node:test` 测试集与 `evals/README.md`。
 - **拆分实施前 UI 定调与实施后视觉审美审查。** `designer` 负责定调，独立的 `visual_reviewer` 默认用 `codex` / `gpt-6.3-astra`（High，`modes.deep` 为 XHigh）做跨家族视觉审美审查。Schema 与 PowerShell、Node、Python 三个解析引擎扩至七个角色。`ui-playbook.md` 增加读图停止条件与基于画面证据的反 AI 模板感检查线索。
 - **四层外部模型配置。** 依次合并内置默认值、`~/.t3/agent-teams.json`（支持 `T3_AGENT_TEAMS_CONFIG`）、仓库项目配置与本地个人配置。新增 `skills/agent-teams/schemas/models.schema.json` 和 `resolve-models.ps1` / `.sh`，支持跨 provider 选项隔离、场景档位展开、只读 `-Check` / `--check`、默认保留已有文件的 `-Init` / `--init`、仓库覆写审批标记及可信用户配置的预授权 `fallbacks`。`install.ps1` / `.sh` 提供 `-InitConfig` / `--init-config`，遵守预演且始终保留现有配置。技能主文件保持 70 行。
 - **复杂/高风险方案前置对抗审查（Plan Critic Gate）。** 经 Neon XHigh 推演的复杂/高风险实施方案，或涉及跨 ≥2 核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权安全、多路 `worktree` 切片契约，或用户明确要求审方案时，实施前派发 `gpt-6.2-astra` 做跨家族对抗审查（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次只读调用预算）。Codex 主会话自拟方案则改派 Neon XHigh。调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件时，默认跳过。主会话逐条实证仲裁并原地修订实施简报，严格上限 1 轮。方案前置审独立于实施后代码审查及其修复和复审预算。无论是否触发前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，实施前均须先用 3–5 行核心结论向用户确认方向。新增 `task-templates.md` 第 2 节模板，并同步更新 `SKILL.md`（保持 70 行）、双语预设、README 与双主题架构图 SVG。
@@ -17,6 +18,7 @@
 
 ### Changed
 
+- **细化实施者前提冲突停手边界。** 在 `SKILL.md` 与 `task-templates.md` 明确区分语义/契约/范围/编译报错冲突（立即停手回报）与纯行号/空行偏移（同文件可唯一按内容定位时继续并在回报中注明真实行号），减少非实质偏移造成的无效委派往返。
 - **更新全局审查者（`global_reviewer`）的 Layer 0 默认档位。** `antigravity` / `gemini-4-neon` 改为默认 `high`，高风险核心架构/并发/安全或复杂重构用 `modes.deep`（`xhigh`）。`models.schema.json` 复用 `deepRole` 定义，并同步更新跨平台解析脚本、`SKILL.md`（保持 70 行）、任务模板、双语预设、双语 README 与双主题 SVG。
 - **更新原子实施者（`builder`）的 Layer 0 默认值。** 改用 `codex` / `gpt-6.3-astra`，默认档位为 `high`，疑难编码（`modes.hard_coding`）为 `xhigh`。同步更新跨平台解析脚本、`SKILL.md`（保持 70 行）、任务模板、UI 手册、双语预设、双语 README 和双主题 SVG。默认阵容由 3 个模型承担 7 个角色。
 - **细分 `gpt-6.2-astra` 审查档位**：M 级与常规 L 级默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。同步更新 `SKILL.md`、`task-templates.md`、`presets/gemini-gpt-default.md`、双语 README 与双主题架构图 SVG。

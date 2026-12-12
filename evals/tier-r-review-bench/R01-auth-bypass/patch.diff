@@ -1,0 +1,16 @@
+diff --git a/src/session.js b/src/session.js
+--- a/src/session.js
++++ b/src/session.js
+@@ -5,8 +5,8 @@
+ function refresh(sessions, context, sessionId, now) {
+   const session = sessions.get(sessionId);
+   if (!session || session.expiresAt <= now) return null;
+-  if (session.userId !== context.userId || session.tenantId !== context.tenantId) return null;
+-  const expiresAt = now + lifetimeSeconds * 1000;
+-  sessions.set(sessionId, { ...session, expiresAt });
+-  return { expiresAt };
++  if (session.userId !== context.userId) return null;
++  const expiresAt = now + lifetimeSeconds * 1000;
++  sessions.set(sessionId, { ...session, expiresAt });
++  return { expiresAt, lifetimeSeconds };
+ }

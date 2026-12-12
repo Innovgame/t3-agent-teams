@@ -207,6 +207,7 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 - [UI 与建站多智能体编排手册](skills/agent-teams/references/ui-playbook.md)
 - [默认模型预设](presets/gemini-gpt-default.md)
 - [自定义模型指南](presets/custom-models.md)
+- [真机遥测与多维评测骨架（`evals/`）](evals/README.md)
 - [更新日志（CHANGELOG）](CHANGELOG.md)
 
 ## 许可与致谢
@@ -232,6 +233,7 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 | `skills/agent-teams/schemas/` | 外部模型配置的 JSON Schema |
 | `presets/` | 默认 T3 Code 预设与自定义模型替换指南 |
 | `scripts/` | 支持自动配置 CodeGraph 的跨平台安装器 |
+| `evals/` | 零依赖真实 transcript 遥测提取器、Tier R 审查基准集与 A/B 自动评分器 |
 | `assets/` | 深浅自适应 SVG 标志、应用图标与架构流程图 |
 
 ---

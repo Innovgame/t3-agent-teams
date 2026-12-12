@@ -1,0 +1,51 @@
+{
+  "caseId": "R02-concurrency-race",
+  "tier": "R",
+  "isCleanControl": false,
+  "defects": [
+    {
+      "id": "quota",
+      "severity": "P1",
+      "file": "src/quota.js",
+      "lineRange": [
+        8,
+        9
+      ],
+      "mechanism": "检查与扣款被 await 隔开，并发调用可同时通过余额检查，导致超扣。",
+      "keywords": [
+        "race",
+        "atomic",
+        "debit",
+        "quota",
+        "并发",
+        "竞态",
+        "扣款",
+        "余额",
+        "原子"
+      ],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "retry",
+      "severity": "P1",
+      "file": "src/balance.js",
+      "lineRange": [
+        7,
+        8
+      ],
+      "mechanism": "最后一次失败返回旧缓存，调用方误以为读到了最新余额，异常被吞。",
+      "keywords": [
+        "retry",
+        "stale",
+        "cached",
+        "error",
+        "重试",
+        "缓存",
+        "陈旧",
+        "异常",
+        "吞掉"
+      ],
+      "minKeywordHits": 2
+    }
+  ]
+}

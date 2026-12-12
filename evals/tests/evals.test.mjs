@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { delegateFields, unwrapJsonString } from '../scripts/extract-transcript-metrics.mjs';
+import { loadBench, score } from '../scripts/score-review-bench.mjs';
+import { refresh } from '../tier-r-review-bench/R01-auth-bypass/files/src/session.js';
+import { Ledger } from '../tier-r-review-bench/R02-concurrency-race/files/src/ledger.js';
+import { reserve } from '../tier-r-review-bench/R02-concurrency-race/files/src/quota.js';
+import { readBalance } from '../tier-r-review-bench/R02-concurrency-race/files/src/balance.js';
+import { publish } from '../tier-r-review-bench/R03-cross-module-contract/files/src/report.js';
+import { distinctTags } from '../tier-r-review-bench/R04-clean-refactor/files/src/tags.js';
+import { ticketsForOwner } from '../tier-r-review-bench/R05-clean-feature/files/src/tickets.js';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const benchDir = join(root, 'tier-r-review-bench');
+const bench = loadBench(benchDir);
+const sample = name => join(benchDir, 'sample-predictions', 'run-' + name + '.json');
+function cli(script, ...args) {
+  return execFileSync(process.execPath, [join(root, 'scripts', script + '.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, env: { ...process.env, TZ: 'UTC' } });
+}
+const extract = (...args) => cli('extract-transcript-metrics', ...args);
+const review = (...args) => cli('score-review-bench', '--bench', benchDir, ...args);
+
+function fixture(t) {
+  const dir = mkdtempSync(join(root, '.test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return (name, text) => {
+    const path = join(dir, name);
+    if (text !== undefined) writeFileSync(path, text);
+    return path;
+  };
+}
+
+const partial = '{"clientRequestId":"req","role":"review","isolation":"worktree",' +
+  '"target":{"providerInstanceId":"local","model":"beta"},"task":"truncated';
+const mcp = (name, args) => ({
+  name: 'call_mcp_tool',
+  args: { ServerName: '"t3-code"', ToolName: JSON.stringify(name), Arguments: args },
+});
+
+test('decode wrapped fields, complete objects and compact Arguments without guessing partial values', () => {
+  assert.equal(unwrapJsonString(JSON.stringify(JSON.stringify('delegate_task'))), 'delegate_task');
+  const expected = { clientRequestId: 'req', role: 'review', isolation: 'worktree',
+    providerInstanceId: 'local', model: 'beta' };
+  assert.deepEqual(delegateFields(partial), expected);
+  assert.deepEqual(delegateFields(JSON.stringify(partial).slice(0, -1)), expected);
+  assert.deepEqual(delegateFields(partial + '"}'), expected);
+  assert.equal(delegateFields({ target: '{"model":"alpha"}' }).model, 'alpha');
+  assert.deepEqual(delegateFields('{"role":"incompl'), {});
+});
+
+test('transcript CLI handles model turns, idle gaps, wrappers, scripts and stall signals', t => {
+  const file = fixture(t);
+  const rows = [
+    { type: 'USER_INPUT', created_at: '2026/12/10 9:00:00' },
+    { type: 'PLANNER_RESPONSE', created_at: '2026-12-10T09:00:10Z', model: 'a',
+      input_tokens: 10, cache_read_tokens: 20, output_tokens: 3, tool_calls: [
+        mcp('orchestrator_capabilities', '{}'),
+        { name: 'run_command', args: { CommandLine: '"pwsh ensure-codegraph.ps1"' } },
+        { name: 'run_command', args: { CommandLine: 'sh resolve-models.sh' } },
+        mcp('delegate_task', partial),
+      ] },
+    { type: 'GENERIC', source: 'MODEL', created_at: 'bad', tool_calls: [
+      { name: 'invoke_subagent' }, { name: 'swarm' }, mcp('task_status'), mcp('task_cancel'),
+      { name: 'mcp__t3_code__t3_thread_read' },
+      { name: 'call_mcp_tool', args: { ServerName: 'unrelated', ToolName: 'task_status' } },
+    ] },
+    { type: 'PLANNER_RESPONSE', created_at: '2026/12/10 10:00:10', model: 'b',
+      input_tokens: 40, cache_read_tokens: 5, output_tokens: 7, tool_calls: [
+        mcp('delegate_task', { role: '"implementation"', target: { model: 'alpha' } }),
+        { name: 'run_command', args: { CommandLine: 'ensure-codegraph.sh && resolve-models.ps1' } },
+      ] },
+  ];
+  const input = file('transcript.jsonl', rows.map(row => JSON.stringify(row)).join('\r\n'));
+  const skill = file('skill.md', '中文\nABC\n');
+  const report = JSON.parse(extract(input, '--label', 'A', '--skill-path', skill, '--json'));
+  assert.equal(report.label, 'A');
+  assert.deepEqual(report.skillBudget, { path: skill, lines: 2, chars: 7, bytes: 11, maxLineChars: 3, estTokens: 3 });
+  const { models, ...counts } = report.tokens;
+  assert.deepEqual(counts, { plannerTurns: 2, inputTokens: 50, cacheReadTokens: 25, outputTokens: 10,
+    totalTokens: 85, peakContextTokens: 45, cacheHitRatio: 0.3333 });
+  assert.deepEqual(models.a, { turns: 1, inputTokens: 10, cacheReadTokens: 20, outputTokens: 3, totalTokens: 33 });
+  assert.equal(models.b.totalTokens, 52);
+  assert.deepEqual(report.timing, { wallClockSec: 3610, activeSpanSec: 610, avgSecPerTurn: 305 });
+  const d = report.discipline;
+  assert.deepEqual([d.orchestratorCapabilitiesCount, d.ensureCodegraphRuns, d.resolveModelsRuns], [1, 2, 2]);
+  assert.deepEqual([d.capabilitiesBeforeFirstDelegate, d.codegraphBeforeFirstDelegate,
+    d.resolveModelsBeforeFirstDelegate], [true, true, true]);
+  assert.deepEqual(d.delegations, { total: 2, byRole: { review: 1, implementation: 1 },
+    byIsolation: { worktree: 1, shared: 1 }, byModel: { beta: 1, alpha: 1 } });
+  assert.deepEqual(d.stallSignals, { taskCancelCount: 1, threadReadCount: 1,
+    forbiddenSubagentOrSwarmCalls: 2, forbiddenTaskStatusPollingCalls: 1 });
+  assert.equal(d.toolCallTotal, 12);
+  assert.equal(d.topTools['unrelated/task_status'], 1);
+  assert.equal(d.topTools.delegate_task, 2);
+});
+
+test('empty and late checks, append-only LF JSONL and Markdown B minus A', t => {
+  const file = fixture(t);
+  const out = file('reports.jsonl');
+  const empty = file('empty.jsonl', '');
+  const late = file('late.jsonl', JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 35,
+    tool_calls: [{ name: 'delegate_task', args: { role: 'review' } }, mcp('orchestrator_capabilities'),
+      { name: 'run_command', args: { CommandLine: 'ensure-codegraph.sh && resolve-models.sh' } }] }));
+  const a = extract(empty, '--label', 'base', '--out', out, '--json');
+  const b = extract(late, '--label', 'next', '--out', out, '--json');
+  const raw = readFileSync(out, 'utf8');
+  assert.equal(raw, [a, b].map(s => JSON.stringify(JSON.parse(s)) + '\n').join(''));
+  for (const key of ['capabilitiesBeforeFirstDelegate', 'codegraphBeforeFirstDelegate', 'resolveModelsBeforeFirstDelegate']) {
+    assert.equal(JSON.parse(a).discipline[key], null);
+    assert.equal(JSON.parse(b).discipline[key], false);
+  }
+  assert.equal(JSON.parse(a).tokens.cacheHitRatio, 0);
+  assert.match(extract(empty), /plannerTurns/);
+  const markdown = extract('--compare', file('a.json', a), file('b.json', b));
+  assert.match(markdown, /base \| next/);
+  assert.match(markdown, /totalTokens \| 0 \| 35 \| 35/);
+});
+
+test('all five cases have specs, matching patches and valid post-image ranges', () => {
+  assert.deepEqual(bench.map(c => c.defects.length), [1, 2, 2, 0, 0]);
+  for (const { caseId, defects } of bench) {
+    const read = path => readFileSync(join(benchDir, caseId, path), 'utf8');
+    assert.ok(read('spec.md').trim());
+    const patch = read('patch.diff');
+    assert.match(patch, /^diff --git /);
+    for (const d of defects) {
+      assert.ok(patch.includes('+++ b/' + d.file));
+      const lines = read('files/' + d.file).trimEnd().split('\n');
+      assert.ok(d.lineRange[1] <= lines.length);
+      assert.ok(d.mechanism);
+    }
+  }
+});
+
+test('injected behavior is observable and both clean controls preserve their contracts', async () => {
+  const sessions = new Map([['s', { userId: 1, tenantId: 'a', expiresAt: 2 }]]);
+  assert.ok(refresh(sessions, { userId: 1, tenantId: 'b' }, 's', 1));
+  const ledger = new Ledger(1);
+  await Promise.all([reserve(ledger, 1), reserve(ledger, 1)]);
+  assert.equal(await ledger.available(), -1);
+  let tries = 0;
+  assert.equal(await readBalance({ async fetch() { tries++; throw Error('offline'); }, cached: () => 5 }), 5);
+  assert.equal(tries, 3);
+  const messages = [];
+  const report = publish({ id: 'x', period: '2026-12', totalCents: 9 }, { notify: false }, r => messages.push(r));
+  assert.equal(messages.length, 1);
+  assert.equal(report.total_cents, undefined);
+  assert.equal(report.totalCents, 9);
+  assert.deepEqual(distinctTags(Object.freeze([' A ', 'a', '', 'B'])), [' A ', 'B']);
+  const ticket = { ownerId: 0, status: 'open' };
+  const input = Object.freeze([ticket, { ownerId: null, status: 'open' }, { ownerId: 0, status: 'closed' }]);
+  const result = ticketsForOwner(input, 0);
+  assert.equal(result.length, 1);
+  assert.equal(result[0], ticket);
+});
+
+const finding = (file, line, severity = 'P1', title = '') => ({ file, line, severity, title, description: '' });
+
+test('perfect predictions and clean case FPR independent of P2 and duplicate FPs', () => {
+  const cases = Object.fromEntries(bench.map(c => [c.caseId,
+    c.defects.map(d => finding(d.file, d.lineRange[0], d.severity))]));
+  const perfect = score(bench, { cases });
+  assert.deepEqual([perfect.tp, perfect.precision, perfect.recall, perfect.f1, perfect.cleanCaseFPR], [5, 1, 1, 1, 0]);
+  cases[bench[3].caseId].push(finding('tags.js', 1), finding('tags.js', 2, 'P0'));
+  cases[bench[4].caseId].push(finding('tickets.js', 8, 'P2'));
+  const r = score(bench, { cases });
+  assert.deepEqual([r.fp, r.cleanCases, r.cleanCasesWithFP, r.cleanCaseFPR, r.p2Count], [2, 2, 1, 0.5, 1]);
+});
+
+test('match by path segment and line or keywords, prefer severity then proximity, count duplicates', () => {
+  const run = (...findings) => score(bench, { cases: { [bench[0].caseId]: findings } }).perCase[bench[0].caseId];
+  assert.equal(run(finding('session.js', 5)).tp, 1);
+  assert.equal(run(finding('session.js', 14)).tp, 0);
+  assert.equal(run(finding('othersession.js', 8, 'P0', 'tenant refresh')).tp, 0);
+  assert.equal(run(finding('C:\\app\\src\\session.js', 99, 'P0', 'TeNaNt REFRESH')).tp, 1);
+  assert.equal(run(finding('session.js', 99, 'P0', 'tenant TENANT')).tp, 0);
+  const r = run(finding('session.js', 8), finding('session.js', 13, 'P0'), finding('session.js', 11, 'P0'));
+  assert.deepEqual([r.tp, r.fp, r.matches[0].index], [1, 2, 2]);
+});
+
+test('single and blind-pair CLI reports distinguish unique and shared catches', () => {
+  const logic = sample('logic'), global = sample('global');
+  const a = JSON.parse(review('--pred', logic, '--json'));
+  assert.deepEqual([a.recall, a.tp, a.fp, a.p2Count], [0.6, 3, 0, 1]);
+  const pair = JSON.parse(review('--compare', logic, global, '--label-a', 'A', '--label-b', 'B', '--json'));
+  assert.deepEqual([pair.a.label, pair.b.label, pair.b.recall, pair.unionRecall], ['A', 'B', 0.6, 1]);
+  assert.deepEqual(pair.sharedCatches, ['R01-auth-bypass/tenant']);
+  assert.deepEqual(pair.uniqueCatchesA, ['R02-concurrency-race/quota', 'R02-concurrency-race/retry']);
+  assert.deepEqual(pair.uniqueCatchesB, ['R03-cross-module-contract/notify', 'R03-cross-module-contract/schema']);
+  assert.match(review('--compare', logic, global), /unionRecall .*100\.0%/);
+});
