@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Innovgame/t3-agent-teams/main/skills/agent-teams/schemas/models.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "$ref": "#/definitions/nonEmptyString"
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orchestrator": { "$ref": "#/definitions/orchestrator" },
+        "builder": { "$ref": "#/definitions/builder" },
+        "researcher": { "$ref": "#/definitions/deepRole" },
+        "logic_reviewer": { "$ref": "#/definitions/logic_reviewer" },
+        "global_reviewer": { "$ref": "#/definitions/deepRole" },
+        "designer": { "$ref": "#/definitions/deepRole" },
+        "visual_reviewer": { "$ref": "#/definitions/deepRole" }
+      }
+    }
+  },
+  "definitions": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          { "$ref": "#/definitions/nonEmptyString" },
+          { "type": "boolean" }
+        ]
+      }
+    },
+    "noModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "noModesFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/noModes" }
+      },
+      "required": ["providerInstanceId", "model"]
+    },
+    "orchestrator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/noModes" },
+        "fallbacks": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/noModesFallback" }
+        }
+      },
+      "dependencies": {
+        "providerInstanceId": ["model"]
+      }
+    },
+    "builderModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hard_coding": { "$ref": "#/definitions/options" }
+      }
+    },
+    "builderFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/builderModes" }
+      },
+      "required": ["providerInstanceId", "model"]
+    },
+    "builder": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/builderModes" },
+        "fallbacks": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/builderFallback" }
+        }
+      },
+      "dependencies": {
+        "providerInstanceId": ["model"]
+      }
+    },
+    "deepModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deep": { "$ref": "#/definitions/options" }
+      }
+    },
+    "deepFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/deepModes" }
+      },
+      "required": ["providerInstanceId", "model"]
+    },
+    "deepRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/deepModes" },
+        "fallbacks": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/deepFallback" }
+        }
+      },
+      "dependencies": {
+        "providerInstanceId": ["model"]
+      }
+    },
+    "logic_reviewerModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan_critique": { "$ref": "#/definitions/options" },
+        "plan_critique_high_risk": { "$ref": "#/definitions/options" },
+        "code_review_max": { "$ref": "#/definitions/options" }
+      }
+    },
+    "logic_reviewerFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/logic_reviewerModes" }
+      },
+      "required": ["providerInstanceId", "model"]
+    },
+    "logic_reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerInstanceId": { "$ref": "#/definitions/nonEmptyString" },
+        "model": { "$ref": "#/definitions/nonEmptyString" },
+        "options": { "$ref": "#/definitions/options" },
+        "modes": { "$ref": "#/definitions/logic_reviewerModes" },
+        "fallbacks": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/logic_reviewerFallback" }
+        }
+      },
+      "dependencies": {
+        "providerInstanceId": ["model"]
+      }
+    }
+  }
+}

@@ -5,10 +5,12 @@ usage() {
     cat <<'USAGE'
 Usage: bash scripts/install.sh [--source PATH] [--targets TARGETS] [--dest PATH]...
                                [--mode auto|link|copy] [--force] [--dry-run] [--skip-codegraph]
+                               [--init-config]
 TARGETS is a comma-separated list of gemini, claude, codex, agents, and t3-antigravity.
 Without --targets or --dest, the default targets are gemini, claude, codex, and agents.
 The default mode, auto, uses links.
 Use --skip-codegraph to install only the skill.
+Use --init-config to create a user model config if one does not exist.
 USAGE
 }
 
@@ -59,6 +61,33 @@ contains_path() {
         path=${path:-/}
     done
 }
+
+assert_config_path_disjoint() (
+    local config_path=${T3_AGENT_TEAMS_CONFIG:-} parent target
+    local non_whitespace=$'[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+    if [[ ! $config_path =~ $non_whitespace ]]; then
+        [[ -n ${HOME:-} ]] || fail 'HOME is required to locate the user model config.'
+        config_path="${HOME%/}/.t3/agent-teams.json"
+    elif [[ $config_path == '~' || $config_path == '~/'* ]]; then
+        [[ -n ${HOME:-} ]] || fail 'HOME is required to locate the user model config.'
+        config_path="${HOME%/}${config_path:1}"
+    fi
+    case $OSTYPE in
+        msys*|cygwin*)
+            config_path=$(cygpath -au -- "$config_path")
+            shopt -s nocasematch
+            ;;
+    esac
+    if [[ $config_path != /* ]]; then config_path="$(pwd -P)/$config_path"; fi
+    parent=${config_path%/*}
+    parent=$(resolve_parent "${parent:-/}")
+    config_path="${parent%/}/${config_path##*/}"
+    for target in "$source_path" "${destinations[@]}"; do
+        if contains_path "$target" "$config_path" || contains_path "$config_path" "$target"; then
+            fail "User config '$config_path' overlaps source or install target '$target'."
+        fi
+    done
+)
 
 get_action() {
     local path=$1
@@ -389,6 +418,7 @@ mode=auto
 force=0
 dry_run=0
 skip_codegraph=0
+init_config=0
 
 while (( $# > 0 )); do
     case $1 in
@@ -405,6 +435,7 @@ while (( $# > 0 )); do
         --force) force=1; shift ;;
         --dry-run) dry_run=1; shift ;;
         --skip-codegraph) skip_codegraph=1; shift ;;
+        --init-config) init_config=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Unknown argument '$1'. See --help." ;;
     esac
@@ -483,6 +514,8 @@ for requested_path in "${requested_paths[@]}"; do
     actions+=("$(get_action "$destination")")
 done
 
+if (( init_config )); then assert_config_path_disjoint; fi
+
 has_conflict=0
 for index in "${!destinations[@]}"; do
     destination=${destinations[index]}
@@ -513,6 +546,22 @@ if (( ! dry_run )); then
         mv_supports_no_target=1
     elif ! command -v perl >/dev/null 2>&1; then
         fail 'Perl or mv with -T support is required for exact-path renames.'
+    fi
+fi
+
+if (( init_config )); then
+    init_args=(--init --scope user)
+    if (( dry_run )); then init_args+=(--dry-run); fi
+    existing_config='^MODELS=invalid file=(.*) detail=config_already_exists$'
+    init_status=0
+    result=$("$BASH" "$source_path/scripts/resolve-models.sh" "${init_args[@]}") || init_status=$?
+    result=${result%$'\r'}
+    if (( init_status == 0 )); then
+        printf '%s\n' "$result"
+    elif [[ $result =~ $existing_config ]]; then
+        printf "Preserving existing user config '%s'.\n" "${BASH_REMATCH[1]}"
+    else
+        fail "${result:-Model config initialization failed.}"
     fi
 fi
 

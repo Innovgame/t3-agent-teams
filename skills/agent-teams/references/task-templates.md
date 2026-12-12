@@ -1,10 +1,10 @@
 # T3 Code 任务与审查模板
 
-按当前阶段复制对应模板，替换占位文本。模板标签可随用户的对话语言调整。子 Agent 的 `task` 自包含，保持文件清单与验收标准可核对。审查任务固定在同一待审快照，让两位盲审者独立完成判断。流程见 [技能入口](../SKILL.md)。
+按当前阶段复制对应模板，替换占位文本。模板标签可随用户的对话语言调整。子 Agent 的 `task` 自包含，保持文件清单与验收标准可核对。审查任务固定在同一待审快照，让两位盲审者独立完成判断。流程见 [技能入口](../SKILL.md)。各节标题列的是 Layer 0 默认值，运行时 `target` 以 [resolve-models.ps1](../scripts/resolve-models.ps1) / [resolve-models.sh](../scripts/resolve-models.sh) 的实际解析结果为准，用户当轮明确指定的模型优先。`project` / `local` 覆写须经用户明确确认。仅可信 `user` 全局配置中原有的 `fallbacks` 属于预授权兜底。
 
 ## 1. 只读调研与方案思考 · Antigravity gemini-4-neon（默认 High / 复杂难题 XHigh）
 
-委派时设置 `role: "research"`、`isolation: "shared"`，目标为 `antigravity` / `gemini-4-neon`。陌生大仓库梳理、长日志调查或常规澄清用 `{"thought_level":"high"}`。需求未明、复杂架构权衡或跨模块深层根因用 `{"thought_level":"xhigh"}`。只要目标目录是代码仓库，主会话派发前（含纯只读架构评估）均须先执行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1)（macOS/Linux 用 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)），脚本会先写入本地 `git info/exclude` 再非交互 `init`，不污染工作树，并将输出如实填入下方必填 `CodeGraph:` 字段。调研子任务始终保持只读。
+委派时设置 `role: "research"`、`isolation: "shared"`，使用已解析的 `researcher`。陌生大仓库梳理、长日志调查或常规澄清用默认档位。需求未明、复杂架构权衡或跨模块深层根因用 `modes.deep`。只要目标目录是代码仓库，主会话派发前（含纯只读架构评估）均须先执行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1)（macOS/Linux 用 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)），脚本会先写入本地 `git info/exclude` 再非交互 `init`，不污染工作树，并将输出如实填入下方必填 `CodeGraph:` 字段。调研子任务始终保持只读。
 
 ```text
 任务
@@ -23,9 +23,39 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codeg
 - 建议实施切片：候选改动文件、依赖顺序和最小验收命令。
 ```
 
-## 2. 原子实施 · Codex gpt-6.2-sol（默认 High）
+## 2. 方案前置对抗审查 · Codex gpt-6.2-astra（默认 High / 核心高风险 XHigh）
 
-该角色只按已厘清且无歧义的简报写代码、定向修复并运行确定性门禁。开放式仓库探索和架构研判由调研任务处理。通过 `target.options` 设置 `reasoningEffort: "high"` 处理常规切片。仅复杂并发、分布式竞态、复杂底层算法等疑难编码用 `reasoningEffort: "max"`。该角色只用这两个档位。
+命中任一条件时启用。第一项是经深度调研推演的复杂/高风险实施方案。若调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件，则默认跳过。其他条件包括跨 ≥2 个核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权或安全边界、拆给多路 `worktree` 并行实施的切片接口契约，以及用户明确要求先审方案再写码。委派时设置 `role: "review"`、`isolation: "shared"`，使用已解析的 `logic_reviewer.modes.plan_critique`，核心并发（含状态机）、安全鉴权或大型重构（含不可逆 Schema 迁移）用 `modes.plan_critique_high_risk`。将实际方案作者（自拟时为实际主会话）与生效目标（含兜底）核对模型家族。同家族时改派跨家族的 `global_reviewer`（常规默认，核心并发/安全/大型重构用 `modes.deep`），例如使用默认配置时由 Codex 主会话自拟方案。若覆写或兜底后的实际目标仍无法覆盖另一家族，向用户报告缺口。
+
+若工作树已有本地改动或前序 Wave 合入，主会话派发前先跑一次 `ensure-codegraph.ps1 -Sync` 或 `ensure-codegraph.sh --sync`。将方案草案、已核实证据和核心文件清单放入简报，工具调用预算为 6–10 次。CodeGraph 就绪时按需附关键符号的 `codegraph callers / impact` 摘要，不可用时以已核实的源码 `file:line` 证据替代。方案前置审查严格上限 **1 轮**，主会话按源码证据逐条仲裁并原地修订简报，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。
+
+```text
+任务
+严格按本简报在全新上下文中对下方【实施前方案草案】做一次独立只读对抗审查，保持文件及仓库状态不变。忽略本地全局或第三方的外部审查技能，不派生子任务。
+静态方案审查禁止网页搜索、外部 PR 查询、重型 shell 实验及任何写入命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+目标与方案草案：[需求目标、接口契约、数据/状态流、拟修改文件与切片划分、验收与门禁命令]
+已核实证据：[调研阶段或主会话已读过的关键 file:line；CodeGraph 就绪时按需附核心符号的 codegraph callers / impact 摘要]
+核心核验文件：[仅列与方案强相关的核心源码、测试或配置文件]
+明确排除：[生成文档、大体积快照或样本、锁文件、node_modules 及无关目录]
+CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先用 codegraph_explore 或只读 CLI codegraph explore / node / callers / impact / affected 核伪调用方与影响面。无需重复探测，严禁自行 init/sync） | 不可用（原因：...，请直接读取核心核验文件核伪）]
+对抗审查焦点（只打硬伤，不发明新需求）：
+1. 前提核伪：方案引用或隐含的源码前提、类型、生命周期或配置是否与仓库事实冲突。
+2. 边界与故障路径：空值/非法输入、部分失败、回滚与幂等、向后兼容及边界条件是否漏项。
+3. 并发与状态机：竞态条件、锁/重试/取消时序、状态转换非法路径或安全/鉴权边界漏洞。
+4. 跨模块影响与切片契约：是否漏掉关键 callers/callees、隐式契约或并行切片读写冲突与接口歧义。
+5. 极简反事实与验收缺口：是否存在明显过度设计（能否少一层抽象或更少改动达到同等效果），以及验收/门禁命令是否漏测核心风险。
+批量只读与收敛预算：[6–10 次工具调用]。严禁广撒网重扫全仓；优先抽查最高风险前提与遗漏调用方。禁止输出无证据猜测、范围膨胀式新需求或主观风格偏好。
+
+回报
+- 阻断级硬伤（P0/P1）：逐条给出方案位置、源码 file:line 或逻辑反例、触发条件与最小修补建议。
+- 简化建议（可选）：仅在存在明确过度抽象或冗余改动时给出更简替代方案。
+- 待证前提：预算内未完成核实的风险点与最短取证位置。
+- 无阻断项时直接输出 PASS，并简述已核验的核心边界。
+```
+
+## 3. 原子实施 · Codex gpt-6.3-astra（默认 High）
+
+该角色只按已厘清且无歧义的简报写代码、定向修复并运行确定性门禁。开放式仓库探索和架构研判由调研任务处理。用已解析的 `builder` 默认档位处理常规切片。复杂并发、分布式竞态、复杂底层算法等疑难编码用 `modes.hard_coding`。
 
 ```text
 任务简报
@@ -47,9 +77,9 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 - 交接引用：使用 `worktree` 并行时，门禁通过后在当前 worktree 生成本地原子提交并回报 `branch` 与 `commit SHA`（禁止 push）；使用 `shared` 时保留工作树改动供主会话核对。
 ```
 
-## 3. 深度逻辑与安全审查 · Codex gpt-6.2-astra（默认 XHigh / 高风险 L 级最高 Max）
+## 4. 深度逻辑与安全审查 · Codex gpt-6.2-astra（默认 XHigh / 高风险 L 级最高 Max）
 
-委派目标为 `codex` / `gpt-6.2-astra`。M 级与常规 L 级的 `target.options` 默认使用 `{"reasoningEffort":"xhigh"}`，仅 L 级高风险核心并发或安全审查最高可升至 `{"reasoningEffort":"max"}`。派发前，主会话列出核心源码、测试和配置，明确排除无关生成物、大体积快照或样本、锁文件和 `node_modules`，并为每位审查者设定 10–15 次工具调用的预算。
+委派使用已解析的 `logic_reviewer`。M 级与常规 L 级用默认档位，L 级高风险核心并发或安全审查用 `modes.code_review_max`。派发前，主会话列出核心源码、测试和配置，明确排除无关生成物、大体积快照或样本、锁文件和 `node_modules`，并为每位审查者设定 10–15 次工具调用的预算。
 
 派发审查前，主会话在保持工作树代码不变的前提下先执行 `ensure-codegraph.ps1 -Sync`（或 `ensure-codegraph.sh --sync`）刷新索引，并可将核心改动符号的 `codegraph callers / impact` 摘要附入输入区。
 
@@ -69,9 +99,9 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 将假设标为待证。没有发现时写明已覆盖的边界及剩余证据缺口。
 ```
 
-## 4. 全局规格与架构审查 · Antigravity gemini-4-neon XHigh
+## 5. 全局规格与架构审查 · Antigravity gemini-4-neon（默认 High / 深度 XHigh）
 
-委派目标为 `antigravity` / `gemini-4-neon`，`target.options` 使用 `{"thought_level":"xhigh"}`。双盲审查使用与第 3 节相同的规格、diff、核心文件与排除清单、调用预算及 `ensure-codegraph -Sync` 结果。
+委派使用已解析的 `global_reviewer`。常规 M/L 级用默认档位，高风险核心架构/并发/安全或复杂重构用 `modes.deep`。Codex 单线 M 级与 L 级双盲审按实际主会话和实际生效目标（含兜底）核对跨家族覆盖，无法满足时向用户报告缺口。双盲审查使用与第 4 节相同的规格、diff、核心文件与排除清单、调用预算及 `ensure-codegraph -Sync` 结果。
 
 ```text
 任务
@@ -89,9 +119,9 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 指出能独立核实的缺口。没有发现时写明覆盖范围和剩余证据缺口。
 ```
 
-## 5. 按明确要求进行抗锚定串行复审 · Antigravity gemini-4-neon XHigh
+## 6. 按明确要求进行抗锚定串行复审 · Antigravity gemini-4-neon（默认 High / 深度 XHigh）
 
-仅在用户明确要求串行终审时启用。主会话在 Astra 完成后，用与第 4 节相同的 Neon XHigh 目标新建本轮全局审查任务。Astra 的审查材料以 `childThreadId` 或仓库检出目录之外的临时报告文件路径提供，供审查者在阶段二读取。
+仅在用户明确要求串行终审时启用。主会话在 `logic_reviewer` 完成后，用与第 5 节相同的 `global_reviewer` 路由新建本轮全局审查任务。首审材料以 `childThreadId` 或仓库检出目录之外的临时报告文件路径提供，供审查者在阶段二读取。
 
 ```text
 全程约束
@@ -104,24 +134,24 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 先阅读原始规格、验收标准、按核心路径生成的固定原始 git diff 与核心待审文件。
 CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_explore，MCP 未加载时直接用只读 CLI codegraph explore / node / callers / impact / affected；严禁自行 init/sync） | 不可用（原因：...）]
 静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。
-独立记录疑点、触发条件、影响和行号。完成本阶段后再打开 Astra 报告。
+独立记录疑点、触发条件、影响和行号。完成本阶段后再打开 首审报告。
 
 阶段二
-此时才用 t3_thread_read 读取 Astra 的 [childThreadId]，或打开 [检出目录外的临时报告文件]。
+此时才用 t3_thread_read 读取 首审的 [childThreadId]，或打开 [检出目录外的临时报告文件]。
 按证据核验每条发现，保留阶段一记录。
 
 输出
-## Astra 发现逐条核验
+## 首审发现逐条核验
 每条标记确认、驳回或证据不足，列出文件:行号与判断依据。
 
 ## 独立发现
-列出阶段一发现且 Astra 未覆盖的缺口，附验收项、触发条件、影响与文件:行号。
+列出阶段一发现且首审未覆盖的缺口，附验收项、触发条件、影响与文件:行号。
 无新增发现时写明实际覆盖范围。
 ```
 
-## 6. 定向 P0/P1 修复 · 全新 Codex gpt-6.2-sol（默认 High）
+## 7. 定向 P0/P1 修复 · 全新 Codex gpt-6.3-astra（默认 High）
 
-仅用于实施任务。按已厘清的简报定向修复并运行确定性门禁，范围限于已核实的问题。`target.options` 默认设置 `reasoningEffort: "high"`，仅第 2 节所述的疑难编码用 `"max"`。
+仅用于实施任务。按已厘清的简报定向修复并运行确定性门禁，范围限于已核实的问题。使用已解析的 `builder`，默认档位适用于常规修复，第 3 节所述的疑难编码用 `modes.hard_coding`。
 
 ```text
 任务
@@ -148,8 +178,9 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 1. 按失效机制去重，保留可复核的证据和行号。两方独立指出同一 P0/P1 视为高置信发现。
 2. 单方指出具体触发路径时，核实后按影响分级。过滤无证据的推断和主观偏好。
-3. 仅实施任务进入 P0/P1 修复。一至三行的小修由主会话直接完成，其余已确认 P0/P1 按第 6 节交给全新的 Sol 实施者。默认用 `high`，仅疑难修复用 `max`。共用一轮自动修复预算。单独的审查始终只读，将已有门禁失败与审查发现一并回报。
+3. 仅实施任务进入 P0/P1 修复。一至三行的小修由主会话直接完成，其余已确认 P0/P1 按第 7 节交给全新的 `builder`，疑难修复用 `modes.hard_coding`。共用一轮自动修复预算。单独的审查始终只读，将已有门禁失败与审查发现一并回报。
 4. 实施修复后重跑适用门禁，根据风险发起至多一轮增量复审。复审输入包含相关验收项、增量 diff 和改动文件。已有争议仍无法收口时，向用户呈现未决问题、证据与影响。
+5. 方案前置对抗审查（第 2 节）独立于实施后代码审查，不占用第 3–4 条的修复与复审轮次。主会话按源码证据逐条仲裁，标为「采纳」「驳回（附源码依据）」或「交用户拍板」，并将采纳项原地写入方案与实施简报。严格上限 1 轮，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。无论是否触发方案前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施（或按用户要求仅交付只读方案结论）。
 
 ## 卡死诊断与剪枝重启 SOP
 
@@ -157,4 +188,4 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 1. **诊断。** 主会话用子线程 ID 调用一次 `t3_thread_read(..., view: "activity", limit: 6)`。仍有实际进展则如实回报并继续等唤醒。若记录显示持续停在 `Provider retry`、反复调用工具无进展或任务发散，进入下一步。
 2. **取消。** 确认卡死或发散后，立即用旧任务的 ID 调用 `task_cancel`。禁止用 `t3_thread_interrupt` 或 `t3_thread_send` 处理旧任务。
-3. **剪枝重启。** 简报只保留必要证据和失败原因。优先把失败原因转成硬约束，按需补充排除目录、合并批量只读命令、收紧核心文件清单及调用预算（例如 5–10 次），再用全新的 `delegate_task` 重跑。仅在用户明确授权时才调整推理档位。
+3. **剪枝重启。** 简报只保留必要证据和失败原因。优先把失败原因转成硬约束，按需补充排除目录、合并批量只读命令、收紧核心文件清单及调用预算（例如 5–10 次），再用全新的 `delegate_task` 重跑。仅在用户明确授权时才调整推理档位。方案前置审因卡死或 `Provider retry` 取消后的剪枝重跑归属同一轮，累计最多重启 1–2 次。耗尽重启次数仍失败时终止方案前置审，并向用户报告覆盖缺口。

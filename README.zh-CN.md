@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg" />
-    <img alt="t3-agent-teams 编排架构图，含主控 Neon High、可选只读思考者 Neon High/XHigh、纯写码 Sol High，以及 Astra（默认 XHigh，仅 L 级高风险核心并发或安全审查最高升 Max）与 Neon XHigh 的分级双盲审" src="assets/workflow-light.svg" />
+    <img alt="t3-agent-teams 编排架构图，含主控 Neon High、可选只读思考者 Neon High/XHigh 与条件触发的方案对抗审 Astra High/XHigh、纯写码 Astra 6.3 High/XHigh，以及 Astra（默认 XHigh，仅 L 级高风险核心并发或安全审查最高升 Max）与 Neon High/XHigh 的分级双盲审" src="assets/workflow-light.svg" />
   </picture>
 </p>
 
@@ -43,7 +43,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 精炼控制在 69 行以节省常驻上下文，任务摘要与对外输出自动跟随用户当前对话语言。
+内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 精炼控制在 70 行以节省常驻上下文，任务摘要与对外输出自动跟随用户当前对话语言。
 
 ## 目录
 
@@ -59,42 +59,45 @@ bash ./t3-agent-teams/scripts/install.sh
 
 ## 为什么用 t3-agent-teams
 
-- **思考与写码彻底分离。** Gemini 4 Neon 负责长上下文编排、大仓库只读调研和复杂方案推演；Codex `gpt-6.2-sol` 只吃零歧义的施工简报，专注写代码、定向修复和确定性门禁验证。
+- **思考与写码彻底分离。** Gemini 4 Neon 负责长上下文编排、大仓库只读调研和复杂方案推演；Codex `gpt-6.3-astra` 只吃零歧义的施工简报，专注写代码、定向修复和确定性门禁验证。
 - **消除长会话上下文衰减。** 陌生大仓探索、重型 UI 技能加载与代码审查全都在用完即弃的全新子会话中执行，主会话和编码子任务始终停留在推理最敏锐的短上下文区间。
 - **CodeGraph 证据锚定交接。** 只读调研默认使用轻量本地 Tree-sitter 知识图谱（`@colbymchenry/codegraph`，MIT），仅暴露单一 `codegraph_explore` MCP 工具零 schema 膨胀，把每个接口、调用链和影响半径锚定到真实 `file:line`。
-- **正交跨家族并行双盲审。** L 级改动由 Astra（逻辑/竞态/安全）与 `Neon XHigh`（规格/架构/跨模块契约）并行独立盲审。Astra 默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。
+- **写码前后双段跨家族把关。** 复杂或高风险方案在 `builder` 动笔前先过一轮 Astra 6.2 前置对抗审查（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），拦截前提错判、边界漏项与过度设计。实施完成后 L 级改动由 Astra 6.2（默认 `xhigh`，高风险核心并发/安全最高升 `max`）与 `Neon High`（高风险核心架构/并发/安全或复杂重构升 `xhigh`）并行独立双盲审。
 
 ## 默认模型分工
 
-默认预设由三个模型承担五个专业角色：
+默认预设由三个模型承担七个专业角色：
 
 | 角色 | 提供方 | 模型与档位 | 职责 |
 | --- | --- | --- | --- |
 | **主编排与仲裁** | `antigravity` | `gemini-4-neon` · `high` | 吸收对话与参考压缩简报、高影响方案向用户确认、合回 worktree 并仲裁审查发现。 |
+| **原子实施者（纯写码）** | `codex` | `gpt-6.3-astra` · `high`（疑难升 `xhigh`） | 按已厘清的施工简报写代码、定向修 P0/P1 并跑通确定性门禁。 |
 | **只读调研与方案思考者** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | 配合 CodeGraph 梳理陌生大仓（`high`），或在需求未明、复杂架构权衡与跨模块深层根因时厘清方案与接口边界（`xhigh`）。 |
-| **原子实施者（纯写码）** | `codex` | `gpt-6.2-sol` · `high`（疑难升 `max`） | 按已厘清的施工简报写代码、定向修 P0/P1 并跑通确定性门禁。绝不使用 `xhigh`。 |
-| **深度逻辑审查者** | `codex` | `gpt-6.2-astra` · 默认 `xhigh`，仅 L 级高风险核心并发或安全审查最高升 `max` | 全新只读短上下文，查逻辑缺陷、边界条件、并发/状态竞态、安全、性能与测试缺口。 |
-| **跨模型家族全局审查者** | `antigravity` | `gemini-4-neon` · `xhigh` | 全新只读上下文，查规格遗漏或偏离、跨模块隐式契约、架构一致性、过度设计与 UI/文档同步。 |
+| **深度逻辑与方案审查者** | `codex` | `gpt-6.2-astra` · 方案前置审默认 `high`（核心并发/安全/大型重构升 `xhigh`）；代码审查默认 `xhigh`（仅 L 级高风险核心并发/安全最高升 `max`） | 全新只读短上下文：写码前对复杂方案做对抗挑刺（核伪前提、边界、竞态、遗漏调用方与过度设计）；写码后查逻辑缺陷、边界条件、并发/状态竞态、安全、性能与测试缺口。 |
+| **跨模型家族全局审查者** | `antigravity` | `gemini-4-neon` · `high`（深度 `xhigh`） | 全新只读上下文，查规格遗漏或偏离、跨模块隐式契约、架构一致性、过度设计与 UI/文档同步。 |
+| **UI 定调设计师** | `antigravity` | `gemini-4-neon` · `high`（深度 `xhigh`） | 实施前确定视觉方向并锁定锚定仓库的设计规范。 |
+| **视觉审美审查者** | `codex` | `gpt-6.3-astra` · `high`（深度 `xhigh`） | 渲染后独立读图，使用与实际定调方不同家族的模型做审美审查。 |
 
-- **多顶层兼容：** Claude 顶层会话同样委派 Sol 实施代码；Codex 顶层会话可直接完成单线实施，并按需派生 Sol `worktree` 处理独立并行模块。
-- **UI 上下文隔离：** 任意主会话直接定调局部样式、交互态补齐及沿用锁定 Token / 冻结 Golden Page 的页面后交给 Sol 写码；从零建站、Golden Page 定调、重大改版、新视觉方向或需加载可选重型 UI 技能（`design-taste-frontend` / `ui-ux-pro-max`）的任务，委派全新只读 Neon `role: "design"` 子任务（默认 `high`，多页设计系统/深度改版 `xhigh`），仅回传 40–60 行锚定仓库变量的硬约束规范；渲染后可选视觉审查另起独立任务并在用户浏览器授权范围内执行。详见 [UI 编排手册](skills/agent-teams/references/ui-playbook.md)。
+- **多顶层兼容：** Claude 顶层会话同样委派 `builder` 实施代码。Codex 顶层会话可直接完成单线实施，并按需在独立的 `worktree` 中派发并行 `builder` 任务。
+- **UI 上下文隔离。** 主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面。阶段 A 将从零建站、Golden Page 定调、重大改版、新视觉方向及需要重型 UI 技能的任务交给全新只读 `designer`。仅 `designer` 按需加载 `design-taste-frontend` / `ui-ux-pro-max`，回传 40–60 行锚定仓库的设计规范。可选的阶段 B 在渲染完成且门禁通过后，另建只读 `visual_reviewer`（默认 `gpt-6.3-astra` High/XHigh），按实际定调方（含内联定调主会话）与审查目标（含兜底）核对跨家族覆盖。审查者须实际读取对应版本的截图或授权浏览器画面，依锁定规范核对版式、留白与反 AI 模板感线索，过滤主观偏好，按画面证据和影响严格分为 P0/P1/P2。[UI 编排手册](skills/agent-teams/references/ui-playbook.md)
 
 ## 五项上下文防衰减机制
 
-1. **三档探索、思考与实施分流。**
-   - **明确且局部：** Neon High 主会话直接写简报交给 Sol High，零多余跳转。
+1. **三档探索、思考与条件触发前置审。**
+   - **明确且局部：** Neon High 主会话直接写简报交给 Astra 6.3 High，零多余跳转。
    - **陌生大仓库或长日志：** 派发全新只读 Neon High（`role: "research"`、`isolation: "shared"`）配合 CodeGraph 产出文件地图与影响半径。
-   - **需求未明、复杂架构权衡或跨模块深层根因：** 升档 Neon XHigh 厘清方案与接口边界；若涉及破坏性改动、公共 API/数据结构变更、引入重型依赖或多条架构路线取舍，派发写码前先用 3–5 行核心结论向用户确认方向。
+   - **需求未明、复杂架构权衡或跨模块深层根因：** 升档 Neon XHigh 厘清方案与接口边界。
+   - **复杂/高风险方案前置对抗审（最多 1 轮）。** 经 Neon XHigh 推演的复杂/高风险实施方案，或涉及跨 ≥2 核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权安全边界、多路 `worktree` 切片契约，或用户要求审方案时，写码前派一轮全新只读 Astra（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），核伪前提、查边界、竞态和遗漏调用方，并检验能否简化方案。Codex 主会话自拟方案则改派 Neon High（核心并发/安全/大型重构升 `xhigh`）。调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件时，默认跳过。主会话逐条实证核验，在同一轮内原地修订简报。无论是否触发前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施。
 2. **代码证据锚定与前提冲突即停。**
    - 调研与方案中的每个符号、接口和依赖都必须引用实际读过的 `file:line` 或已核实的 CodeGraph 输出；未核实假设标为 `待证` 留在主会话，禁止作为既定事实传给实施者。
-   - 若源码或编译/类型检查报错与简报前提冲突，Sol 首次发现即停手并回报冲突前提与具体证据，禁止猜测或绕路硬凑。
+   - 若源码或编译/类型检查报错与简报前提冲突，`builder` 首次发现即停手并回报冲突前提与具体证据，禁止猜测或绕路硬凑。
 3. **零污染 CodeGraph 强制预检与交接。**
    - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
 4. **原子切片与 `worktree` 交接契约。**
    - 互不冲突的独立模块可用 `isolation: "worktree"` 并行 2–3 路（上限 3 路）；各 `worktree` 实施者跑通门禁后在各自 worktree 生成本地原子提交并回报 `branch + commit SHA`（禁止 push），主会话按依赖顺序合回主工作区、解决冲突并验证组合门禁。
-5. **实施门禁先行与有界修复收敛。**
-   - 每个实施切片交付前必须跑通项目适用的 `build`、`typecheck`、`lint`、`test`（单独的只读审查将已有门禁失败随发现一并回报）。
-   - 1–3 行微修由主会话直接完成；已确认 P0/P1 交由全新短上下文 Sol 定向修复（默认 `high`，疑难升 `max`）。总上限严格锁在 **1 轮自动修复 + 1 轮增量复审**。
+5. **确定性门禁先于实施后代码审查，修复轮次有上限。**
+   - 每个实施切片及集成后的改动均须通过适用的 `build`、`typecheck`、`lint`、`test` 门禁，才启动实施后代码审查。写码前方案对抗审独立执行，使用独立预算与轮次。单独的只读审查将已有门禁失败随发现一并回报。
+   - 1–3 行微修由主会话直接完成。已确认的 P0/P1 交由全新短上下文 `builder` 定向修复（默认 `high`，疑难升 `xhigh`）。总上限严格锁在 **1 轮自动修复 + 1 轮增量复审**。
 
 ## 分级审查与防卡死协议
 
@@ -103,10 +106,10 @@ bash ./t3-agent-teams/scripts/install.sh
 | 级别 | 适用场景 | 审查方式 |
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话直接核对原始 diff 与门禁结果，不派审查子任务。 |
-| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 一次全新的 Astra XHigh 只读审查，由主会话仲裁；Codex 主会话单线直接实施时，并行补一位 Neon XHigh 跨家族盲审。 |
-| **L** | 命中任一即强制 L 级（禁降判为 M）：跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、核心架构、复杂重构或用户要求全面审查 | Astra（默认 XHigh，高风险核心并发/安全最高升 Max）与 Neon XHigh 各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
+| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 一次全新的 Astra XHigh 只读审查，由主会话仲裁；Codex 主会话单线直接实施时，并行补一位 Neon High 跨家族盲审。 |
+| **L** | 命中任一即强制 L 级（禁降判为 M）：跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、核心架构、复杂重构或用户要求全面审查 | Astra（默认 XHigh，高风险核心并发/安全最高升 Max）与 Neon（默认 High，高风险核心架构/并发/安全或复杂重构升 XHigh）各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
 
-若用户明确要求串行终审，可按需启用抗锚定串行复审（Neon XHigh 先读原始 diff 独立记录发现，再通过 `childThreadId` 或仓库外临时路径核验 Astra 报告）。
+若用户明确要求串行终审，可按需启用抗锚定串行复审（Neon High，高风险升 XHigh，先读原始 diff 独立记录发现，再通过 `childThreadId` 或仓库外临时路径核验 Astra 报告）。
 
 ### 子 Agent 防呆与防卡死协议
 
@@ -138,6 +141,7 @@ bash ./scripts/install.sh
 | `-Mode` / `--mode` | `Auto`（默认）、`Link` 或 `Copy`。 |
 | `-Force` / `--force` | 将已有目录或其他链接移到扫描目录外备份后再替换。 |
 | `-DryRun` / `--dry-run` | 全量冲突预检并打印计划，不写文件也不调用 npm。 |
+| `-InitConfig` / `--init-config` | 可选初始化 `~/.t3/agent-teams.json`（或 `T3_AGENT_TEAMS_CONFIG` 指定的路径）。遵守 `-DryRun` / `--dry-run`，即使传 `-Force` / `--force` 也保留已有配置。 |
 | `-SkipCodeGraph` / `--skip-codegraph` | 仅安装技能文件，跳过 `@colbymchenry/codegraph` 自动配置。 |
 
 ### 目标路径与 Windows Antigravity 说明
@@ -157,7 +161,41 @@ bash ./scripts/install.sh
 
 ## 自定义模型预设
 
-首次委派前先调用 `orchestrator_capabilities` 核对可用提供方与选项，随后可自由将五个角色映射到你手头的任意模型，同时保留短上下文隔离、证据锚定与互不冲突的写入边界。
+安装时用 `-InitConfig` / `--init-config` 创建 `~/.t3/agent-teams.json`，也可在仓库根目录运行以下命令初始化并校验。
+
+```powershell
+.\skills\agent-teams\scripts\resolve-models.ps1 -Init
+.\skills\agent-teams\scripts\resolve-models.ps1 -Check -RepoPath .
+```
+
+```bash
+bash ./skills/agent-teams/scripts/resolve-models.sh --init
+bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
+```
+
+配置支持全部七个角色，只需覆写要调整的角色。将 `your-codex-review-model` 替换为支持继承的 Codex 选项的可用模型。无需兜底时可省略 `fallbacks`。[JSON Schema](skills/agent-teams/schemas/models.schema.json) 可用于编辑器校验。
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/Innovgame/t3-agent-teams/main/skills/agent-teams/schemas/models.schema.json",
+  "roles": {
+    "logic_reviewer": {
+      "model": "your-codex-review-model",
+      "fallbacks": [
+        {
+          "providerInstanceId": "codex",
+          "model": "gpt-6.2-astra",
+          "options": {
+            "reasoningEffort": "xhigh"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+技能在运行时读取配置，Windows Copy 安装也无需重装。可通过 `T3_AGENT_TEAMS_CONFIG` 指定其他用户配置路径。用户全局配置默认可信，可预授权兜底。`.t3-agent-teams.json` 或 `.t3-agent-teams.local.json` 中的仓库级覆写须经用户明确确认才可使用。首次委派前调用 `orchestrator_capabilities` 核对提供方、模型与选项。
 
 - [默认 T3 Code 预设](presets/gemini-gpt-default.md)
 - [自定义模型映射指南](presets/custom-models.md)
@@ -184,13 +222,14 @@ bash ./scripts/install.sh
 
 ## 参与贡献
 
-欢迎提交 Issue 和 Pull Request。提交前请确认 PowerShell 5.1 AST 零报错、`bash -n` 通过、全部 `*.sh` 脚本（`scripts/install.sh` 与 `skills/agent-teams/scripts/ensure-codegraph.sh`）保持 LF 行尾，且全仓 Markdown 相对链接有效。
+欢迎提交 Issue 和 Pull Request。提交前按平台对安装器、`ensure-codegraph.ps1` / `.sh` 和 `resolve-models.ps1` / `.sh` 执行 PowerShell 5.1 AST 校验与 `bash -n`，确认所有 Bash 脚本保持 LF。按 Draft 7 校验 `skills/agent-teams/schemas/models.schema.json`，运行两版解析器的检查模式，并核对全仓 Markdown 链接及锚点。
 
 | 路径 | 职责 |
 | --- | --- |
 | `skills/agent-teams/SKILL.md` | 精炼核心编排技能（控制在 70 行内） |
 | `skills/agent-teams/references/` | 按需加载的任务、审查、排障 SOP 与 UI 手册 |
-| `skills/agent-teams/scripts/` | 幂等跨平台 CodeGraph 预检脚本（`ensure-codegraph.ps1` / `.sh`） |
+| `skills/agent-teams/scripts/` | 跨平台 CodeGraph 预检（`ensure-codegraph`）与运行时模型解析（`resolve-models`） |
+| `skills/agent-teams/schemas/` | 外部模型配置的 JSON Schema |
 | `presets/` | 默认 T3 Code 预设与自定义模型替换指南 |
 | `scripts/` | 支持自动配置 CodeGraph 的跨平台安装器 |
 | `assets/` | 深浅自适应 SVG 标志、应用图标与架构流程图 |

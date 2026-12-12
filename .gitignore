@@ -16,3 +16,6 @@ Desktop.ini
 
 # Local code index
 .codegraph/
+
+# Local model overrides
+.t3-agent-teams.local.json

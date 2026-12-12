@@ -12,7 +12,7 @@
 
   <!-- Stage Headers -->
   <text x="32" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#64748b">01 ORCHESTRATE</text>
-  <text x="242" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#64748b">02 RESEARCH &amp; THINK</text>
+  <text x="242" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#64748b">02 THINK &amp; PLAN CRITIC</text>
   <text x="474" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#0891b2">03 PURE CODING</text>
   <text x="674" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#64748b">04 TIERED BLIND REVIEW</text>
 
@@ -27,28 +27,41 @@
   <text x="42" y="196" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" fill="#475569">• Triage P0 / P1</text>
 
   <!-- Direct fast path arrow (Clear task) -->
-  <path d="M212 94 H462" stroke="#0891b2" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-cyan)"/>
-  <rect x="282" y="79" width="114" height="20" rx="10" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
-  <text x="339" y="93" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#0e7490">Clear task · Direct</text>
+  <path d="M212 72 H462" stroke="#0891b2" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-cyan)"/>
+  <rect x="282" y="57" width="114" height="20" rx="10" fill="#ecfeff" stroke="#a5f3fc" stroke-width="1"/>
+  <text x="339" y="71" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#0e7490">Clear task · Direct</text>
 
   <!-- Research branch arrow -->
-  <path d="M212 168 H234" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <path d="M212 124 H234" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
 
-  <!-- Card 2: Research & Architecture Thinker -->
-  <rect x="242" y="116" width="196" height="112" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
-  <rect x="256" y="128" width="124" height="22" rx="11" fill="#f1f5f9"/>
-  <text x="318" y="143" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#334155">Neon High / XHigh</text>
-  <text x="256" y="171" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#0f172a">Read-Only Thinker</text>
-  <text x="256" y="191" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#475569">CodeGraph · Blast radius</text>
-  <text x="256" y="210" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#475569">file:line grounded spec</text>
+  <!-- Card 2A: Research & Architecture Thinker -->
+  <rect x="242" y="90" width="196" height="68" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+  <rect x="256" y="99" width="116" height="20" rx="10" fill="#f1f5f9"/>
+  <text x="314" y="113" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#334155">Neon High / XHigh</text>
+  <text x="256" y="135" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Read-Only Thinker</text>
+  <text x="256" y="150" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#475569">CodeGraph · file:line spec</text>
 
-  <!-- Research to Builder arrow -->
-  <path d="M438 168 H462" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <!-- Optional Plan Critic connector -->
+  <path d="M340 158 V174" stroke="#64748b" stroke-width="1.4" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
+
+  <!-- Direct conditional Plan Critic arrow -->
+  <path d="M212 202 H234" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
+
+  <!-- Card 2B: Gated Pre-Code Plan Critic -->
+  <rect x="242" y="176" width="196" height="52" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+  <rect x="254" y="185" width="106" height="18" rx="9" fill="#141518"/>
+  <text x="307" y="197.5" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10" font-weight="600" fill="#ffffff">Astra High/XHigh</text>
+  <text x="368" y="197.5" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10" font-weight="600" fill="#0891b2">≤1 round</text>
+  <text x="254" y="218" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#475569">Plan Critic · Premises &amp; Races</text>
+
+  <!-- Thinker / Plan Critic to Builder arrows -->
+  <path d="M438 124 H462" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <path d="M438 202 H462" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
 
   <!-- Card 3: Pure Coding Builder -->
   <rect x="470" y="52" width="170" height="176" rx="12" fill="#ecfeff" stroke="#0891b2" stroke-width="1.8"/>
-  <rect x="484" y="66" width="114" height="22" rx="11" fill="#0891b2"/>
-  <text x="541" y="81" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#ffffff">Sol High (Max*)</text>
+  <rect x="484" y="66" width="136" height="22" rx="11" fill="#0891b2"/>
+  <text x="552" y="81" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#ffffff">Astra 6.3 High/XHigh</text>
   <text x="484" y="114" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#0f172a">Atomic Builder</text>
   <text x="484" y="136" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" fill="#155e75">• Pure coding only</text>
   <text x="484" y="156" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" fill="#155e75">• 1–3 worktree lanes</text>
@@ -67,15 +80,15 @@
   <text x="686" y="103" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Logic &amp; Safety Lens</text>
   <text x="686" y="121" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#475569">Races · Edge cases · Tests</text>
 
-  <!-- Card 4B: Neon XHigh -->
+  <!-- Card 4B: Neon High / XHigh -->
   <rect x="674" y="146" width="178" height="82" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
-  <rect x="686" y="157" width="84" height="20" rx="10" fill="#f1f5f9"/>
-  <text x="728" y="171" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#334155">Neon XHigh</text>
-  <text x="778" y="171" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#0891b2">L · Blind</text>
+  <rect x="686" y="157" width="108" height="20" rx="10" fill="#f1f5f9"/>
+  <text x="740" y="171" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#334155">Neon High/XHigh</text>
+  <text x="802" y="171" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600" fill="#0891b2">L · Blind</text>
   <text x="686" y="197" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Spec &amp; Global Lens</text>
   <text x="686" y="215" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#475569">Contracts · Arch · Drift</text>
 
   <!-- Footer bar -->
   <line x1="28" y1="248" x2="852" y2="248" stroke="#e2e8f0" stroke-width="1"/>
-  <text x="32" y="268" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#64748b">S-tier skips review · ≤ 1 P0/P1 fix + 1 re-check · 2-strike breaker · *Max: hard coding / high-risk L-tier core concurrency &amp; security</text>
+  <text x="32" y="268" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11" fill="#64748b">Gated plan critic (≤1) · S skips code review · ≤1 fix + re-check · 2-strike breaker · *Max: high-risk L concurrency &amp; security</text>
 </svg>

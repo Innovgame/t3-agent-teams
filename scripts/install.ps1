@@ -9,7 +9,8 @@ param(
     [switch]$Force,
     [switch]$DryRun,
     [string[]]$Destination,
-    [switch]$SkipCodeGraph
+    [switch]$SkipCodeGraph,
+    [switch]$InitConfig
 )
 
 Set-StrictMode -Version Latest
@@ -390,6 +391,21 @@ foreach ($plan in $planList) {
     $plan.Action = Get-Action $plan.Path $sourcePath $plan.TargetMode
 }
 $plans = @($planList)
+if ($InitConfig) {
+    $configPath = $env:T3_AGENT_TEAMS_CONFIG
+    if ([string]::IsNullOrWhiteSpace($configPath)) {
+        $configPath = [IO.Path]::Combine($HOME, '.t3', 'agent-teams.json')
+    }
+    $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath)
+    $configParent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($configPath))
+    $physicalConfigPath = [IO.Path]::Combine($configParent, [IO.Path]::GetFileName($configPath))
+    foreach ($protectedPath in @($sourcePath) + $destinations.ToArray()) {
+        if ((Test-PathOverlap $configPath $protectedPath) -or
+            (Test-PathOverlap $physicalConfigPath $protectedPath)) {
+            throw "User config '$configPath' overlaps source or install target '$protectedPath'."
+        }
+    }
+}
 if ('Copy' -in $plans.TargetMode) { Assert-CopySource $sourceItem }
 
 $conflicts = @($plans | Where-Object { $_.Action -in @('Conflict', 'FileConflict') })
@@ -404,6 +420,21 @@ if ($conflicts.Count -gt 0) {
 
 foreach ($plan in $plans) {
     if ($plan.Action -eq 'Replace') { Get-BackupRoot $plan.Parent | Out-Null }
+}
+
+if ($InitConfig) {
+    $resolver = Join-Path $sourcePath 'scripts/resolve-models.ps1'
+    $initArguments = @{ Init = $true; Scope = 'user'; DryRun = $DryRun }
+    $result = & $resolver @initArguments
+    if ($LASTEXITCODE -eq 0) {
+        $result
+    }
+    elseif ($result -is [string] -and $result -cmatch '^MODELS=invalid file=(.*) detail=config_already_exists$') {
+        "Preserving existing user config '$($Matches[1])'."
+    }
+    else {
+        throw ($result -join [Environment]::NewLine)
+    }
 }
 
 foreach ($plan in $plans) {
