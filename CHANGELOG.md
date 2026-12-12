@@ -6,8 +6,11 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
 ### Added
 
+- **跨平台 GitHub Actions CI（`.github/workflows/ci.yml`）。** 在 `windows-latest` 与 `ubuntu-latest` 双矩阵自动运行 PowerShell AST、`bash -n`、LF 换行、`SKILL.md ≤ 70` 行、SVG XML、Draft-07 Schema、Node vs Python 3 解析器一致性、安装器预演、Markdown 相对链接校验及全部 26 项 `evals` 单元测试。
 - **零依赖真机评测与遥测骨架（`evals/`）。** 新增 `evals/scripts/extract-transcript-metrics.mjs`（解析真实 Antigravity / T3 Code `transcript.jsonl` / `transcript_full.jsonl`，支持 token/缓存命中率/峰值上下文、活跃耗时、全后端父子委派墙钟自动配对、合法大结果 `task_status` 与违规轮询区分、编排纪律与 `SKILL.md` 预算及 `--compare` A/B 对比）、`evals/scripts/build-golden-pr-pack.mjs`（只读扫描真实 Git 仓修复对并通过 `git archive` + 内置 POSIX/PAX tar 解包导出零 `.git` 历史泄漏的盲测快照与隔离答案区）、5 题 Tier R 烟雾集 `evals/tier-r-review-bench/`、4 题多文件高难度 **Tier R-Hard** 审查基准集 `evals/tier-r-hard-bench/`、`evals/scripts/score-review-bench.mjs`（支持 `R` / `R-Hard` / `Golden-PR` 与多文件 `anchors` 匹配）、26 项 `node:test` 测试、`evals/BENCHMARKS.md` 脱敏实测汇总与 `evals/README.md`。
 - **拆分实施前 UI 定调与实施后视觉审美审查。** `designer` 负责定调，独立的 `visual_reviewer` 默认用 `codex` / `gpt-6.3-astra`（High，`modes.deep` 为 XHigh）做跨家族视觉审美审查。Schema 与 PowerShell、Node、Python 三个解析引擎扩至七个角色。`ui-playbook.md` 增加读图停止条件与基于画面证据的反 AI 模板感检查线索。
 - **四层外部模型配置。** 依次合并内置默认值、`~/.t3/agent-teams.json`（支持 `T3_AGENT_TEAMS_CONFIG`）、仓库项目配置与本地个人配置。新增 `skills/agent-teams/schemas/models.schema.json` 和 `resolve-models.ps1` / `.sh`，支持跨 provider 选项隔离、场景档位展开、只读 `-Check` / `--check`、默认保留已有文件的 `-Init` / `--init`、仓库覆写审批标记及可信用户配置的预授权 `fallbacks`。`install.ps1` / `.sh` 提供 `-InitConfig` / `--init-config`，遵守预演且始终保留现有配置。技能主文件保持 70 行。

@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (PowerShell + Node)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check PowerShell AST, SKILL.md budget, SVGs, Schema, and LF
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $psScripts = @(
+            'scripts/install.ps1',
+            'skills/agent-teams/scripts/ensure-codegraph.ps1',
+            'skills/agent-teams/scripts/resolve-models.ps1'
+          )
+          foreach ($s in $psScripts) {
+            $tokens = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $s).Path, [ref]$tokens, [ref]$errs)
+            if ($errs.Count -gt 0) { throw "PowerShell AST error in ${s}: $($errs | Out-String)" }
+          }
+
+          $skillLines = ([IO.File]::ReadAllLines((Resolve-Path 'skills/agent-teams/SKILL.md').Path)).Count
+          if ($skillLines -gt 70) { throw "SKILL.md exceeds 70 lines: $skillLines" }
+          Write-Host "SKILL.md lines: $skillLines"
+
+          foreach ($sh in Get-ChildItem -Recurse -Filter '*.sh') {
+            if ([IO.File]::ReadAllText($sh.FullName, [Text.UTF8Encoding]::new($false)).Contains("`r")) {
+              throw "CRLF found in $($sh.FullName)"
+            }
+          }
+
+          foreach ($svg in Get-ChildItem -Path 'assets' -Filter '*.svg') {
+            [xml](Get-Content -Raw -Path $svg.FullName) | Out-Null
+          }
+
+          $schema = Get-Content -Raw 'skills/agent-teams/schemas/models.schema.json' | ConvertFrom-Json
+          $expectedRoles = @('orchestrator', 'builder', 'researcher', 'logic_reviewer', 'global_reviewer', 'designer', 'visual_reviewer')
+          foreach ($r in $expectedRoles) {
+            if (-not ($schema.properties.roles.properties.PSObject.Properties.Name -contains $r)) {
+              throw "Missing role in schema: $r"
+            }
+          }
+
+      - name: Verify resolve-models.ps1 and install.ps1 dry-run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:T3_AGENT_TEAMS_CONFIG = Join-Path $env:TEMP 't3-ci-missing.json'
+          pwsh -NoProfile -File .\skills\agent-teams\scripts\resolve-models.ps1 -Check -RepoPath .
+          $resolved = (pwsh -NoProfile -File .\skills\agent-teams\scripts\resolve-models.ps1 -Json -RepoPath . | Out-String) | ConvertFrom-Json
+          if ($resolved.roles.builder.model -ne 'gpt-6.3-astra') { throw 'Unexpected builder default' }
+          if ($resolved.roles.logic_reviewer.model -ne 'gpt-6.3-astra') { throw 'Unexpected logic_reviewer default' }
+          if ($resolved.roles.global_reviewer.options.thought_level -ne 'high') { throw 'Unexpected global_reviewer default' }
+          if ($resolved.roles.global_reviewer.modes.deep.thought_level -ne 'xhigh') { throw 'Unexpected global_reviewer deep mode' }
+
+          $dryDest = Join-Path $env:TEMP 't3-ci-install-dest\agent-teams'
+          pwsh -NoProfile -File .\scripts\install.ps1 -Destination $dryDest -DryRun -InitConfig -SkipCodeGraph
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 dry-run failed' }
+
+      - name: Run evals unit tests and review bench smoke checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs
+          node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --compare evals/tier-r-review-bench/sample-predictions/run-logic.json evals/tier-r-review-bench/sample-predictions/run-global.json
+          node evals/scripts/score-review-bench.mjs --bench evals/tier-r-hard-bench --compare evals/tier-r-hard-bench/sample-predictions/run-logic.json evals/tier-r-hard-bench/sample-predictions/run-global.json
+
+  linux:
+    name: Linux (Bash + Node + Python 3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check Bash syntax and LF line endings
+        run: |
+          set -euo pipefail
+          for f in scripts/install.sh skills/agent-teams/scripts/ensure-codegraph.sh skills/agent-teams/scripts/resolve-models.sh; do
+            bash -n "$f"
+            if grep -q $'\r' "$f"; then
+              echo "CRLF found in $f" >&2
+              exit 1
+            fi
+          done
+
+      - name: Verify resolve-models.sh parity (Node vs Python 3) and install.sh dry-run
+        run: |
+          set -euo pipefail
+          export T3_AGENT_TEAMS_CONFIG="$(mktemp -u)/missing.json"
+          bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
+          node_json="$(bash ./skills/agent-teams/scripts/resolve-models.sh --json --repo .)"
+
+          py_bin_dir="$(mktemp -d)"
+          ln -s "$(command -v python3)" "$py_bin_dir/python3"
+          for tool in bash env dirname basename mktemp git readlink realpath pwd tr sed awk grep cat printf; do
+            if p="$(command -v "$tool" 2>/dev/null)"; then
+              ln -sf "$p" "$py_bin_dir/$tool"
+            fi
+          done
+          py_json="$(PATH="$py_bin_dir" bash ./skills/agent-teams/scripts/resolve-models.sh --json --repo .)"
+          rm -rf "$py_bin_dir"
+
+          node -e '
+            const norm = x => JSON.stringify(x, (_, v) => (v && typeof v === "object" && !Array.isArray(v)) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+            const a = JSON.parse(process.argv[1]);
+            const b = JSON.parse(process.argv[2]);
+            if (norm(a) !== norm(b)) {
+              console.error("Node vs Python resolver JSON mismatch");
+              process.exit(1);
+            }
+          ' "$node_json" "$py_json"
+
+          dry_dest="$(mktemp -d)/agent-teams"
+          bash ./scripts/install.sh --dest "$dry_dest" --dry-run --init-config --skip-codegraph
+
+      - name: Run evals unit tests and verify Markdown relative links
+        run: |
+          set -euo pipefail
+          node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const docs = [
+              "README.md",
+              "README.zh-CN.md",
+              "CHANGELOG.md",
+              "presets/gemini-gpt-default.md",
+              "presets/custom-models.md",
+              "evals/README.md",
+              "evals/BENCHMARKS.md",
+              "skills/agent-teams/SKILL.md",
+              "skills/agent-teams/references/task-templates.md",
+              "skills/agent-teams/references/ui-playbook.md"
+            ];
+            let missing = 0;
+            for (const doc of docs) {
+              const text = fs.readFileSync(doc, "utf8");
+              for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+                const raw = match[1].trim().split(/\s+/)[0];
+                if (/^(https?:|mailto:|#)/i.test(raw)) continue;
+                const rel = raw.split("#")[0];
+                if (!rel) continue;
+                const target = path.resolve(path.dirname(doc), rel);
+                if (!fs.existsSync(target)) {
+                  console.error("Broken link in", doc, "->", raw);
+                  missing++;
+                }
+              }
+            }
+            if (missing > 0) process.exit(1);
+            console.log("All relative Markdown links verified across", docs.length, "docs.");
+          '

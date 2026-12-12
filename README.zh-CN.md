@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Innovgame/t3-agent-teams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Innovgame/t3-agent-teams/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/Innovgame/t3-agent-teams/tags"><img alt="version" src="https://img.shields.io/github/v/tag/Innovgame/t3-agent-teams?color=0891b2&label=version"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/Innovgame/t3-agent-teams?color=141518"></a>
   <a href="skills/agent-teams/SKILL.md"><img alt="harness" src="https://img.shields.io/badge/harness-T3%20Code-0ea5e9"></a>
@@ -63,6 +64,16 @@ bash ./t3-agent-teams/scripts/install.sh
 - **消除长会话上下文衰减。** 陌生大仓探索、重型 UI 技能加载与代码审查全都在用完即弃的全新子会话中执行，主会话和编码子任务始终停留在推理最敏锐的短上下文区间。
 - **CodeGraph 证据锚定交接。** 只读调研默认使用轻量本地 Tree-sitter 知识图谱（`@colbymchenry/codegraph`，MIT），仅暴露单一 `codegraph_explore` MCP 工具零 schema 膨胀，把每个接口、调用链和影响半径锚定到真实 `file:line`。
 - **写码前后双段跨家族把关。** 复杂或高风险方案在 `builder` 动笔前先过一轮 Astra 6.3 前置对抗审查（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），拦截前提错判、边界漏项与过度设计。实施完成后 L 级改动由 Astra 6.3（默认 `xhigh`，高风险核心并发/安全最高升 `max`）与 `Neon High`（高风险核心架构/并发/安全或复杂重构升 `xhigh`）并行独立双盲审。
+
+### 真机实测亮点
+
+基于内置零依赖 [`evals/`](evals/README.md) 套件，在一个 1,208 文件的真实生产级 Electron + TypeScript + Three.js Monorepo 上完成盲测与端到端闭环消融（[完整脱敏实测报告](evals/BENCHMARKS.md)）：
+
+| 实测实验 | 对照基线 | `t3-agent-teams` | 实测收益 |
+| --- | --- | --- | --- |
+| **端到端修 Bug + 隐藏 Vitest 官方测试 Oracle** | 裸单模型 `Neon High`：940s、`+320/-13` 行、85 轮 / 10.8M tokens | 三段闭环（`Researcher+CG` → `Builder` → `M 级审查`）：**770s**（至完码 639s）、`+107/-6` 行、11/11 Oracle 全绿 | **含独立审查快 18%**，**代码膨胀降 67%**，消除长会话上下文衰减 |
+| **CodeGraph + 内联剪枝护栏**（1,208 文件 PR 审查） | 无 CG：613K tokens / 25 次调用；无剪枝 CG：1.52M tokens / 49 次调用 | `+CodeGraph` + 剪枝护栏：**234K tokens / 15 次调用 / 4 轮**，7/7 P1 全部命中 | 较无剪枝 **-84.6% tokens**（较无 CG **-61.9%**）且零 P1 召回损失 |
+| **跨家族双盲审**（1,208 文件 Golden-PR 回放） | 单路 `Neon High`：50% 历史逃逸召回（2/5 消费者） | `GPT-6.3-Astra XHigh` + `Neon XHigh` 双盲：**100% 逃逸召回**、5/5 消费者全覆盖并各自抓出独有缺陷 | 覆盖面严格高于任一单模型家族 |
 
 ## 默认模型分工
 
@@ -208,6 +219,7 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 - [默认模型预设](presets/gemini-gpt-default.md)
 - [自定义模型指南](presets/custom-models.md)
 - [真机遥测与多维评测骨架（`evals/`）](evals/README.md)
+- [真机评测与消融实测报告（`evals/BENCHMARKS.md`）](evals/BENCHMARKS.md)
 - [更新日志（CHANGELOG）](CHANGELOG.md)
 
 ## 许可与致谢

@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Innovgame/t3-agent-teams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Innovgame/t3-agent-teams/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/Innovgame/t3-agent-teams/tags"><img alt="version" src="https://img.shields.io/github/v/tag/Innovgame/t3-agent-teams?color=0891b2&label=version"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/Innovgame/t3-agent-teams?color=141518"></a>
   <a href="skills/agent-teams/SKILL.md"><img alt="harness" src="https://img.shields.io/badge/harness-T3%20Code-0ea5e9"></a>
@@ -63,6 +64,16 @@ The bundled skill and templates are written in Chinese, with [SKILL.md](skills/a
 - **Zero context rot across long sessions.** Large repository discovery, heavy UI skills, and code reviews run in disposable fresh-context delegates so neither the lead nor coding workers accumulate stale logs or search noise.
 - **CodeGraph-grounded handoffs.** Research tasks query a lightweight local Tree-sitter graph (`@colbymchenry/codegraph`, MIT) with a single MCP schema (`codegraph_explore`), anchoring every symbol and blast radius to verified `file:line` evidence.
 - **Orthogonal pre-code & post-code cross-family critique.** Complex or high-risk plans pass through a single bounded adversarial critique by Astra 6.3 (`high` default, `xhigh` for core concurrency/security/major refactors; 6–10 tool calls) before the `builder` starts coding. After implementation, L-tier changes get independent parallel blind reviews from Astra 6.3 (`xhigh` default, up to `max` for high-risk core concurrency/security) and `Neon High` (`xhigh` for high-risk core architecture/concurrency/security or complex refactors).
+
+### Real-machine benchmark highlights
+
+Measured on a 1,208-file Electron + TypeScript + Three.js production monorepo using the bundled zero-dependency [`evals/`](evals/README.md) harness ([full sanitized report](evals/BENCHMARKS.md)):
+
+| Experiment | Baseline | `t3-agent-teams` | Observed gain |
+| --- | --- | --- | --- |
+| **End-to-end bug fix + hidden Vitest oracle** | Bare `Neon High`: 940s, `+320/-13` lines, 85 turns / 10.8M tokens | 3-stage closed loop (`Researcher+CG` → `Builder` → `M-tier Review`): **770s** (639s to code-complete), `+107/-6` lines, 11/11 oracle PASS | **-18% wall-clock** (incl. independent review), **-67% diff bloat**, zero context rot |
+| **CodeGraph + inline pruning guardrail** (1,208-file PR review) | `-CodeGraph`: 613K tokens / 25 calls; `+CodeGraph` unpruned: 1.52M tokens / 49 calls | `+CodeGraph` + pruning guardrail: **234K tokens / 15 calls / 4 turns**, 7/7 P1 recall | **-84.6% tokens** vs unpruned CG (**-61.9%** vs no CG) with 0 P1 recall loss |
+| **Cross-family dual-blind review** (1,208-file Golden-PR replay) | Single `Neon High`: 50% Golden recall (2/5 consumers) | `GPT-6.3-Astra XHigh` + `Neon XHigh` blind pair: **100% Golden recall**, 5/5 consumers + unique cross-family catches | Strictly higher coverage than either model family alone |
 
 ## Default model lineup
 
@@ -208,6 +219,7 @@ The skill reads the config at runtime, including with a Windows Copy install. `T
 - [Default model preset](presets/gemini-gpt-default.md)
 - [Custom model guide](presets/custom-models.md)
 - [Real-machine evaluation & telemetry harness (`evals/`)](evals/README.md)
+- [Real-machine benchmarks & ablation report (`evals/BENCHMARKS.md`)](evals/BENCHMARKS.md)
 - [Changelog](CHANGELOG.md)
 
 ## License and acknowledgements
