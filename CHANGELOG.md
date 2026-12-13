@@ -15,6 +15,10 @@
 
 - **强化阶段 B 视觉审美审查与独立视觉精修轮次（#4）。** 从零建站、Golden Page 与重大改版默认执行阶段 B 双端（`1440px` / `390px`）截图审查；明显 AI 模板感、胶囊套胶囊/多高亮竞争焦点、参数滑杆缺乏精密控制或原型质感显著脱节可直接判 `P1`；为视觉发现设立独立 1 轮视觉精修（Polish）+ 复截复核预算，不挤占代码审查修复轮次；推荐通过 `~/.t3/agent-teams.json` 配成三家族错开（定调 Gemini / 实施 Codex / 审图第三家族如 Claude），审图与 `builder` 同家族时由主会话对照定稿图复核质感还原度。
 
+### Fixed
+
+- **遥测解析器兼容单下划线 `mcp_t3-code_*` 前缀与延迟 `tool_call` 包装。** `evals/scripts/extract-transcript-metrics.mjs` 现可准确归一化 Antigravity 新版日志中的 `mcp_t3-code_delegate_task`、`mcp_t3-code_orchestrator_capabilities`、`mcp_t3-code_task_status` 及 `mcp_t3-code_tool_call`（如 `t3_thread_read` / `task_cancel`），消除真实线程统计漏计，并补充单元测试。
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

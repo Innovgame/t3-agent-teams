@@ -169,6 +169,52 @@ test('task_status consumes one matching result-read prompt per call', t => {
     { tool_calls: [mcp('task_status', { taskId: 'other' }), compact, read, read] }), [2, 2]);
 });
 
+test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers normalize cleanly', t => {
+  const file = fixture(t);
+  const taskId = 'node:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Aag-single';
+  const rows = [
+    { type: 'PLANNER_RESPONSE', created_at: '2026-12-13T01:00:00Z', model: 'm',
+      input_tokens: 10, cache_read_tokens: 0, output_tokens: 5, tool_calls: [
+        { name: 'mcp_t3-code_orchestrator_capabilities', args: {} },
+        { name: 'run_command', args: { CommandLine: 'bash ensure-codegraph.sh && bash resolve-models.sh' } },
+        { name: 'mcp_t3-code_delegate_task', args: {
+          clientRequestId: 'ag-single', role: 'research', isolation: 'shared',
+          target: { providerInstanceId: 'antigravity', model: 'gemini-4-neon' },
+        } },
+        { name: 'mcp_t3-code_tool_call', args: {
+          name: 'delegate_task',
+          arguments: { clientRequestId: 'ag-deferred', role: 'review', isolation: 'worktree', target: { model: 'gpt-6.3-astra' } },
+        } },
+        { name: 'mcp_t3-code_tool_call', args: { name: 't3_thread_read', arguments: { threadId: 't1' } } },
+        { name: 'mcp_t3-code_tool_call', args: { name: 'task_cancel', arguments: { taskId: 'other' } } },
+        { name: 'mcp_unrelated_task_status', args: { taskId: 'ignored' } },
+      ] },
+    { created_at: '2026-12-13T01:00:12Z', content:
+      'Delegated task ' + taskId + ' (Research) in child thread c1 [completed]. Use task_status with taskId ' + taskId + ' to read the result.' },
+    { created_at: '2026-12-13T01:00:13Z', tool_calls: [
+      { name: 'mcp_t3-code_task_status', args: { taskId } },
+    ] },
+  ];
+  const input = file('antigravity-prefix.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+  const d = JSON.parse(extract(input, '--json')).discipline;
+  assert.equal(d.orchestratorCapabilitiesCount, 1);
+  assert.deepEqual([d.capabilitiesBeforeFirstDelegate, d.codegraphBeforeFirstDelegate, d.resolveModelsBeforeFirstDelegate], [true, true, true]);
+  assert.equal(d.delegations.total, 2);
+  assert.deepEqual(d.delegations.byRole, { research: 1, review: 1 });
+  assert.deepEqual(d.delegations.byIsolation, { shared: 1, worktree: 1 });
+  assert.deepEqual(d.delegations.byModel, { 'gemini-4-neon': 1, 'gpt-6.3-astra': 1 });
+  assert.deepEqual(d.delegations.runs.map(r => [r.clientRequestId, r.status, r.wallSec]), [
+    ['ag-single', 'completed', 12],
+    ['ag-deferred', 'pending', null],
+  ]);
+  assert.deepEqual(d.stallSignals, {
+    taskCancelCount: 1, threadReadCount: 1,
+    forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
+    resultReadTaskStatusCalls: 1,
+  });
+  assert.equal(d.topTools.mcp_unrelated_task_status, 1);
+});
+
 test('empty and late checks, append-only LF JSONL and Markdown B minus A', t => {
   const file = fixture(t);
   const out = file('reports.jsonl');

@@ -140,9 +140,23 @@ function tracker() {
     const wrapped = unwrapJsonString(args?.ToolName);
     const tool = wrapped || call?.name || 'unknown';
     // Keep unrelated MCP servers' task_status etc. out of T3 discipline counts.
-    const name = wrapped && server && !/^t3[-_]code(?:_direct)?$/i.test(server)
+    const isUnrelatedServer = Boolean(wrapped && server && !/^t3[-_]code(?:_direct)?$/i.test(server));
+    let name = isUnrelatedServer
       ? server + '/' + wrapped
-      : String(tool).replace(/^(?:mcp__t3[-_]code(?:_direct)?__|t3-code[./:])/, '');
+      : String(tool).replace(/^(?:mcp_{1,2}t3[-_]code(?:_direct)?_{1,2}|t3-code[./:])/i, '');
+    let payload = args?.Arguments ?? args;
+    if (!isUnrelatedServer && name === 'tool_call') {
+      const deferred = unwrapJsonString(payload);
+      const inner = typeof deferred === 'string'
+        ? unwrapJsonString('"' + (/(?:^|[{,])\s*"name"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(compactArgs(deferred))?.[1] ?? '') + '"')
+        : unwrapJsonString(deferred?.name);
+      if (typeof inner === 'string' && inner) {
+        name = inner;
+        if (typeof deferred !== 'string' && deferred?.arguments !== undefined) {
+          payload = deferred.arguments;
+        }
+      }
+    }
     increment(tools, name);
     discipline.toolCallTotal++;
     switch (name) {
@@ -159,7 +173,7 @@ function tracker() {
           discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
           discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
         }
-        const { clientRequestId, role, isolation, model } = delegateFields(args?.Arguments ?? args);
+        const { clientRequestId, role, isolation, model } = delegateFields(payload);
         const run = {
           clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
           isolation: isolation ?? 'shared', model: model ?? 'unknown',
@@ -179,7 +193,7 @@ function tracker() {
       case 'task_cancel': stallSignals.taskCancelCount++; break;
       case 't3_thread_read': stallSignals.threadReadCount++; break;
       case 'task_status': {
-        const params = unwrapJsonString(args?.Arguments ?? args);
+        const params = unwrapJsonString(payload);
         const taskId = typeof params === 'string'
           ? /(?:^|[{,])\s*"taskId"\s*:\s*"([^"]+)"/.exec(compactArgs(params))?.[1]
           : unwrapJsonString(params?.taskId);
