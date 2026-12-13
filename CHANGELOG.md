@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
 ### Added
 
 - **UI 审美视觉原型优先（Prototype-First Golden Page）与场景化技能路由（#4）。** 阶段 A 拆分为 `模板 A-Proto`（从零建站、Golden Page 与核心视觉页允许 `designer` 在限定原型路径直接落地可渲染视觉原型与真实 Token CSS，具备无头浏览器时交接前必跑 `1440×900` / `390×844` 双端截图自检零溢出与无遮挡，定稿后交 `builder` 工程化）与 `模板 A1`（常规改版只读规范）；补充长线程里程碑切片护栏（每完成独立提交里程碑建议 `/compact` 或开新线程，防止主线程上下文膨胀后退化为大段直改 CSS）。明确按产品类型路由 UI 技能（品牌官网/营销页优先 `design-taste-frontend`，3D 展厅 HUD/配置器/仪表盘/精密控制台优先 `ui-ux-pro-max` + `design-system`），并在模板中前置风格锚点、每屏视觉主体、量化排版、精密控件交互与 Anti-Slop 禁令。
@@ -71,5 +73,7 @@
   - Windows 安装器默认采用 `-Mode Auto`（`gemini` 与 `t3-antigravity` 自动使用真实目录 Copy 以避开 Antigravity 跳过 Junction 限制，`claude` / `codex` / `agents` 使用 Junction，同一物理目录合并时 Copy 优先），并将 `-Force` / `--force` 备份存放至目标父目录外的同级 `<parent>-backup/` 目录，避免重复扫描 `SKILL.md`。
   - 新增中英双语 `README.md`、`README.zh-CN.md`、`.gitattributes`（锁定 `*.sh` 为 LF）、`.gitignore` 与 MIT `LICENSE`。
 
-[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Innovgame/t3-agent-teams/releases/tag/v1.0.0
