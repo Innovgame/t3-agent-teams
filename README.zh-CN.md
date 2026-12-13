@@ -74,6 +74,24 @@ bash ./t3-agent-teams/scripts/install.sh
 | **端到端修 Bug + 隐藏 Vitest 官方测试 Oracle** | 裸单模型 `Neon High`：940s、`+320/-13` 行、85 轮 / 10.8M tokens | 三段闭环（`Researcher+CG` → `Builder` → `M 级审查`）：**770s**（至完码 639s）、`+107/-6` 行、11/11 Oracle 全绿 | **含独立审查快 18%**，**代码膨胀降 67%**，消除长会话上下文衰减 |
 | **CodeGraph + 内联剪枝护栏**（1,208 文件 PR 审查） | 无 CG：613K tokens / 25 次调用；无剪枝 CG：1.52M tokens / 49 次调用 | `+CodeGraph` + 剪枝护栏：**234K tokens / 15 次调用 / 4 轮**，7/7 P1 全部命中 | 较无剪枝 **-84.6% tokens**（较无 CG **-61.9%**）且零 P1 召回损失 |
 | **跨家族双盲审**（1,208 文件 Golden-PR 回放） | 单路 `Neon High`：50% 历史逃逸召回（2/5 消费者） | `GPT-6.3-Astra XHigh` + `Neon XHigh` 双盲：**100% 逃逸召回**、5/5 消费者全覆盖并各自抓出独有缺陷 | 覆盖面严格高于任一单模型家族 |
+| **UI 审美审查 + Three.js MCP 透传**（[`tier-ui-mcp-bench`](evals/README.md#ui-审美与领域-mcp-回归基准tier-ui-mcp)） | `v1.1.0`：视觉 P0/P1 召回 33.3%（`2/6`）、MCP 跨后端命中 50%、14 次冗余网搜 | `v1.2.0`：**100% 视觉 P0/P1 召回**（`6/6`）、**100% MCP 命中**（23 次调用、0 次冗余网搜、0 启动失败） | 视觉召回 **+66.7pp**，MCP 命中 **+50pp** |
+
+### 端到端 3D / UI 三家族闭环实拍（`v1.2.0`）
+
+以下为隔离环境全链路实测（**KRONOS M1** 程序化 `three@0.187.0` PBR 声学雕塑配置器）的真实 WebGL 2.0 渲染截屏：阶段 A-Proto（`gemini-4-neon` 精准加载 `ui-ux-pro-max` + `design-system` + `threejsresources` MCP，零误载官网技能）→ 工程落地（`gpt-6.3-astra` 调用 `threejsresources` MCP，0 报错、0 裸 hex）→ 阶段 B 独立审图（`claude-opus-5-5` 实读双端真图**一次通过：P0=0、P1=0、P2=2**，HUD 与原型像素偏差仅 `0.08%`，并落地 3 行 P2 光影微调）：
+
+<table>
+  <tr>
+    <td align="center" width="74%">
+      <img alt="KRONOS M1 桌面端 1440x900 Three.js r187 WebGL 2.0 实拍" src="assets/e2e-kronos-desktop.png" />
+      <br /><sub>桌面端 <code>1440×900</code> — Three.js r187 实时 PBR + 三层 Token HUD</sub>
+    </td>
+    <td align="center" width="26%">
+      <img alt="KRONOS M1 移动端 390x844 Three.js r187 WebGL 2.0 实拍" src="assets/e2e-kronos-mobile.png" />
+      <br /><sub>移动端 <code>390×844</code> — 零横向溢出、44px 触控热区</sub>
+    </td>
+  </tr>
+</table>
 
 ## 默认模型分工
 

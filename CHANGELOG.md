@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **双语 README 端到端 3D / UI 三家族闭环实拍案例。** 收录 KRONOS M1（Three.js r187 实时 PBR + 三层 Token HUD）双端精修实拍图 `assets/e2e-kronos-desktop.png` 与 `assets/e2e-kronos-mobile.png`，并在实测亮点表中补充 `tier-ui-mcp-bench` A/B 数据。
+
+### Changed
+
+- **升级 GitHub Actions 官方动作至 Node 24 原生版本。** `.github/workflows/ci.yml` 的 Windows 与 Linux 矩阵统一由 `actions/checkout@v4` / `actions/setup-node@v4` 升至 `@v7`，消除 GitHub Actions Node 20 运行时废弃告警。
+
 ## [1.2.0] - 2026-12-13
 
 ### Added

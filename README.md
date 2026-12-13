@@ -74,6 +74,24 @@ Measured on a 1,208-file Electron + TypeScript + Three.js production monorepo us
 | **End-to-end bug fix + hidden Vitest oracle** | Bare `Neon High`: 940s, `+320/-13` lines, 85 turns / 10.8M tokens | 3-stage closed loop (`Researcher+CG` → `Builder` → `M-tier Review`): **770s** (639s to code-complete), `+107/-6` lines, 11/11 oracle PASS | **-18% wall-clock** (incl. independent review), **-67% diff bloat**, zero context rot |
 | **CodeGraph + inline pruning guardrail** (1,208-file PR review) | `-CodeGraph`: 613K tokens / 25 calls; `+CodeGraph` unpruned: 1.52M tokens / 49 calls | `+CodeGraph` + pruning guardrail: **234K tokens / 15 calls / 4 turns**, 7/7 P1 recall | **-84.6% tokens** vs unpruned CG (**-61.9%** vs no CG) with 0 P1 recall loss |
 | **Cross-family dual-blind review** (1,208-file Golden-PR replay) | Single `Neon High`: 50% Golden recall (2/5 consumers) | `GPT-6.3-Astra XHigh` + `Neon XHigh` blind pair: **100% Golden recall**, 5/5 consumers + unique cross-family catches | Strictly higher coverage than either model family alone |
+| **UI visual review + Three.js MCP pass-through** ([`tier-ui-mcp-bench`](evals/README.md#ui-审美与领域-mcp-回归基准tier-ui-mcp)) | `v1.1.0`: 33.3% visual P0/P1 recall (`2/6`), 50% MCP backend hit, 14 web searches | `v1.2.0`: **100% visual P0/P1 recall** (`6/6`), **100% MCP hit** (23 calls, 0 web search, 0 MCP startup failures) | **+66.7pp** visual recall, **+50pp** MCP hit rate |
+
+### End-to-end 3D / UI tri-family showcase (`v1.2.0`)
+
+Real WebGL 2.0 captures from an isolated end-to-end run (**KRONOS M1** procedural Three.js `r187` PBR acoustic sculpture configurator): Stage A-Proto (`gemini-4-neon` loaded `ui-ux-pro-max` + `design-system` + `threejsresources` MCP, 0 misrouted website skills) → Engineering (`gpt-6.3-astra` via `threejsresources` MCP, 0 console errors, 0 raw hex) → Stage B independent visual review (`claude-opus-5-5`, **PASS: P0=0, P1=0, P2=2**, `0.08%` HUD pixel delta from prototype, followed by a 3-line P2 lighting polish):
+
+<table>
+  <tr>
+    <td align="center" width="74%">
+      <img alt="KRONOS M1 Desktop 1440x900 Three.js r187 WebGL 2.0 capture" src="assets/e2e-kronos-desktop.png" />
+      <br /><sub>Desktop <code>1440×900</code> — Three.js r187 PBR + 3-layer Token HUD</sub>
+    </td>
+    <td align="center" width="26%">
+      <img alt="KRONOS M1 Mobile 390x844 Three.js r187 WebGL 2.0 capture" src="assets/e2e-kronos-mobile.png" />
+      <br /><sub>Mobile <code>390×844</code> — 0 overflow, 44px touch targets</sub>
+    </td>
+  </tr>
+</table>
 
 ## Default model lineup
 
