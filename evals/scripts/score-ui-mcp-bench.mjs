@@ -71,6 +71,62 @@ export function loadUiMcpBench(benchDir) {
   return cases;
 }
 
+export function isHistoricalVisualAsset(file) {
+  if (typeof file !== 'string' || !/\.(?:png|jpe?g|webp)$/i.test(file)) return false;
+  if (/(?:^|[\\/])(?:\.?tmp|scratch|live-captures)[\\/]/i.test(file)) return false;
+  return /(?:^|[\\/])(?:bench-output[\\/]|assets[\\/](?:showcase-|screenshots[\\/])|docs[\\/])/i.test(file);
+}
+
+export function evaluateVisualFreshness(evidence) {
+  const { screenshots, headSha, worktreeState, captureSource, buildVerified,
+    buildMtimeMs, latestSourceMtimeMs } = evidence ?? {};
+  const stale = [];
+  const missing = [];
+  const stalePaths = new Set();
+  const hasText = value => typeof value === 'string' && value.trim().length > 0;
+  const predatesSource = time => Number.isFinite(time) && Number.isFinite(latestSourceMtimeMs)
+    && time < latestSourceMtimeMs;
+
+  const shots = Array.isArray(screenshots) ? screenshots : [];
+  if (!shots.length) missing.push('Missing screenshots');
+  if (!hasText(headSha)) missing.push('Missing headSha');
+  if (!['clean', 'dirty'].includes(worktreeState)) missing.push('Invalid worktreeState');
+  const source = hasText(captureSource) ? captureSource.trim().toLowerCase() : '';
+  const isPreview = ['preview', 'vite preview', 'dist'].includes(source);
+  if (!isPreview && !['dev', 'dev-server'].includes(source)) missing.push('Missing captureSource');
+
+  for (const shot of shots) {
+    const file = typeof shot === 'string' ? shot : shot?.path;
+    if (!hasText(file)) missing.push('Missing screenshot path');
+    if (isHistoricalVisualAsset(file)) {
+      stale.push(`Historical visual asset: ${file}`);
+      stalePaths.add(file);
+    }
+    if (predatesSource(shot?.mtimeMs)) {
+      stale.push(`Screenshot predates source: ${file || 'unknown'}`);
+      if (hasText(file)) stalePaths.add(file);
+    }
+    if (isPreview && Number.isFinite(shot?.mtimeMs) && Number.isFinite(buildMtimeMs)
+      && shot.mtimeMs < buildMtimeMs) {
+      stale.push(`Screenshot predates build: ${file || 'unknown'}`);
+      if (hasText(file)) stalePaths.add(file);
+    }
+  }
+  if (isPreview) {
+    if (buildVerified === false) stale.push('Preview build not verified');
+    if (predatesSource(buildMtimeMs)) stale.push('Preview build predates source');
+    else if (buildVerified !== true && buildVerified !== false
+      && !(Number.isFinite(buildMtimeMs) && Number.isFinite(latestSourceMtimeMs))) {
+      missing.push('Missing preview build verification');
+    }
+  }
+  return {
+    status: stale.length ? 'STALE' : missing.length ? 'UNVERIFIED' : 'CURRENT',
+    reasons: [...stale, ...missing],
+    stalePaths: [...stalePaths],
+  };
+}
+
 function scoreUiCase(golden, predCase) {
   const defects = Array.isArray(golden.defects) ? golden.defects : [];
   const findings = Array.isArray(predCase?.visualReview?.findings)
@@ -158,6 +214,9 @@ function scoreUiCase(golden, predCase) {
 
   return {
     kind: 'ui-visual-and-design',
+    ...(predCase.visualEvidence !== undefined && {
+      visualEvidence: evaluateVisualFreshness(predCase.visualEvidence),
+    }),
     visualReview: {
       model: predCase?.visualReview?.model || 'unknown',
       totalGoldenDefects: defects.length,

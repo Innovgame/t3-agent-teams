@@ -10,10 +10,12 @@
 任务
 在全新上下文中调研这项需求或已观察到的故障，厘清实现方案与接口边界。[一句话目标或实际症状]
 可读范围：[相关目录、文件、日志片段与可用的只读复现命令]
+明确排除：禁止把仓库历史截图或未跟踪跑分产物（如 bench-output/、assets/showcase-*、旧快照）当作当前 HEAD 的效果图。确需引用历史 scorecard 或基准图时，须标为「历史参考」，同时注明文件 mtime 与对应提交基线。
 CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codegraph_explore，MCP 未加载时直接用只读 CLI：codegraph explore / node / callers / impact / affected；无需重复探测 .codegraph，严禁子任务自行 init/sync） | 不可用（原因：...）]
 领域 MCP：[Three.js / R3F / WebGL / WebGPU / TSL 项目必填：**优先且首先**只读调用本机 `threejsresources` MCP（若为延迟/Lazy 加载，按名称唤醒 `threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`；GLSL 转 WebGPU TSL **必用** `threejs_convert_glsl_to_tsl`）并结合本地 `node_modules/three` 源码核验；在 `threejsresources` 与本地源码已回答问题时，**禁止发起冗余的外部 `web_search`**；非 Three.js 项目可省略本行]
 约束：保持只读。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。
 证据要求：每个符号、接口及依赖必须引用实际读过的 file:line 或已核实的 CodeGraph 输出。将未核实的假设标为「待证」，列出下一步取证位置。主会话只能将已核实的前提作为事实写入实施简报。
+涉及当前版本 UI / 3D 渲染实拍时，只核验主会话提供的当轮实拍与来源。禁止将历史截图或旧 scorecard 混作当前 HEAD 证据，未核验新鲜度的画面一律标为「STALE/待证」。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
 
 回报

@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { isHistoricalVisualAsset } from './score-ui-mcp-bench.mjs';
 
 const defaultSkill = fileURLToPath(new URL('../../skills/agent-teams/SKILL.md', import.meta.url));
 const round = n => Number(n.toFixed(4));
@@ -128,11 +129,17 @@ function tracker() {
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
     resultReadTaskStatusCalls: 0,
   };
+  const visualEvidence = {
+    staleVisualAssetReads: 0, staleVisualAssetPaths: [],
+    liveCaptureRuns: 0, previewCaptureWithoutBuildRuns: 0,
+  };
+  let sawPreviewBuildCheck = false;
+  let sawPreviewServer = false;
   const discipline = {
     orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
     ensureCodegraphRuns: 0, codegraphBeforeFirstDelegate: null,
     resolveModelsRuns: 0, resolveModelsBeforeFirstDelegate: null,
-    delegations, stallSignals, toolCallTotal: 0,
+    delegations, stallSignals, visualEvidence, toolCallTotal: 0,
   };
 
   function observeRow(row, time) {
@@ -206,12 +213,40 @@ function tracker() {
     }
     increment(tools, name);
     discipline.toolCallTotal++;
+    if (/^(?:read_file|read|view_image)$/i.test(name)) {
+      const params = unwrapJsonString(payload);
+      const file = unwrapJsonString(params?.Path ?? params?.path ?? params?.file_path);
+      if (isHistoricalVisualAsset(file)) {
+        visualEvidence.staleVisualAssetReads++;
+        if (!visualEvidence.staleVisualAssetPaths.includes(file)) visualEvidence.staleVisualAssetPaths.push(file);
+      }
+    }
     switch (name) {
       case 'orchestrator_capabilities': discipline.orchestratorCapabilitiesCount++; break;
-      case 'run_command': {
-        const cmd = String(unwrapJsonString(args?.CommandLine ?? args?.command) ?? '');
+      case 'run_command':
+      case 'Bash':
+      case 'exec_command':
+      case 'shell_command': {
+        const params = unwrapJsonString(payload);
+        const cmd = String(unwrapJsonString(params?.CommandLine ?? params?.command ?? params?.cmd) ?? '');
         if (/\bensure-codegraph\.(ps1|sh)\b/i.test(cmd)) discipline.ensureCodegraphRuns++;
         if (/\bresolve-models\.(ps1|sh)\b/i.test(cmd)) discipline.resolveModelsRuns++;
+        // A transcript records commands, not whether the build or timestamp check succeeded.
+        const build = cmd.search(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b|\bvite\s+build\b/i);
+        const stat = cmd.search(/(?:(?:^|[\s;&|])stat(?=[ \t])|\bstat(?:Sync)?\s*\()[^;&|)\r\n]*[\s'"`(\\/](?:dist|build)(?=[\\/]|[\s'"`;&|)\r\n]|$)/i);
+        const previewCmd = /\bvite\s+preview\b|\bpreview\s*\(|\bdist[\\/]/i.test(cmd);
+        const devCmd = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b|\bvite\s+(?:dev|serve)\b/i.test(cmd);
+        if (devCmd && !previewCmd) sawPreviewServer = false;
+        const capture = cmd.search(/playwright|chromium|puppeteer/i);
+        if (capture >= 0 && /screenshot|preview/i.test(cmd)) {
+          visualEvidence.liveCaptureRuns++;
+          const checked = sawPreviewBuildCheck || (build >= 0 && build < capture) || (stat >= 0 && stat < capture);
+          if (!checked && (previewCmd || sawPreviewServer)) {
+            visualEvidence.previewCaptureWithoutBuildRuns++;
+          }
+        }
+        sawPreviewBuildCheck ||= build >= 0 || stat >= 0;
+        if (previewCmd) sawPreviewServer = true;
         break;
       }
       case 'delegate_task': {
@@ -325,9 +360,11 @@ export async function extract(file, label = basename(file), skillPath = defaultS
 function metrics(report) {
   const { tokens, timing, discipline, skillBudget } = report;
   const { models, ...totals } = tokens;
-  const { delegations, stallSignals, topTools, ...checks } = discipline;
+  const { delegations, stallSignals, visualEvidence = {}, topTools, ...checks } = discipline;
+  const { staleVisualAssetReads, liveCaptureRuns, previewCaptureWithoutBuildRuns } = visualEvidence;
   const { path, ...budget } = skillBudget ?? {};
-  return { ...totals, ...timing, ...checks, delegations: delegations.total, ...stallSignals, ...budget };
+  return { ...totals, ...timing, ...checks, delegations: delegations.total, ...stallSignals,
+    staleVisualAssetReads, liveCaptureRuns, previewCaptureWithoutBuildRuns, ...budget };
 }
 
 const cell = value => String(value ?? '—').replaceAll('|', '\\|').replace(/[\r\n]/g, ' ');

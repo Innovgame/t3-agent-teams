@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  evaluateVisualFreshness,
   loadUiMcpBench,
   scoreUiMcp,
   compareUiMcp,
@@ -127,6 +128,114 @@ test('scoreUiMcp reproduces measured v1.1.0 baseline and v1.2.0 treatment metric
   assert.equal(cmp.delta.mcpTotalCalls, 15);
   assert.equal(cmp.delta.mcpTotalWebSearchCalls, -14);
   assert.equal(cmp.delta.mcpTotalStartupFailures, -2);
+});
+
+test('visual freshness rejects historical paths and outdated screenshots or preview builds', () => {
+  const current = {
+    screenshots: [{ path: 'tmp/round-7/page.png', mtimeMs: 300 }],
+    headSha: 'abc1234', worktreeState: 'clean', captureSource: 'preview',
+    buildVerified: true, buildMtimeMs: 200, latestSourceMtimeMs: 100,
+  };
+  const check = changes => evaluateVisualFreshness({ ...current, ...changes });
+  assert.deepEqual(check({}), { status: 'CURRENT', reasons: [], stalePaths: [] });
+  for (const captureSource of ['dev', ' DEV-server ']) {
+    assert.equal(check({ captureSource, worktreeState: 'dirty', buildVerified: false,
+      buildMtimeMs: 400 }).status, 'CURRENT');
+  }
+  for (const path of ['tmp/round-7/docs/page.png', '.tmp/assets/screenshots/page.png',
+    'app\\scratch\\docs\\page.jpg', 'live-captures/bench-output/page.webp', 'assets/icon.png']) {
+    assert.equal(check({ screenshots: [path] }).status, 'CURRENT', path);
+  }
+  for (const path of ['bench-output/pc-1280-showroom.png', 'assets/showcase-desktop-dark.jpg',
+    'assets/screenshots/desktop.png', 'app\\docs\\images\\view.JPEG', 'docs/page.webp']) {
+    const result = check({ screenshots: [...current.screenshots, { path, mtimeMs: 300 }] });
+    assert.equal(result.status, 'STALE', path);
+    assert.deepEqual(result.stalePaths, [path]);
+    assert.ok(result.reasons.length);
+  }
+  const early = { path: 'tmp/round-7/early.png', mtimeMs: 99 };
+  const outdated = check({ screenshots: [early] });
+  assert.equal(outdated.status, 'STALE');
+  assert.deepEqual(outdated.stalePaths, [early.path]);
+  assert.equal(check({ headSha: '', screenshots: ['docs/old.png'] }).status, 'STALE');
+  for (const changes of [{ screenshots: undefined }, { screenshots: [] }, { screenshots: [{}] },
+    { headSha: undefined }, { worktreeState: 'unknown' }, { captureSource: '' },
+    { captureSource: '   ' }, { captureSource: 'unknown' }, { captureSource: 1 }]) {
+    const result = check(changes);
+    assert.equal(result.status, 'UNVERIFIED');
+    assert.ok(result.reasons.length);
+    assert.deepEqual(result.stalePaths, []);
+  }
+});
+
+test('static previews require a verified or current build before the screenshot', () => {
+  const shot = { path: 'tmp/round-7/page.png', mtimeMs: 200 };
+  for (const captureSource of ['preview', 'dist', 'vite preview', ' Preview ']) {
+    const check = changes => evaluateVisualFreshness({
+      screenshots: [shot], headSha: 'abc1234', worktreeState: 'clean', captureSource,
+      latestSourceMtimeMs: 100, ...changes,
+    });
+    for (const changes of [{}, { buildMtimeMs: 150, latestSourceMtimeMs: undefined },
+      { buildVerified: 'true', buildMtimeMs: NaN }]) {
+      assert.deepEqual(check(changes), {
+        status: 'UNVERIFIED', reasons: ['Missing preview build verification'], stalePaths: [],
+      }, captureSource);
+    }
+    assert.equal(check({ buildVerified: true }).status, 'CURRENT');
+    assert.equal(check({ buildMtimeMs: 100 }).status, 'CURRENT');
+    assert.equal(check({ buildMtimeMs: 200 }).status, 'CURRENT');
+    assert.deepEqual(check({ buildVerified: false }), {
+      status: 'STALE', reasons: ['Preview build not verified'], stalePaths: [],
+    });
+    assert.deepEqual(check({ buildVerified: true, buildMtimeMs: 99 }), {
+      status: 'STALE', reasons: ['Preview build predates source'], stalePaths: [],
+    });
+    assert.deepEqual(check({ buildVerified: true, buildMtimeMs: 201 }), {
+      status: 'STALE', reasons: [`Screenshot predates build: ${shot.path}`], stalePaths: [shot.path],
+    });
+  }
+});
+
+test('optional visual evidence adds only a case diagnostic to existing predictions', () => {
+  const bench = loadUiMcpBench(BENCH_DIR);
+  const id = 'U01-3d-configurator-flawed-hud';
+  for (const file of [BASELINE_PRED, TREATMENT_PRED]) {
+    const prediction = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const original = scoreUiMcp(bench, prediction);
+    assert.ok(!Object.hasOwn(original.cases[id], 'visualEvidence'));
+    prediction.cases[id].visualEvidence = { screenshots: ['bench-output/old.png'] };
+    const scored = scoreUiMcp(bench, prediction);
+    assert.equal(scored.cases[id].visualEvidence.status, 'STALE');
+    assert.deepEqual(scored.cases[id].visualEvidence.stalePaths, ['bench-output/old.png']);
+    delete scored.cases[id].visualEvidence;
+    assert.deepEqual(scored, original);
+  }
+});
+
+test('visual evidence gates cover research, current UI/3D evaluation and A2 within skill budget', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
+  const skill = read('SKILL.md');
+  const lines = skill.replace(/\r?\n$/, '').split(/\r?\n/);
+  assert.ok(lines.length <= 70);
+  assert.match(lines[46], /传给实施者。凡评估/);
+  assert.match(skill, /代码与画面证据.*当前版本 UI \/ 3D.*bench-output\/.*assets\/.*当前工作树.*dev server.*当轮独立临时目录.*HEAD SHA.*工作树状态/);
+  assert.match(lines[67], /阶段 B.*实读.*HEAD SHA.*构建\/采集来源.*无法读图、缺来源或来源陈旧（`STALE`）.*拒收.*未完成.*禁源码推断/);
+
+  const research = read('references/task-templates.md').split('## 1. 只读调研')[1].split('## 2.')[0];
+  assert.match(research, /可读范围：.*\r?\n明确排除：.*bench-output\/.*assets\/showcase-.*历史参考.*mtime.*提交基线/);
+  assert.match(research, /历史截图.*旧 scorecard.*当前 HEAD.*STALE\/待证/);
+
+  const playbook = read('references/ui-playbook.md');
+  const gate = playbook.split('视觉证据新鲜度门禁')[1].split('严禁源码臆断')[0];
+  for (const term of ['主会话评估', '调研对比', '阶段 B 验收', 'CURRENT / STALE',
+    'git rev-parse --short HEAD', 'git status --short', 'vite preview', 'mtime', '最新 commit',
+    '受影响源码', 'dev server', '当轮独立临时目录', 'Read', '构建/服务来源', '采集时间',
+    '反合理化拦截表', 'bench-output/', 'assets/', 'git log', '独立核验', '构建时间戳']) {
+    assert.ok(gate.includes(term), `Missing visual gate: ${term}`);
+  }
+  const review = playbook.split('### 模板 A2')[1].split('```markdown')[1].split('```')[0];
+  assert.match(review, /画面来源与新鲜度.*HEAD SHA.*clean\/dirty.*dev server.*采集时间.*当轮独立临时目录/);
+  assert.match(review, /缺少来源.*早于待审版本.*STALE.*拒收.*视觉审查未完成（画面证据陈旧或来源不明）/);
 });
 
 test('scoreUiMcp flags deprecated Three.js symbols and rejects unknown case IDs', () => {

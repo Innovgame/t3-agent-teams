@@ -215,6 +215,87 @@ test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers no
   assert.equal(d.topTools.mcp_unrelated_task_status, 1);
 });
 
+test('issue #5: transcript distinguishes historical reads and unchecked previews from fresh captures', t => {
+  const file = fixture(t);
+  const transcript = (name, calls) => file(name, calls.map(call => JSON.stringify({
+    type: 'PLANNER_RESPONSE', tool_calls: [call],
+  })).join('\n'));
+  const benchImage = 'bench-output/pc-1280-showroom.png';
+  const showcase = 'assets/showcase-desktop-dark.png';
+  const capture = { name: 'run_command', args: {
+    command: 'vite preview & playwright screenshot http://localhost:4173 tmp/round-7/page.png',
+  } };
+  const stale = transcript('old.jsonl', [
+    { name: 'read_file', args: { Path: benchImage } },
+    { name: 'Read', args: { file_path: showcase } },
+    { name: 'READ_FILE', args: { path: benchImage } },
+    { name: 'Read', args: { path: 'bench-output/scorecard.json' } },
+    { name: 'Read', args: { path: 'assets/icon.png' } },
+    capture,
+  ]);
+  const fresh = transcript('new.jsonl', [
+    { name: 'run_command', args: { CommandLine: 'npm run build' } },
+    capture,
+    { name: 'Read', args: { path: 'tmp/round-7/page.png' } },
+  ]);
+  const a = extract(stale, '--json'), b = extract(fresh, '--json');
+  assert.deepEqual(JSON.parse(a).discipline.visualEvidence, {
+    staleVisualAssetReads: 3, staleVisualAssetPaths: [benchImage, showcase],
+    liveCaptureRuns: 1, previewCaptureWithoutBuildRuns: 1,
+  });
+  assert.deepEqual(JSON.parse(b).discipline.visualEvidence, {
+    staleVisualAssetReads: 0, staleVisualAssetPaths: [], liveCaptureRuns: 1, previewCaptureWithoutBuildRuns: 0,
+  });
+  const md = extract('--compare', file('old.json', a), file('new.json', b));
+  assert.match(md, /staleVisualAssetReads \| 3 \| 0 \| -3/);
+  assert.match(md, /liveCaptureRuns \| 1 \| 1 \| 0/);
+  assert.match(md, /previewCaptureWithoutBuildRuns \| 1 \| 0 \| -1/);
+  assert.doesNotMatch(md, /staleVisualAssetPaths|\[object Object\]/);
+});
+
+test('preview safeguards are scoped to each transcript and respect command order', t => {
+  const file = fixture(t);
+  const capture = 'chromium --screenshot dist/index.html';
+  const preview = 'vite preview & playwright screenshot http://localhost:4173 tmp/page.png';
+  for (const [commands, runs, unchecked] of [
+    [['pnpm dev', preview, capture], 2, 2],
+    [['git diff --stat dist/', 'stat README.md', capture], 1, 1],
+    [[`stat README.md && ${capture}`], 1, 1],
+    [[`stat src/build.ts && ${capture}`], 1, 1],
+    [['vite preview --port 4173', 'playwright screenshot http://localhost:4173 tmp/page.png'], 1, 1],
+    [['pnpm dev', 'playwright screenshot http://localhost:5173 tmp/page.png'], 1, 0],
+    [[`${capture} && vite build`, 'puppeteer preview()'], 2, 1],
+    [[`${capture} && stat dist/index.html`, preview], 2, 1],
+    [['stat dist/index.html', capture], 1, 0],
+    [[`stat build/index.html && ${capture}`], 1, 0],
+    [["fs.statSync('dist/index.html')", preview], 1, 0],
+    [['vite build && playwright screenshot dist/index.html'], 1, 0],
+  ]) {
+    const rows = commands.map(command => JSON.stringify({ type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'run_command', args: { command } }] }));
+    const report = JSON.parse(extract(file('preview.jsonl', rows.join('\n')), '--json'));
+    assert.equal(report.discipline.visualEvidence.liveCaptureRuns, runs, commands.join('\n'));
+    assert.equal(report.discipline.visualEvidence.previewCaptureWithoutBuildRuns, unchecked, commands.join('\n'));
+  }
+});
+
+test('visual evidence tracks image reads and shell commands across backends', t => {
+  const file = fixture(t);
+  const path = 'assets/screenshots/desktop.png';
+  const tool_calls = [
+    { name: 'view_image', args: { path } },
+    { name: 'view_image', args: { path: 'tmp/round-7/docs/page.png' } },
+    { name: 'Bash', args: { command: 'chromium --screenshot dist/index.html' } },
+    { name: 'exec_command', args: { cmd: 'pnpm run build' } },
+    { name: 'shell_command', args: { command: 'playwright screenshot dist/index.html' } },
+  ];
+  const report = JSON.parse(extract(file('tools.jsonl', JSON.stringify({ tool_calls })), '--json'));
+  assert.deepEqual(report.discipline.visualEvidence, {
+    staleVisualAssetReads: 1, staleVisualAssetPaths: [path],
+    liveCaptureRuns: 2, previewCaptureWithoutBuildRuns: 1,
+  });
+});
+
 test('delegations without clientRequestId pair via returned taskId or fallback wakeup title', t => {
   const file = fixture(t);
   const tidA = 'node:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Auuid-logic-1';
