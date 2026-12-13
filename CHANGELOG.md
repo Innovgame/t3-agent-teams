@@ -12,7 +12,12 @@
 
 ### Changed
 
+- **阶段 B 视觉审查覆盖重要 3D 渲染/光追成片验收，并细化模型分工。** 在 `SKILL.md`（保持 70 行）与 `ui-playbook.md` 中明确重要 3D 场景/光追成片的打光、材质质感与多机位构图同样纳入阶段 B `visual_reviewer` 验收（纯 3D 打光/材质验收可直接使用 `codex` / `gpt-6.3-astra` High，无需额外消耗 Claude；网页/HUD 高审美定稿仍推荐三家族错开），且超过 3 行的调光/材质改动应整理清单交由 `builder` 实施，避免主会话大段直改代码。
 - **升级 GitHub Actions 官方动作至 Node 24 原生版本。** `.github/workflows/ci.yml` 的 Windows 与 Linux 矩阵统一由 `actions/checkout@v4` / `actions/setup-node@v4` 升至 `@v7`，消除 GitHub Actions Node 20 运行时废弃告警。
+
+### Fixed
+
+- **遥测解析器支持缺省 `clientRequestId` 时的 `taskId` 与标题兜底配对。** `evals/scripts/extract-transcript-metrics.mjs` 现可在父线程调用 `delegate_task` 未传 `clientRequestId` 时，自动从工具输出 JSON 绑定服务端生成的 `taskId`（日志截断时回退按唤醒标题配对），准确统计全部委派的完成状态与 `wallSec` 耗时，并补充单元测试。
 
 ## [1.2.0] - 2026-12-13
 

@@ -215,6 +215,57 @@ test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers no
   assert.equal(d.topTools.mcp_unrelated_task_status, 1);
 });
 
+test('delegations without clientRequestId pair via returned taskId or fallback wakeup title', t => {
+  const file = fixture(t);
+  const tidA = 'node:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Auuid-logic-1';
+  const tidB = 'node:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Auuid-global-2';
+  const tidC = 'node:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Auuid-title-3';
+  const rows = [
+    { type: 'PLANNER_RESPONSE', created_at: '2026-12-13T03:00:00Z', model: 'lead',
+      input_tokens: 10, cache_read_tokens: 0, output_tokens: 5, tool_calls: [
+        { name: 'mcp_t3-code_delegate_task', args: {
+          title: 'Dual-blind logic (A+B)', role: 'review', target: { model: 'gpt-6.3-astra' },
+        } },
+        { name: 'mcp_t3-code_delegate_task', args: {
+          title: 'Dual-blind global (A+B)', role: 'review', target: { model: 'gemini-4-neon' },
+        } },
+      ] },
+    { type: 'GENERIC', created_at: '2026-12-13T03:00:01Z', content: JSON.stringify({
+      taskId: tidB, childThreadId: 'c2', link: '[Dual-blind global (A+B)](t3-thread://v2/x)', model: 'gemini-4-neon',
+    }) },
+    { type: 'GENERIC', created_at: '2026-12-13T03:00:01Z', content: JSON.stringify({
+      taskId: tidA, childThreadId: 'c1', link: '[Dual-blind logic (A+B)](t3-thread://v2/y)', model: 'gpt-6.3-astra',
+    }) },
+    { type: 'USER_INPUT', created_at: '2026-12-13T03:00:40Z', content:
+      'Delegated task ' + tidA + ' (Dual-blind logic (A+B)) in child thread c1 [completed]' },
+    { type: 'USER_INPUT', created_at: '2026-12-13T03:01:00Z', content:
+      'Delegated task ' + tidB + ' (Dual-blind global (A+B)) in child thread c2 [failed]' },
+    { type: 'PLANNER_RESPONSE', created_at: '2026-12-13T03:02:00Z', model: 'lead',
+      input_tokens: 10, cache_read_tokens: 0, output_tokens: 5, tool_calls: [
+        { name: 'mcp_t3-code_delegate_task', args: {
+          title: 'Title-only fallback fix', role: 'implementation', target: { model: 'gpt-6.3-astra' },
+        } },
+      ] },
+    { type: 'USER_INPUT', created_at: '2026-12-13T03:02:15Z', content:
+      'Delegated task ' + tidC + ' (Title-only fallback fix) in child thread c3 [completed]' },
+  ];
+  const input = file('no-client-id.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+  const { runs, timingSummary } = JSON.parse(extract(input, '--json')).discipline.delegations;
+  assert.deepEqual(runs.map(r => [r.clientRequestId, r.model, r.status, r.wallSec]), [
+    [null, 'gpt-6.3-astra', 'completed', 40],
+    [null, 'gemini-4-neon', 'failed', 60],
+    [null, 'gpt-6.3-astra', 'completed', 15],
+  ]);
+  assert.deepEqual(timingSummary, {
+    pairedCount: 3, completedCount: 2, failedCount: 1, cancelledCount: 0,
+    medianWallSec: 40, maxWallSec: 60,
+  });
+  const md = extract(input);
+  assert.ok(md.includes('| uuid-logic-1 | review | gpt-6.3-astra | completed | 40 |'));
+  assert.ok(md.includes('| uuid-global-2 | review | gemini-4-neon | failed | 60 |'));
+  assert.ok(md.includes('| uuid-title-3 | implementation | gpt-6.3-astra | completed | 15 |'));
+});
+
 test('empty and late checks, append-only LF JSONL and Markdown B minus A', t => {
   const file = fixture(t);
   const out = file('reports.jsonl');

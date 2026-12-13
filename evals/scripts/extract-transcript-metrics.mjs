@@ -47,6 +47,24 @@ export function delegateFields(raw) {
   return fields;
 }
 
+function delegateTitle(raw) {
+  const args = unwrapJsonString(raw);
+  if (typeof args !== 'string') {
+    const t = unwrapJsonString(args?.title);
+    return typeof t === 'string' && t ? t : null;
+  }
+  const match = /(?:^|[{,])\s*"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(compactArgs(args));
+  if (!match) return null;
+  const t = unwrapJsonString('"' + match[1] + '"');
+  return typeof t === 'string' && t ? t : null;
+}
+
+function taskIdSuffix(taskId) {
+  return typeof taskId === 'string'
+    ? (/delegate-task(?:%3A|:)([A-Za-z0-9._-]+)/i.exec(taskId)?.[1] ?? null)
+    : null;
+}
+
 function timestamp(value) {
   if (typeof value !== 'string') return NaN;
   const parts = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d?):(\d\d):(\d\d)$/.exec(value);
@@ -99,6 +117,7 @@ function timingSummary(runs) {
 function tracker() {
   const tools = Object.create(null);
   const pendingRuns = new Map();
+  const unboundRuns = [];
   const pendingResultReads = new Map();
   const delegations = {
     total: 0, byRole: Object.create(null), byIsolation: Object.create(null), byModel: Object.create(null),
@@ -118,11 +137,39 @@ function tracker() {
 
   function observeRow(row, time) {
     if (typeof row.content !== 'string') return;
-    const wake = /Delegated task\s+(\S+)\s+\(.*?\)\s+in child thread\s+\S+\s+\[(completed|failed|cancelled)\]/g;
-    for (const [, taskId, status] of row.content.matchAll(wake)) {
-      const id = /delegate-task(?:%3A|:)([A-Za-z0-9._-]+)/i.exec(taskId)?.[1];
-      const run = pendingRuns.get(id)?.shift();
+    // Bind server-generated taskId from delegate_task tool output when clientRequestId was omitted.
+    if (unboundRuns.length && row.content.includes('"taskId"') && row.content.includes('"childThreadId"')) {
+      const taskIdMatch = /"taskId"\s*:\s*"([^"]+)"/.exec(row.content);
+      const id = taskIdSuffix(taskIdMatch?.[1]);
+      if (id && !pendingRuns.has(id)) {
+        const model = /"model"\s*:\s*"([^"]+)"/.exec(row.content)?.[1] ?? null;
+        const rawLinkTitle = /"link"\s*:\s*"\[((?:[^\]\\]|\\.)*)\]\(/.exec(row.content)?.[1];
+        const linkTitle = rawLinkTitle
+          ? rawLinkTitle.replace(/\\([[\]\\"])/g, '$1').replace(/\\\\/g, '\\')
+          : null;
+        let idx = linkTitle ? unboundRuns.findIndex(u => u.title === linkTitle) : -1;
+        if (idx < 0 && model) idx = unboundRuns.findIndex(u => u.run.model === model);
+        if (idx < 0) idx = 0;
+        const [bound] = unboundRuns.splice(idx, 1);
+        if (bound) {
+          bound.run.taskId = taskIdMatch[1];
+          pendingRuns.set(id, [bound.run]);
+        }
+      }
+    }
+    const wake = /Delegated task\s+(\S+)\s+\((.*?)\)\s+in child thread\s+\S+\s+\[(completed|failed|cancelled)\]/g;
+    for (const [, taskId, wakeTitle, status] of row.content.matchAll(wake)) {
+      const id = taskIdSuffix(taskId);
+      let run = id ? pendingRuns.get(id)?.shift() : undefined;
+      if (!run && wakeTitle && unboundRuns.length) {
+        const idx = unboundRuns.findIndex(u => u.title === wakeTitle && u.run.status === 'pending');
+        if (idx >= 0) {
+          run = unboundRuns.splice(idx, 1)[0].run;
+          run.taskId = taskId;
+        }
+      }
       if (!run) continue;
+      if (!run.taskId) run.taskId = taskId;
       run.status = status;
       if (Number.isFinite(run.startedAt) && Number.isFinite(time)) {
         run.wallSec = round(Math.max(0, time - run.startedAt) / 1000);
@@ -174,6 +221,7 @@ function tracker() {
           discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
         }
         const { clientRequestId, role, isolation, model } = delegateFields(payload);
+        const title = delegateTitle(payload);
         const run = {
           clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
           isolation: isolation ?? 'shared', model: model ?? 'unknown',
@@ -183,6 +231,8 @@ function tracker() {
         if (clientRequestId) {
           if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
           pendingRuns.get(clientRequestId).push(run);
+        } else {
+          unboundRuns.push({ run, title });
         }
         delegations.total++;
         increment(delegations.byRole, run.role);
@@ -307,8 +357,9 @@ function markdown(a, b) {
     if (run.skillBudget) rows.push('- skill · ' + cell(run.skillBudget.path));
     if (delegations.runs?.length) {
       rows.push('', '| clientRequestId | role | model | status | wallSec |', '|---|---|---|---|---:|');
-      for (const { clientRequestId, role, model, status, wallSec } of delegations.runs) {
-        rows.push('| ' + [clientRequestId, role, model, status, wallSec].map(cell).join(' | ') + ' |');
+      for (const { clientRequestId, taskId, role, model, status, wallSec } of delegations.runs) {
+        const displayId = clientRequestId ?? taskIdSuffix(taskId);
+        rows.push('| ' + [displayId, role, model, status, wallSec].map(cell).join(' | ') + ' |');
       }
     }
   }
