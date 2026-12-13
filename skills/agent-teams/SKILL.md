@@ -31,10 +31,10 @@ description: >-
 - 用 T3 Code 的 `delegate_task` 委派，禁止使用 Antigravity 的 `invoke_subagent` 或 `swarm`。每次审查、复查或定向修复都新建一次 `delegate_task`，禁止用 `t3_thread_send` 续接旧工作线程。
 - **异步唤醒与卡死诊断（不主动轮询）。** 使用异步委派并按工具返回唤醒继续，禁止轮询 `task_status` 或用 `sleep`、定时器监控；并行盲审时先发出两个独立任务再按唤醒收集结果。仅在用户提示卡住或明显超时时，主会话用单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断：仍在推进则如实回报并继续等；确认停滞在 `Provider retry`、反复调用工具无进展或任务发散时，立即用 `task_cancel` 结束旧任务（禁用 `t3_thread_interrupt` 和 `t3_thread_send`），按[剪枝重启 SOP](./references/task-templates.md#卡死诊断与剪枝重启-sop)压缩失败原因、收紧范围并重跑。
 - **子任务防挂起与自熔断。** 在每份简报中要求命令非交互且有退出边界（如 `git --no-pager`，禁止无超时的阻塞式 watch/dev server）。同一命令或同类门禁连续失败 **2 次**，或陷入 A-B 来回修改时，立即停手并回报已尝试方案、精确报错、根因假设及需主会话决策项。
-- 设置 `delegate_task` 的 `role`。`builder` → `implementation`，`researcher` → `research`，`logic_reviewer` / `global_reviewer` → `review`，`designer` / `visual_reviewer` → `design`。审查、调研和设计任务保持只读。
-- 子 Agent 不继承父会话对话。`task` 必须自包含，按角色提供所需证据或精确引用。审查者、调研者和 UI 顾问的任务明确要求只读。委派时按阶段选用 [任务与审查模板](./references/task-templates.md)。
+- 设置 `delegate_task` 的 `role`。`builder` → `implementation`，`researcher` → `research`，`logic_reviewer` / `global_reviewer` → `review`，`designer` / `visual_reviewer` → `design`。调研、审查与常规设计规范保持只读；仅 Golden Page / 核心视觉原型模式允许 `designer` 在限定原型路径写入样板与 Token CSS。
+- 子 Agent 不继承父会话对话。`task` 必须自包含，按角色提供所需证据或精确引用。审查者、调研者和只读设计规范任务明确要求只读。涉及 Three.js / React Three Fiber / WebGL / WebGPU / TSL 项目时，在简报中显式点名调用已安装的 `threejsresources` MCP（含 Lazy 延迟加载工具：`threejs_search_guides`、`threejs_get_guide`、`threejs_get_code_snippet`、`threejs_convert_glsl_to_tsl`），按当前版本查证，禁凭旧记忆写 API 或 TSL。委派时按阶段选用 [任务与审查模板](./references/task-templates.md) 或 [UI 编排手册](./references/ui-playbook.md)。
 - 任何读取未提交工作树改动的只读审查者、调研者或 UI 顾问都必须用 `isolation: "shared"`。主会话在读取期间保持工作树不变。`worktree` 从提交基线创建，无法读取这些未提交改动。
-- 静态代码审查仅核查简报指定的本地证据，忽略本地全局或第三方的 `code-review` 等外部审查技能。批量执行只读命令，按预算收口。禁止不必要的网页搜索、外部 PR 查询和重型 shell 实验。
+- 静态代码审查仅核查简报指定的本地证据，忽略本地全局或第三方的 `code-review` 等外部审查技能。批量执行只读命令，按预算收口。禁止不必要的网页搜索、外部 PR 查询和重型 shell 实验（核验 Three.js / WebGPU / TSL API 时允许只读调用本机 `threejsresources` MCP）。
 
 ## 五项上下文防衰减机制
 
@@ -63,8 +63,8 @@ description: >-
 
 ## UI 定调与交付
 
-- **UI 任务分流。** 主会话直接定调局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面，定调后用 `builder` 实施，疑难用 `modes.hard_coding`（Codex 顶层可直接单线实施）。
-  **阶段 A · 实施前设计规范。** 从零建站、Golden Page 定调、新视觉方向、需重型 UI 技能或重大改版，按手册用 `designer` 委派全新只读 `role: "design"`、`isolation: "shared"` 任务。多页设计系统或深度改版用 `modes.deep`，其余用默认档位。`design-taste-frontend` 和 `ui-ux-pro-max` 仅由 `designer` 按需加载。
-  **阶段 B · 实施后可选视觉审美审查。** 实施完成且门禁通过后，有可读截图路径或明确授权的浏览器画面时，按需新建独立只读 `visual_reviewer` 任务（`role: "design"`、`isolation: "shared"`，默认档位，多页设计系统或深度改版用 `modes.deep`）。核对实际定调方（`designer` 或内联定调主会话）与实际审查目标（含兜底）的模型家族。目标不可用、无法读图或与实际定调方同模型家族时，主会话按序核对可读图且跨家族的 `trustedFallbacks`，用尽仍无合格目标时报告覆盖缺口并请用户授权替代。共享工作树保持无写入。审查须实际读取对应版本的画面，无法读图时立即回报未完成，严禁以源码推断判定视觉通过。仅聊天粘贴的截图由主会话直接核对。视觉发现沿用 `P0/P1/P2`，与机制 5 共用最多一轮自动修复与一轮增量复审。
-- **Golden Page First。** 多页任务先串行实施并验收一个样板页和主题 Token。第 5 步各子页沿用定稿的 Golden Page 和仓库 Token，直接进入实施与验收。`design` 定调只在第 2 步运行一次。
-- **UI 验收。** 检查桌面与手机布局、长文案溢出、真实交互态和 `prefers-reduced-motion`。详见 [UI 编排手册](./references/ui-playbook.md)。
+- **UI 任务分流。** 主会话直接处理局部样式、交互态补齐及沿用锁定 Token 或已定稿 Golden Page 的页面，定调后用 `builder` 实施，疑难用 `modes.hard_coding`（Codex 顶层可直接单线实施）。
+  **阶段 A · 设计规范或视觉原型。** 新视觉方向、重型 UI 技能或重大改版派 `designer`（`role: "design"`、`isolation: "shared"`；多页系统/深度改版用 `modes.deep`），仅 `designer` 按需加载 `design-taste-frontend` / `ui-ux-pro-max`。常规改版只读输出含风格锚点、每屏视觉主体、量化排版与反 AI 模板禁令的规范；**从零建站、Golden Page 或核心视觉页优先用视觉原型模式**，允许 `designer` 在限定样板路径直接产出可渲染视觉原型与 Token CSS（可跑素材与浏览器检查），经 `1440px`/`390px` 截图定稿后再交 `builder` 工程化与接入业务。
+  **阶段 B · 视觉审美审查与独立精修。** 从零建站、Golden Page 或重大改版在实施且门禁通过后**默认执行**独立只读 `visual_reviewer`（`role: "design"`、`isolation: "shared"`，多页系统/深度改版用 `modes.deep`），常规改版按需执行。审查须实读对应版本真实画面（至少桌面 `1440px` 与手机 `390px`），无法读图时立即回报未完成，禁源码推断。核对实际定调方与审查目标（含兜底）跨模型家族，优先三家族错开（如定调 Gemini、实施 Codex、审图 Claude）；目标不可用、无法读图或同家族时按序核对 `trustedFallbacks`，用尽则报告缺口请用户授权；若审图与 `builder` 同家族，主会话收口前须对照定稿图复核质感还原度。明显 AI 模板感、层级失衡或偏离定稿原型质感可判 `P1`；视觉问题享有**独立 1 轮视觉精修与复截复核**，不挤占代码审查修复额度。
+- **Golden Page First。** 多页任务先串行定稿视觉原型、工程落地并验收样板页与 Token；扩展页沿用冻结的 Golden Page、Token CSS 与规范，直接进入实施验收，不再重跑 `designer`。
+- **UI 验收。** 检查原型还原度、首屏视觉锚点、双端布局、长文案溢出、真实交互态与 `prefers-reduced-motion`。详见 [UI 编排手册](./references/ui-playbook.md)。

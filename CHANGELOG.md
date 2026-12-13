@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **UI 审美视觉原型优先（Prototype-First Golden Page）与场景化技能路由（#4）。** 阶段 A 拆分为 `模板 A-Proto`（从零建站、Golden Page 与核心视觉页允许 `designer` 在限定原型路径直接落地可渲染视觉原型与真实 Token CSS，经 `1440px`/`390px` 截图定稿后交 `builder` 工程化）与 `模板 A1`（常规改版只读规范）。明确按产品类型路由 UI 技能（品牌官网/营销页优先 `design-taste-frontend`，3D 展厅 HUD/配置器/仪表盘/精密控制台优先 `ui-ux-pro-max` + `design-system`），并在模板中前置风格锚点、每屏视觉主体、量化排版、精密控件交互与 Anti-Slop 禁令。
+- **领域只读 MCP（Three.js / WebGPU / TSL）全链路透传护栏（#4）。** 在 `SKILL.md`（保持 70 行）、`task-templates.md` 与 `ui-playbook.md` 中新增 `领域 MCP` 必填透传项，要求 Three.js / R3F / WebGL / WebGPU / TSL 任务优先调用本机 `threejsresources` MCP（`threejs_search_guides` / `threejs_get_guide` / `threejs_get_code_snippet` / `threejs_convert_glsl_to_tsl`），减少冗余 `web_search` 盲探，并在静态审查模板中明确其只读核验白名单。
+
+### Changed
+
+- **强化阶段 B 视觉审美审查与独立视觉精修轮次（#4）。** 从零建站、Golden Page 与重大改版默认执行阶段 B 双端（`1440px` / `390px`）截图审查；明显 AI 模板感、胶囊套胶囊/多高亮竞争焦点、参数滑杆缺乏精密控制或原型质感显著脱节可直接判 `P1`；为视觉发现设立独立 1 轮视觉精修（Polish）+ 复截复核预算，不挤占代码审查修复轮次；推荐通过 `~/.t3/agent-teams.json` 配成三家族错开（定调 Gemini / 实施 Codex / 审图第三家族如 Claude），审图与 `builder` 同家族时由主会话对照定稿图复核质感还原度。
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

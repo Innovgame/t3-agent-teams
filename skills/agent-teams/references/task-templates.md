@@ -11,6 +11,7 @@
 在全新上下文中调研这项需求或已观察到的故障，厘清实现方案与接口边界。[一句话目标或实际症状]
 可读范围：[相关目录、文件、日志片段与可用的只读复现命令]
 CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codegraph_explore，MCP 未加载时直接用只读 CLI：codegraph explore / node / callers / impact / affected；无需重复探测 .codegraph，严禁子任务自行 init/sync） | 不可用（原因：...）]
+领域 MCP：[Three.js / R3F / WebGL / WebGPU / TSL 项目必填：**优先且首先**只读调用本机 `threejsresources` MCP（若为延迟/Lazy 加载，按名称唤醒 `threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`；GLSL 转 WebGPU TSL **必用** `threejs_convert_glsl_to_tsl`）并结合本地 `node_modules/three` 源码核验；在 `threejsresources` 与本地源码已回答问题时，**禁止发起冗余的外部 `web_search`**；非 Three.js 项目可省略本行]
 约束：保持只读。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。
 证据要求：每个符号、接口及依赖必须引用实际读过的 file:line 或已核实的 CodeGraph 输出。将未核实的假设标为「待证」，列出下一步取证位置。主会话只能将已核实的前提作为事实写入实施简报。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
@@ -32,7 +33,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codeg
 ```text
 任务
 严格按本简报在全新上下文中对下方【实施前方案草案】做一次独立只读对抗审查，保持文件及仓库状态不变。忽略本地全局或第三方的外部审查技能，不派生子任务。
-静态方案审查禁止网页搜索、外部 PR 查询、重型 shell 实验及任何写入命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+静态方案审查禁止网页搜索、外部 PR 查询、重型 shell 实验及任何写入命令（核验 Three.js / R3F / WebGPU / TSL API 或版本变更时，允许只读调用本机 `threejsresources` MCP 的 `threejs_search_guides` / `threejs_get_guide` / `threejs_convert_glsl_to_tsl`）。所有命令须非交互且有退出边界（如 `git --no-pager`）。
 目标与方案草案：[需求目标、接口契约、数据/状态流、拟修改文件与切片划分、验收与门禁命令]
 已核实证据：[调研阶段或主会话已读过的关键 file:line；CodeGraph 就绪时按需附核心符号的 codegraph callers / impact 摘要]
 核心核验文件：[仅列与方案强相关的核心源码、测试或配置文件]
@@ -63,6 +64,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先用 co
 验收：[可观察行为和边界条件]
 工作基线：[当前提交或明确的依赖结果]
 CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explore 或只读 CLI 定位调用方，无需探测 .codegraph，不自行 init/sync）」或「不可用（原因：...）」；`worktree` 隔离目录不含主仓未跟踪索引，填「不可用（worktree 隔离基线，依赖下方已核实前提）」]
+领域 MCP：[Three.js / R3F / WebGL / WebGPU / TSL 项目必填：遇 API 用法、版本迁移、Shader/TSL 编写或报错排障时，**优先且首先**唤醒本机 `threejsresources` MCP（`threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`；GLSL 转 TSL **必用** `threejs_convert_glsl_to_tsl`）并对照本地 `node_modules/three`，避免凭过期记忆硬写或发起冗余 `web_search`；非 Three.js 项目可省略本行]
 可读文件：[精确路径]
 已核实前提与接口引用：[每条关键接口、符号或依赖附 file:line 或已核实的 CodeGraph 输出；未核实的待证项留在主会话，不写入本简报]
 可修改文件：[精确路径，与其他并行实施者互不重叠]
@@ -86,7 +88,7 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 ```text
 任务
 严格按本简报在全新上下文中完成一次独立只读审查，保持文件及仓库状态不变。忽略本地全局或第三方的 `code-review` 等外部审查技能，不派生子任务。
-静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令（涉及 Three.js / R3F / WebGPU / TSL API 正确性或弃用核验时，允许只读调用本机 `threejsresources` MCP，计入调用预算）。所有命令须非交互且有退出边界（如 `git --no-pager`）。
 输入：规格和验收标准、按核心路径生成的固定原始 git diff（可附核心符号的 codegraph callers/impact 摘要）。
 核心待审文件：[仅列源码、测试、配置等核心改动文件]
 明确排除：[生成文档、大体积快照或样本 JSON、锁文件、node_modules 及无关契约文件。仅在验收标准明确要求核查时读取]
@@ -106,7 +108,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 ```text
 任务
 严格按本简报在全新上下文中完成一次独立只读审查，保持文件及仓库状态不变。忽略本地全局或第三方的 `code-review` 等外部审查技能，不派生子任务。
-静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令。所有命令须非交互且有退出边界（如 `git --no-pager`）。
+静态审查禁止不必要的网页搜索、外部 PR 查询、重型 shell 实验及任何会写入文件的命令（涉及 Three.js / R3F / WebGPU / TSL API 正确性或弃用核验时，允许只读调用本机 `threejsresources` MCP，计入调用预算）。所有命令须非交互且有退出边界（如 `git --no-pager`）。
 输入：规格和验收标准、按核心路径生成的固定原始 git diff（可附核心符号的 codegraph callers/impact 摘要）。
 核心待审文件：[仅列源码、测试、配置等核心改动文件]
 明确排除：[生成文档、大体积快照或样本 JSON、锁文件、node_modules 及无关契约文件。仅在验收标准明确要求核查时读取]

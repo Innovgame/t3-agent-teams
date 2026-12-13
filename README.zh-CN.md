@@ -86,11 +86,11 @@ bash ./t3-agent-teams/scripts/install.sh
 | **只读调研与方案思考者** | `antigravity` | `gemini-4-neon` · `high` / `xhigh` | 配合 CodeGraph 梳理陌生大仓（`high`），或在需求未明、复杂架构权衡与跨模块深层根因时厘清方案与接口边界（`xhigh`）。 |
 | **深度逻辑与方案审查者** | `codex` | `gpt-6.3-astra` · 方案前置审默认 `high`（核心并发/安全/大型重构升 `xhigh`）；代码审查默认 `xhigh`（仅 L 级高风险核心并发/安全最高升 `max`） | 全新只读短上下文：写码前对复杂方案做对抗挑刺（核伪前提、边界、竞态、遗漏调用方与过度设计）；写码后查逻辑缺陷、边界条件、并发/状态竞态、安全、性能与测试缺口。 |
 | **跨模型家族全局审查者** | `antigravity` | `gemini-4-neon` · `high`（深度 `xhigh`） | 全新只读上下文，查规格遗漏或偏离、跨模块隐式契约、架构一致性、过度设计与 UI/文档同步。 |
-| **UI 定调设计师** | `antigravity` | `gemini-4-neon` · `high`（深度 `xhigh`） | 实施前确定视觉方向并锁定锚定仓库的设计规范。 |
-| **视觉审美审查者** | `codex` | `gpt-6.3-astra` · `high`（深度 `xhigh`） | 渲染后独立读图，使用与实际定调方不同家族的模型做审美审查。 |
+| **UI 定调设计师** | `antigravity` | `gemini-4-neon` · `high`（深度 `xhigh`） | 实施前定调视觉方向，产出锚定仓库的设计规范或可渲染 Golden Page 视觉原型与 Token CSS。 |
+| **视觉审美审查者** | `codex` | `gpt-6.3-astra` · `high`（深度 `xhigh`） | 渲染后独立实读 `1440px`/`390px` 截图，使用与定调方不同家族的模型做审美审查（推荐在 `~/.t3/agent-teams.json` 配成第三家族如 Claude）。 |
 
 - **多顶层兼容：** Claude 顶层会话同样委派 `builder` 实施代码。Codex 顶层会话可直接完成单线实施，并按需在独立的 `worktree` 中派发并行 `builder` 任务。
-- **UI 上下文隔离。** 主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面。阶段 A 将从零建站、Golden Page 定调、重大改版、新视觉方向及需要重型 UI 技能的任务交给全新只读 `designer`。仅 `designer` 按需加载 `design-taste-frontend` / `ui-ux-pro-max`，回传 40–60 行锚定仓库的设计规范。可选的阶段 B 在渲染完成且门禁通过后，另建只读 `visual_reviewer`（默认 `gpt-6.3-astra` High/XHigh），按实际定调方（含内联定调主会话）与审查目标（含兜底）核对跨家族覆盖。审查者须实际读取对应版本的截图或授权浏览器画面，依锁定规范核对版式、留白与反 AI 模板感线索，过滤主观偏好，按画面证据和影响严格分为 P0/P1/P2。[UI 编排手册](skills/agent-teams/references/ui-playbook.md)
+- **视觉原型优先与独立视觉精修。** 主会话直接处理局部样式、交互态补齐及沿用锁定仓库 Token 或已定稿 Golden Page 的页面。阶段 A 将从零建站、Golden Page 定调、重大改版、新视觉方向及需要重型 UI 技能的任务交给全新 `designer`（仅 `designer` 按需加载 `design-taste-frontend` / `ui-ux-pro-max`）。常规改版只读输出含风格锚点、每屏视觉主体、量化排版与前置 Anti-Slop 禁令的规范；**从零建站、Golden Page 与核心视觉页默认走视觉原型模式**，允许 `designer` 在限定样板路径直接落地可渲染视觉原型与真实 Token CSS（完整启用重型 UI 技能的素材与浏览器门禁），经 `1440px`/`390px` 截图定稿后交由 `builder` 工程化与接入业务。阶段 B（独立只读 `visual_reviewer`）在从零建站、Golden Page 和重大改版中**默认执行**，实读双端真实截图并核对跨家族覆盖（推荐三家族错开；若审图与 `builder` 同家族，主会话须对照定稿图复核质感还原度）。明显 AI 模板感、层级失衡或原型质感脱节可判 `P1`，视觉发现享有**独立 1 轮视觉精修与复截复核**，不挤占代码审查修复额度。[UI 编排手册](skills/agent-teams/references/ui-playbook.md)
 
 ## 五项上下文防衰减机制
 

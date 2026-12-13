@@ -78,6 +78,23 @@
 
 ---
 
-## 5. 复现与持续评测
+## 5. UI 审美闭环与领域 MCP（Three.js / WebGPU）受控 A/B 实测（Issue #4）
+
+基于同一套完全脱敏的合成基准（**B1/B1b**：Three.js `r187` GLSL→TSL 移植与 WebGPU 后处理迁移微样例；**B2/B3**：含 6 项已知视觉/交互 P1 硬伤的 3D 产品配置器合成页面及桌面 `1440×900` / 手机 `390×844` 渲染图），对比 `v1.1.0` 基线模板与修复后的升级版：
+
+| 评测项 | `v1.1.0` Baseline（修复前） | 升级版 Treatment（修复后） | 实测增益 |
+| --- | --- | --- | --- |
+| **B1 · Antigravity Three.js/TSL 调研** | `threejsresources` MCP 8 次 *(T3 全局注册后；原生产会话 0/28)* + **6 次冗余 `web_search`**，141.1s | `threejsresources` MCP **14 次**（含官方 `convert_glsl_to_tsl` 与陷阱核验），**0 次外部 `web_search`**，130.8s | 冗余外部搜索 **-100%**（6 → 0），墙钟 **-7.3%** |
+| **B1b · Codex Three.js/TSL 调研** | **`threejsresources` MCP 0 次**、**2 次 MCP 启动失败**、8 次 `web_search` 盲扒源码 | **`threejsresources` MCP 9 次**（首步直调指南/片段/官方转译器），**0 次 MCP 启动失败** | Codex 领域 MCP 命中 **0 → 9 次**，启动报错 **-100%** |
+| **B2 · 3D 配置器阶段 A 定调** | 误读偏官网定位的 `design-taste-frontend`，0 次读 `design-system`；仅产 45 行纯文本（0 原型 / 0 Token 文件） | 精准加载 `ui-ux-pro-max` + `design-system`（0 次误读官网技能）；交付三层 `tokens.css` + 可渲染交互原型 `index.html` | 技能路由 **错配 → 100% 精准**，消除纯文本传话损耗 |
+| **B3 · 阶段 B 视觉审美审查**（6 项预设 P1） | Codex + 旧模板：阻断 P0/P1 召回 **2 / 6 (33.3%)**（AI 霓虹徽章/Emoji 与空灰卡降格 P2，精密滑杆与五白钮抢焦点漏检） | 三家族 Claude Opus 5.5 + 新模板：阻断 P0/P1 召回 **6 / 6 (100.0%)**，0 报错并附精确像素坐标与 CSS 修法 | 视觉/交互 P1 阻断召回 **+66.7 pp**（33.3% → 100%） |
+
+**结论 4**：
+- 将领域只读 MCP 注册到 T3 Code 全局列表并在任务模板中显式声明「优先调用 + 防冗余 `web_search`」，能把 Codex 侧子任务的领域 MCP 命中率从 **0%** 拉升至 **100%**，同时消除 Antigravity 侧全部冗余外网搜索。
+- 在 3D HUD / 精密配置器类任务中，按产品类型精准路由至 `ui-ux-pro-max` + `design-system` 并采用**视觉原型优先（模板 A-Proto）**，结合**三家族阶段 B 视觉审查（审美/精密控件可判 P1）**，既大幅提升了桌面首屏质感，也能在原型阶段第一时间拦截移动端溢出与控件细节缺陷。
+
+---
+
+## 6. 复现与持续评测
 
 参见 [evals/README.md](./README.md) 获取 `extract-transcript-metrics.mjs`、`build-golden-pr-pack.mjs` 与 `score-review-bench.mjs` 的完整命令。对父线程做全后端委派墙钟配对时，建议传入未截断的 `transcript_full.jsonl`。
