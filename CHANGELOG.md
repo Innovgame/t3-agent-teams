@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-13
+
 ### Added
 
 - **双语 README 端到端 3D / UI 三家族闭环实拍案例。** 收录 KRONOS M1（Three.js r187 实时 PBR + 三层 Token HUD）双端精修实拍图 `assets/e2e-kronos-desktop.png` 与 `assets/e2e-kronos-mobile.png`，并在实测亮点表中补充 `tier-ui-mcp-bench` A/B 数据。
@@ -86,7 +88,8 @@
   - Windows 安装器默认采用 `-Mode Auto`（`gemini` 与 `t3-antigravity` 自动使用真实目录 Copy 以避开 Antigravity 跳过 Junction 限制，`claude` / `codex` / `agents` 使用 Junction，同一物理目录合并时 Copy 优先），并将 `-Force` / `--force` 备份存放至目标父目录外的同级 `<parent>-backup/` 目录，避免重复扫描 `SKILL.md`。
   - 新增中英双语 `README.md`、`README.zh-CN.md`、`.gitattributes`（锁定 `*.sh` 为 LF）、`.gitignore` 与 MIT `LICENSE`。
 
-[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Innovgame/t3-agent-teams/releases/tag/v1.0.0
