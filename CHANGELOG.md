@@ -8,8 +8,9 @@
 
 ### Added
 
-- **UI 审美视觉原型优先（Prototype-First Golden Page）与场景化技能路由（#4）。** 阶段 A 拆分为 `模板 A-Proto`（从零建站、Golden Page 与核心视觉页允许 `designer` 在限定原型路径直接落地可渲染视觉原型与真实 Token CSS，经 `1440px`/`390px` 截图定稿后交 `builder` 工程化）与 `模板 A1`（常规改版只读规范）。明确按产品类型路由 UI 技能（品牌官网/营销页优先 `design-taste-frontend`，3D 展厅 HUD/配置器/仪表盘/精密控制台优先 `ui-ux-pro-max` + `design-system`），并在模板中前置风格锚点、每屏视觉主体、量化排版、精密控件交互与 Anti-Slop 禁令。
+- **UI 审美视觉原型优先（Prototype-First Golden Page）与场景化技能路由（#4）。** 阶段 A 拆分为 `模板 A-Proto`（从零建站、Golden Page 与核心视觉页允许 `designer` 在限定原型路径直接落地可渲染视觉原型与真实 Token CSS，具备无头浏览器时交接前必跑 `1440×900` / `390×844` 双端截图自检零溢出与无遮挡，定稿后交 `builder` 工程化）与 `模板 A1`（常规改版只读规范）；补充长线程里程碑切片护栏（每完成独立提交里程碑建议 `/compact` 或开新线程，防止主线程上下文膨胀后退化为大段直改 CSS）。明确按产品类型路由 UI 技能（品牌官网/营销页优先 `design-taste-frontend`，3D 展厅 HUD/配置器/仪表盘/精密控制台优先 `ui-ux-pro-max` + `design-system`），并在模板中前置风格锚点、每屏视觉主体、量化排版、精密控件交互与 Anti-Slop 禁令。
 - **领域只读 MCP（Three.js / WebGPU / TSL）全链路透传护栏（#4）。** 在 `SKILL.md`（保持 70 行）、`task-templates.md` 与 `ui-playbook.md` 中新增 `领域 MCP` 必填透传项，要求 Three.js / R3F / WebGL / WebGPU / TSL 任务优先调用本机 `threejsresources` MCP（`threejs_search_guides` / `threejs_get_guide` / `threejs_get_code_snippet` / `threejs_convert_glsl_to_tsl`），减少冗余 `web_search` 盲探，并在静态审查模板中明确其只读核验白名单。
+- **UI 审美与领域 MCP 脱敏回归基准套件（`evals/tier-ui-mcp-bench/`）。** 新增合成暗场 3D 配置器（`U01`，含 6 处植入 P1 视觉缺陷）与 Three.js r187 WebGPU/TSL 迁移（`M01`）基准题、零依赖离线评分与 A/B 对比脚本 `evals/scripts/score-ui-mcp-bench.mjs`、实测基线/处理组样例预测与单元测试 `evals/tests/tier-ui-mcp.test.mjs`，并接入 Windows + Linux 双矩阵 CI。
 
 ### Changed
 

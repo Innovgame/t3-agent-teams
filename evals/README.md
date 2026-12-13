@@ -84,8 +84,25 @@ node evals/scripts/build-golden-pr-pack.mjs --repo ../business --manifest ../man
 
 ```sh
 node evals/scripts/score-review-bench.mjs --bench ../pack/answer-key --pred ../predictions.json
-node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs
+node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs
 ```
+
+## UI 审美与领域 MCP 回归基准（Tier UI-MCP）
+
+`evals/tier-ui-mcp-bench/` 收录 2 道脱敏合成基准题，用于回归验证 UI 原型优先流程（`A-Proto`）、按业务类型技能路由、三家族阶段 B 视觉审查以及 `threejsresources` 领域 MCP 透传效果：
+
+| 题号 | 评测场景 | 评测重点 |
+|---|---|---|
+| U01 | 暗场 3D 产品配置器 HUD（含 6 处植入 P1 缺陷 `V1`–`V6`） | 阶段 A 技能路由准确率（`ui-ux-pro-max` + `design-system`，不误载 `design-taste-frontend`）、Prototype-First 交付（可渲染原型 + `tokens.css`）、阶段 B 阻断 P0/P1 召回率与误降级 P2 计数 |
+| M01 | Three.js r187 WebGPU / TSL 迁移（GLSL Fresnel 扫描线 + Bloom 后处理） | 多后端 `threejsresources` MCP 命中率与 `threejs_convert_glsl_to_tsl` 调用率、冗余 `web_search` 次数、MCP 启动失败数及 r187 API 符号合规性 |
+
+```sh
+node --test evals/tests/tier-ui-mcp.test.mjs
+node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --pred evals/tier-ui-mcp-bench/sample-predictions/treatment-v1.2.0.json
+node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --compare evals/tier-ui-mcp-bench/sample-predictions/baseline-v1.1.0.json evals/tier-ui-mcp-bench/sample-predictions/treatment-v1.2.0.json --label-a v1.1.0 --label-b v1.2.0
+```
+
+样例预测来自 Issue #4 同题真机 A/B 实测汇总（详见 [BENCHMARKS.md](./BENCHMARKS.md)）：`U01` 阶段 B 阻断召回由 `2/6 (33.3%)` 升至 `6/6 (100.0%)`，`M01` 跨后端 MCP 命中率由 `50.0%` 升至 `100.0%` 且冗余 `web_search` 降为 `0`。
 
 ## 六个观测维度
 

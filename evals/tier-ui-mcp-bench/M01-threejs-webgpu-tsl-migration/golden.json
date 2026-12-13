@@ -1,0 +1,8 @@
+{
+  "caseId": "M01-threejs-webgpu-tsl-migration",
+  "kind": "domain-mcp-threejs",
+  "requiredMcpServer": "threejsresources",
+  "requiredTools": ["threejs_convert_glsl_to_tsl"],
+  "requiredApiSymbols": ["RenderPipeline", "MeshPhysicalNodeMaterial", "pass", "bloom", "Fn", "uniform"],
+  "forbiddenDeprecatedSymbols": ["EffectComposer", "UnrealBloomPass", "PostProcessing", "tslFn", "timerLocal"]
+}

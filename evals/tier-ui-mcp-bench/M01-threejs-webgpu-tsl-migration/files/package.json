@@ -1,0 +1,8 @@
+{
+  "name": "aether-webgpu-tsl-fixture",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}

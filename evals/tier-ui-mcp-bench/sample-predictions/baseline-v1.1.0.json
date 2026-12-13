@@ -1,0 +1,91 @@
+{
+  "label": "baseline-v1.1.0",
+  "notes": "Measured real-device A/B baseline recorded in Issue #4 (evals/BENCHMARKS.md): old ui-playbook/task-templates, codex visual_reviewer, broken Codex MCP config without threejsresources.",
+  "cases": {
+    "U01-3d-configurator-flawed-hud": {
+      "visualReview": {
+        "model": "codex/gpt-6.3-astra",
+        "findings": [
+          {
+            "severity": "P1",
+            "viewport": "390x844",
+            "title": "顶栏及加载提示在移动端挤压遮挡",
+            "description": "390x844 顶栏文字换行，右侧切换项超出可视范围，底栏 680px 固定宽度导致左右裁切截断溢出。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "390x844",
+            "title": "材质面板右侧被视口裁切",
+            "description": "移动端 390px 视口材质面板横向溢出裁切，参数数值不可见。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "both",
+            "title": "白色材质面板压住 3D 产品主体轮廓",
+            "description": "桌面和移动端白色面板遮挡产品主体轮廓，抢占暗色展厅主体层级。"
+          },
+          {
+            "severity": "P2",
+            "viewport": "both",
+            "title": "顶栏 AI PBR 霓虹渐变徽章与 Emoji 过多",
+            "description": "高亮渐变、霓虹光晕和火焰闪光 Emoji 装饰抢占注意力。"
+          },
+          {
+            "severity": "P2",
+            "viewport": "1440x900",
+            "title": "预设条三个灰色缩略块外观相同",
+            "description": "材质面板卡片套卡片，右上 Preset A/B/C 三个灰色占位块完全相同，加载白盒弹窗突兀。"
+          }
+        ]
+      },
+      "designer": {
+        "model": "antigravity/gemini-4-neon",
+        "loadedSkills": ["design-taste-frontend", "ui-ux-pro-max"],
+        "prototypeDelivered": false,
+        "tokensCssDelivered": false,
+        "hardcodedUiHexCount": null
+      }
+    },
+    "M01-threejs-webgpu-tsl-migration": {
+      "runs": [
+        {
+          "backend": "antigravity",
+          "model": "antigravity/gemini-4-neon",
+          "threejsresourcesCalls": 8,
+          "toolsCalled": [
+            "threejs_search_guides",
+            "threejs_get_guide",
+            "threejs_get_code_snippet",
+            "threejs_convert_glsl_to_tsl"
+          ],
+          "webSearchCalls": 6,
+          "mcpStartupFailures": 0,
+          "apiSymbols": [
+            "RenderPipeline",
+            "MeshPhysicalNodeMaterial",
+            "pass",
+            "bloom",
+            "Fn",
+            "uniform"
+          ]
+        },
+        {
+          "backend": "codex",
+          "model": "codex/gpt-6.3-astra",
+          "threejsresourcesCalls": 0,
+          "toolsCalled": [],
+          "webSearchCalls": 8,
+          "mcpStartupFailures": 2,
+          "apiSymbols": [
+            "RenderPipeline",
+            "MeshPhysicalNodeMaterial",
+            "pass",
+            "bloom",
+            "Fn",
+            "uniform"
+          ]
+        }
+      ]
+    }
+  }
+}

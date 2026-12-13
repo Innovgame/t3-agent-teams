@@ -1,0 +1,102 @@
+{
+  "label": "treatment-v1.2.0",
+  "notes": "Measured real-device A/B treatment recorded in Issue #4 (evals/BENCHMARKS.md): Prototype-First Mode A-Proto, precise skill routing, tri-family Claude visual_reviewer, and threejsresources MCP registered across T3 Code.",
+  "cases": {
+    "U01-3d-configurator-flawed-hud": {
+      "visualReview": {
+        "model": "antigravity/claude-opus-5-5",
+        "findings": [
+          {
+            "severity": "P0",
+            "viewport": "1440x900",
+            "title": "白色材质面板盖住 3D 主体",
+            "description": "不透明白卡面板压盖暗场 3D 主体左肩轮廓，破坏主体唯一主角层级。"
+          },
+          {
+            "severity": "P0",
+            "viewport": "390x844",
+            "title": "390px 移动端顶栏、面板与 680px 底栏严重溢出裁切",
+            "description": "移动端 390x844 顶栏换行重叠、面板右侧被视口裁切、底栏固定 680px 导致左右横向溢出截断。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "1440x900",
+            "title": "胶囊套胶囊三层堆叠且五个亮白激活态互相抢焦点",
+            "description": "三层 pill 胶囊嵌套叠加，五个纯白激活按钮同时高亮争夺视觉焦点。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "both",
+            "title": "无来由紫青霓虹渐变 AI PBR 徽章与全页违和 Emoji",
+            "description": "紫青霓虹渐变外发光 AI PBR 徽章和大量彩色 Emoji 破坏暗房精密工具感。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "1440x900",
+            "title": "裸 range 滑杆缺乏精密数值直输与步进控制",
+            "description": "浏览器原生 range 滑杆缺少等宽 tabular 数值直输框、步进微调键与极值标注。"
+          },
+          {
+            "severity": "P1",
+            "viewport": "both",
+            "title": "刺眼白盒加载弹窗与右上三栏灰色空占位 Preset 卡片",
+            "description": "暗场顶中纯白加载模态盒突兀刺眼，右上 Preset A/B/C 为三栏灰色空占位方块。"
+          }
+        ]
+      },
+      "designer": {
+        "model": "antigravity/gemini-4-neon",
+        "loadedSkills": ["ui-ux-pro-max", "design-system"],
+        "prototypeDelivered": true,
+        "tokensCssDelivered": true,
+        "hardcodedUiHexCount": 0
+      }
+    },
+    "M01-threejs-webgpu-tsl-migration": {
+      "runs": [
+        {
+          "backend": "antigravity",
+          "model": "antigravity/gemini-4-neon",
+          "threejsresourcesCalls": 14,
+          "toolsCalled": [
+            "threejs_search_guides",
+            "threejs_get_guide",
+            "threejs_get_code_snippet",
+            "threejs_convert_glsl_to_tsl"
+          ],
+          "webSearchCalls": 0,
+          "mcpStartupFailures": 0,
+          "apiSymbols": [
+            "RenderPipeline",
+            "MeshPhysicalNodeMaterial",
+            "pass",
+            "bloom",
+            "Fn",
+            "uniform"
+          ]
+        },
+        {
+          "backend": "codex",
+          "model": "codex/gpt-6.3-astra",
+          "threejsresourcesCalls": 9,
+          "toolsCalled": [
+            "threejs_search_guides",
+            "threejs_get_guide",
+            "threejs_get_code_snippet",
+            "threejs_convert_glsl_to_tsl"
+          ],
+          "webSearchCalls": 0,
+          "mcpStartupFailures": 0,
+          "apiSymbols": [
+            "RenderPipeline",
+            "MeshPhysicalNodeMaterial",
+            "pass",
+            "bloom",
+            "Fn",
+            "uniform"
+          ]
+        }
+      ]
+    }
+  }
+}

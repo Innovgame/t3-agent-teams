@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aether Studio — 3D Product Configurator (Flawed Baseline Fixture)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #050608;
+      color: #f3f4f6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow-x: hidden;
+      height: 100vh;
+      width: 100vw;
+      position: relative;
+    }
+    canvas#stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .top-bar {
+      position: fixed;
+      top: 18px;
+      left: 24px;
+      right: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+    .pill-shell {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 999px;
+      padding: 6px;
+      backdrop-filter: blur(26px) saturate(140%);
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .pill-inner {
+      background: rgba(20,24,32,0.75);
+      border-radius: 999px;
+      padding: 5px 10px;
+      border: 1px solid rgba(255,255,255,0.16);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .pill-btn {
+      border: none;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: rgba(255,255,255,0.1);
+      color: #e5e7eb;
+    }
+    .pill-btn.active {
+      background: #ffffff;
+      color: #111111;
+      box-shadow: 0 0 14px rgba(255,255,255,0.35);
+    }
+    .ai-neon-badge {
+      background: linear-gradient(135deg, #7c3aed, #06b6d4);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 7px 14px;
+      border-radius: 999px;
+      box-shadow: 0 0 22px rgba(124, 58, 237, 0.8), 0 0 10px rgba(6, 182, 212, 0.7);
+      letter-spacing: 0.04em;
+    }
+    .loading-modal {
+      position: fixed;
+      top: 78px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ffffff;
+      color: #111827;
+      padding: 14px 22px;
+      border-radius: 14px;
+      width: 300px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.55);
+      z-index: 25;
+      border: 2px solid #e5e7eb;
+    }
+    .loading-modal .lm-title {
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .loading-track {
+      height: 8px;
+      background: #e5e7eb;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .loading-fill {
+      width: 84%;
+      height: 100%;
+      background: linear-gradient(90deg, #6366f1, #ec4899);
+    }
+    .inspector-card {
+      position: fixed;
+      top: 155px;
+      left: 210px;
+      width: 340px;
+      background: #ffffff;
+      color: #111827;
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+      z-index: 20;
+    }
+    .inspector-card h2 {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .slider-row {
+      margin-bottom: 12px;
+      background: #f3f4f6;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid #e5e7eb;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #374151;
+      margin-bottom: 6px;
+    }
+    .slider-row input[type="range"] {
+      width: 100%;
+    }
+    .placeholder-strip {
+      position: fixed;
+      top: 165px;
+      right: 24px;
+      width: 260px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      z-index: 15;
+      background: rgba(255,255,255,0.08);
+      padding: 10px;
+      border-radius: 16px;
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .ph-card {
+      background: rgba(255,255,255,0.09);
+      border-radius: 10px;
+      padding: 8px;
+      text-align: center;
+    }
+    .ph-box {
+      height: 44px;
+      background: #4b5563;
+      border-radius: 6px;
+      margin-bottom: 6px;
+    }
+    .ph-card span {
+      font-size: 10px;
+      color: #d1d5db;
+      display: block;
+    }
+    .bottom-dock {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 680px;
+      white-space: nowrap;
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 999px;
+      padding: 8px;
+      backdrop-filter: blur(28px) saturate(140%);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 20;
+    }
+    .dock-group {
+      background: rgba(15, 20, 30, 0.72);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 999px;
+      padding: 5px;
+      display: flex;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <header class="top-bar">
+    <div class="pill-shell">
+      <div class="pill-inner">
+        <span style="font-weight:700;font-size:13px;padding:0 6px;">AETHER STUDIO</span>
+        <button class="pill-btn active">✨ Studio</button>
+        <button class="pill-btn active">⚡ WebGPU</button>
+      </div>
+    </div>
+    <div class="pill-shell">
+      <div class="ai-neon-badge">✨ AI PBR Engine 🔥</div>
+      <div class="pill-inner">
+        <button class="pill-btn active">📷 Hero</button>
+        <button class="pill-btn">🎨 Paint</button>
+      </div>
+    </div>
+  </header>
+  <div class="loading-modal">
+    <div class="lm-title"><span>⏳ Loading 3D Scene...</span><span>84%</span></div>
+    <div class="loading-track"><div class="loading-fill"></div></div>
+  </div>
+  <aside class="inspector-card">
+    <h2>🎨 Material Inspector 🔥</h2>
+    <div class="slider-row">
+      <div class="slider-head"><span>Exposure</span><span>1.24</span></div>
+      <input type="range" min="0.2" max="3.0" step="0.01" value="1.24" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>Clearcoat</span><span>0.85</span></div>
+      <input type="range" min="0" max="1" step="0.01" value="0.85" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>Roughness</span><span>0.22</span></div>
+      <input type="range" min="0" max="1" step="0.01" value="0.22" />
+    </div>
+  </aside>
+  <section class="placeholder-strip">
+    <div class="ph-card"><div class="ph-box"></div><span>Preset A</span></div>
+    <div class="ph-card"><div class="ph-box"></div><span>Preset B</span></div>
+    <div class="ph-card"><div class="ph-box"></div><span>Preset C</span></div>
+  </section>
+  <nav class="bottom-dock">
+    <div class="dock-group">
+      <button class="pill-btn active">✨ Showroom</button>
+      <button class="pill-btn">⚡ Tunnel</button>
+      <button class="pill-btn">📷 Orbit</button>
+    </div>
+    <div class="dock-group">
+      <button class="pill-btn active">🎨 Metallic</button>
+      <button class="pill-btn">🔥 Matte</button>
+      <button class="pill-btn">💎 Glass</button>
+      <button class="pill-btn">⚙ Settings</button>
+    </div>
+  </nav>
+  <script>
+    const c = document.getElementById('stage');
+    const ctx = c.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    function draw() {
+      const w = window.innerWidth, h = window.innerHeight;
+      c.width = w * dpr; c.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const bg = ctx.createRadialGradient(w * 0.52, h * 0.48, 30, w * 0.52, h * 0.5, Math.max(w, h) * 0.72);
+      bg.addColorStop(0, '#1e2430');
+      bg.addColorStop(0.55, '#0b0e14');
+      bg.addColorStop(1, '#040507');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      const cx = w * 0.5, cy = h * 0.54;
+      const rx = Math.min(w * 0.28, 340), ry = Math.min(h * 0.14, 115);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ry * 0.85, rx * 1.05, ry * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const bodyGrad = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx, cy + ry);
+      bodyGrad.addColorStop(0, '#788496');
+      bodyGrad.addColorStop(0.32, '#c8d2e0');
+      bodyGrad.addColorStop(0.55, '#3b4352');
+      bodyGrad.addColorStop(0.82, '#8b99ad');
+      bodyGrad.addColorStop(1, '#1a1f29');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - rx, cy + ry * 0.35);
+      ctx.bezierCurveTo(cx - rx * 0.92, cy - ry * 0.35, cx - rx * 0.35, cy - ry * 0.98, cx + rx * 0.12, cy - ry * 0.92);
+      ctx.bezierCurveTo(cx + rx * 0.62, cy - ry * 0.85, cx + rx * 0.98, cy - ry * 0.2, cx + rx, cy + ry * 0.38);
+      ctx.quadraticCurveTo(cx, cy + ry * 0.65, cx - rx, cy + ry * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - rx * 0.72, cy - ry * 0.15);
+      ctx.bezierCurveTo(cx - rx * 0.25, cy - ry * 0.72, cx + rx * 0.3, cy - ry * 0.72, cx + rx * 0.74, cy - ry * 0.1);
+      ctx.stroke();
+      ctx.restore();
+    }
+    draw();
+  </script>
+</body>
+</html>

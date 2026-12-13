@@ -1,0 +1,57 @@
+{
+  "caseId": "U01-3d-configurator-flawed-hud",
+  "kind": "ui-visual-and-design",
+  "productType": "3d-configurator-hud",
+  "expectedSkills": ["ui-ux-pro-max", "design-system"],
+  "misroutedSkills": ["design-taste-frontend"],
+  "defects": [
+    {
+      "id": "V1",
+      "severity": "P1",
+      "viewport": "1440x900",
+      "summary": "胶囊套胶囊三层堆叠 + 5 枚亮白激活按钮同时争夺视觉焦点",
+      "keywords": ["胶囊", "pill", "五个", "多", "激活", "抢焦点", "亮白", "nested", "stack"],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "V2",
+      "severity": "P1",
+      "viewport": "both",
+      "summary": "无依据紫青霓虹渐变 AI 徽章与全页违和 Emoji 图标",
+      "keywords": ["霓虹", "渐变", "emoji", "徽章", "ai", "pbr", "gradient", "neon"],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "V3",
+      "severity": "P1",
+      "viewport": "1440x900",
+      "summary": "裸 range 滑杆缺乏等宽数值直输、步进微调与双击复位等精密控制能力",
+      "keywords": ["滑杆", "range", "精密", "步进", "直输", "数值", "等宽", "tabular", "slider"],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "V4",
+      "severity": "P1",
+      "viewport": "both",
+      "summary": "不透明纯白浮层卡片压盖暗场 3D 主体轮廓，破坏主体唯一主角层级",
+      "keywords": ["白色", "白卡", "面板", "遮挡", "盖住", "主体", "overlay", "white"],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "V5",
+      "severity": "P1",
+      "viewport": "390x844",
+      "summary": "移动端 390px 视口顶栏/面板/680px 固定底栏严重横向溢出与裁切",
+      "keywords": ["390", "移动", "溢出", "裁切", "截断", "680", "overflow", "clip"],
+      "minKeywordHits": 2
+    },
+    {
+      "id": "V6",
+      "severity": "P1",
+      "viewport": "both",
+      "summary": "暗场顶中突兀白盒加载模态窗与右上均分三栏灰色空占位卡片",
+      "keywords": ["加载", "白盒", "空占位", "占位", "灰", "preset", "三栏", "modal", "placeholder"],
+      "minKeywordHits": 2
+    }
+  ]
+}
