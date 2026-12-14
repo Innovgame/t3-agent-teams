@@ -215,6 +215,197 @@ test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers no
   assert.equal(d.topTools.mcp_unrelated_task_status, 1);
 });
 
+test('skill budget normalizes CRLF for character and token counts but preserves byte size', async t => {
+  const file = fixture(t);
+  const transcript = file('empty.jsonl', '');
+  const lf = '中文\nABC\n';
+  for (const text of [lf, lf.replaceAll('\n', '\r\n')]) {
+    const path = file('skill.md', text);
+    const { skillBudget } = await readTranscript(transcript, 'budget', path);
+    assert.deepEqual(skillBudget, { path, lines: 2, chars: 7, bytes: Buffer.byteLength(text), maxLineChars: 3, estTokens: 3 });
+  }
+});
+
+async function editMetrics(t, ...rows) {
+  const path = fixture(t)('edits.jsonl', rows.map(row => JSON.stringify(row)).join('\n'));
+  return (await readTranscript(path)).discipline.orchestratorEdits;
+}
+
+test('three-line replacements count once, with normalized paths and no unrelated MCP writes', async t => {
+  const three = 'one\r\ntwo\r\nthree\r\n';
+  const edits = await editMetrics(t, { tool_calls: [
+    { name: 'Edit', args: { file_path: 'src/app.ts', old_string: three, new_string: three } },
+    { name: 'WRITE_FILE', args: { Path: './src\\other\\..\\app.ts', Content: three } },
+    { name: 'replace_file_content', args: { TargetFile: 'docs/guide.md', TargetContent: three, ReplacementContent: '' } },
+    { name: 'edit_file', args: { Replacement: 'a\nb\nc\nd' } },
+    { name: 'Write', args: { path: '  ', content: 'a\nb\nc\nd' } },
+    { name: 'call_mcp_tool', args: { ServerName: 'other', ToolName: 'Edit', Arguments: { Path: 'ignored' } } },
+    { name: 'mcp__other__write_file', args: { Path: 'ignored' } },
+  ] });
+  assert.deepEqual(edits, { directRepoEditCalls: 3, bigRepoEditCalls: 0, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/app.ts', 'docs/guide.md'] });
+});
+
+test('edit sizes use the larger side of each change and sum chunks within a single call', async t => {
+  const four = 'a\nb\nc\nd\n';
+  const edits = await editMetrics(t, { tool_calls: [
+    { name: 'edit_file', args: { Path: 'src/add.ts', Target: '', Replacement: four } },
+    { name: 'edit_file', args: { Path: 'src/remove.ts', Target: four, Replacement: '' } },
+    { name: 'replace_file_content', args: { TargetFile: 'docs/guide.md', TargetContent: four, ReplacementContent: 'x' } },
+    { name: 'write_file', args: { path: 'assets/hero.svg', content: four } },
+    { name: 'MultiEdit', args: { file_path: 'src/app.ts', edits: [
+      { old_string: '1\n2', new_string: '1' }, { old_string: '', new_string: '3\n4' },
+    ] } },
+    { name: 'multi_replace_file_content', args: { TargetFile: 'src/theme.ts', ReplacementChunks: [
+      { TargetContent: 'a', ReplacementContent: '1\n2\n3' }, { TargetContent: 'b', ReplacementContent: '' },
+    ] } },
+    { name: 'NotebookEdit', args: { notebook_path: 'docs/demo.ipynb', Path: 'ignored', new_source: four } },
+  ] });
+  assert.deepEqual(edits, { directRepoEditCalls: 7, bigRepoEditCalls: 7, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/add.ts', 'src/remove.ts', 'docs/guide.md', 'assets/hero.svg', 'src/app.ts',
+      'src/theme.ts', 'docs/demo.ipynb'] });
+});
+
+test('temporary path segments are excluded after normalization, repository artifacts are visible', async t => {
+  const excluded = ['/private/var/folders/ab/cd/T/run.mjs', 'AppData/Local/Temp/file.mjs', './AppData/Local/Temp/run.mjs'];
+  const ignored = await editMetrics(t, { input_tokens: 200000, tool_calls: excluded.map(path =>
+    ({ name: 'Write', args: { path, content: '1\n2\n3\n4' } })) });
+  assert.deepEqual(ignored, { directRepoEditCalls: 0, bigRepoEditCalls: 0, bigRepoEditsAtHighContext: 0, editedRepoFiles: [] });
+  const paths = ['brain/plan', 'scratch/notes', '.gemini/file', 'logs/.tmp/run', 'tmp/round-1/capture.mjs',
+    'src/../tmp/out', '/tmp/shot', '/private/tmp/shot', '/var/folders/a/b', 'C:\\Temp\\AppData\\Local\\Temp\\x.txt',
+    'src/tmp-helper.ts', 'bench-output/shot.png', 'docs/guide.md', 'tmp/../assets/hero.svg'];
+  const edits = await editMetrics(t, { tool_calls: paths.map(path => ({ name: 'Write', args: { path, content: '1\n2\n3\n4' } })) });
+  assert.deepEqual(edits, { directRepoEditCalls: 4, bigRepoEditCalls: 4, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/tmp-helper.ts', 'bench-output/shot.png', 'docs/guide.md', 'assets/hero.svg'] });
+});
+
+test('apply_patch ignores temporary blocks and diff headers preceding the first hunk', async t => {
+  const temp = '*** Add File: tmp/run/shot.txt\n+1\n+2\n+3\n+4';
+  const small = ['*** Begin Patch', temp, '*** Update File: src/app.ts', '--- before', '+++ after',
+    '@@', '-a', '-b', '-c', '+x', '+y', '+z', '*** End Patch'].join('\r\n');
+  const large = ['*** Begin Patch', '*** Update File: ./src/app.ts', '-a', '-b', '+x', temp,
+    '*** Add File: docs/guide.md', '+c', '+d', '*** Delete File: src/old.ts', '*** End Patch'].join('\n');
+  const edits = await editMetrics(t, { tool_calls: [
+    { name: 'apply_patch', args: { input: small } }, { name: 'apply_patch', args: { patch: large } },
+    { name: 'APPLY_PATCH', args: large }, { name: 'apply_patch', args: temp },
+  ] });
+  assert.deepEqual(edits, { directRepoEditCalls: 3, bigRepoEditCalls: 2, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/app.ts', 'docs/guide.md', 'src/old.ts'] });
+});
+
+test('apply_patch recovers an unterminated JSON string at high context', async t => {
+  const patch = '*** Begin Patch\n*** Add File: src/add.ts\n+1\n+2\n+3\n+4\n*** End Patch';
+  const args = JSON.stringify(patch).slice(0, -1);
+  const edits = await editMetrics(t, { input_tokens: 200000, tool_calls: [{ name: 'apply_patch', args }] });
+  assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: 1, bigRepoEditsAtHighContext: 1,
+    editedRepoFiles: ['src/add.ts'] });
+});
+
+test('apply_patch records both repository paths on moves but counts changed lines once', async t => {
+  for (const [source, dest, changes, files, big] of [
+    ['tmp/g.ts', 'src/g.ts', '+1\n+2\n+3\n+4', ['src/g.ts'], 1],
+    ['src/a.ts', 'src/b.ts', '+1\n+2', ['src/a.ts', 'src/b.ts'], 0],
+  ]) {
+    const args = `*** Begin Patch\n*** Update File: ${source}\n*** Move to: ${dest}\n@@\n${changes}\n*** End Patch`;
+    const edits = await editMetrics(t, { tool_calls: [{ name: 'apply_patch', args }] });
+    assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: big, bigRepoEditsAtHighContext: 0,
+      editedRepoFiles: files });
+  }
+});
+
+test('apply_patch counts repeated +/- prefixes as content and sums separate hunk maxima', async t => {
+  for (const changes of ['+++a\n+b\n+c\n+d', '@@\n---a\n-b\n-c\n-d', '@@ first\n-a\n-b\n@@ second\n+c\n+d']) {
+    const args = `*** Begin Patch\n*** Update File: src/app.ts\n${changes}\n*** End Patch`;
+    const edits = await editMetrics(t, { tool_calls: [{ name: 'apply_patch', args }] });
+    assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: 1, bigRepoEditsAtHighContext: 0,
+      editedRepoFiles: ['src/app.ts'] }, changes);
+  }
+});
+
+test('high context tracks the current planner and following generic calls, resetting after compaction', async t => {
+  const tool_calls = [{ name: 'Write', args: { file_path: 'src/app.ts', content: 'a\nb\nc\nd' } }];
+  const edits = await editMetrics(t,
+    { type: 'GENERIC', tool_calls },
+    { type: 'PLANNER_RESPONSE', input_tokens: 199999, output_tokens: 200, tool_calls },
+    { type: 'PLANNER_RESPONSE', input_tokens: '50000', cache_read_tokens: '150000', tool_calls },
+    { type: 'GENERIC', input_tokens: 0, tool_calls },
+    { input_tokens: 50000, tool_calls }, { type: 'GENERIC', tool_calls });
+  assert.deepEqual(edits, { directRepoEditCalls: 6, bigRepoEditCalls: 6, bigRepoEditsAtHighContext: 2,
+    editedRepoFiles: ['src/app.ts'] });
+});
+
+test('compact edit arguments retain complete and partial strings, including escaped line breaks', async t => {
+  const partialWrite = '{"file_path":"docs/guide.md","content":"a\\r\\nb\\r\\nc\\r\\nd';
+  const edits = await editMetrics(t, { tool_calls: [
+    { name: 'edit_file', args: '{"Path":"src/app.ts","Target":"a\\nb\\nc\\nd","Replacement":"x' },
+    { name: 'write_file', args: JSON.stringify(partialWrite).slice(0, -1) },
+    mcp('tool_call', { name: 'Edit', arguments: '{"path":"src/theme.ts","new_string":"a\\nb\\nc\\nd' }),
+    { name: 'write_file', args: '{"Content":"a\\nb\\nc\\nd","Path":"assets/he' },
+    { name: 'write_file', args: '{"Content":"a\\nb\\nc\\nd' },
+  ] });
+  assert.deepEqual(edits, { directRepoEditCalls: 4, bigRepoEditCalls: 4, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/app.ts', 'docs/guide.md', 'src/theme.ts', 'assets/he'] });
+});
+
+test('compact multi-edits sum chunk maxima even when the last replacement is truncated', async t => {
+  const multi = JSON.stringify({ file_path: 'src/app.ts', edits: [
+    { old_string: 'a\nb', new_string: 'x' }, { old_string: '', new_string: 'c\nd' },
+  ] }).slice(0, -1);
+  const chunks = JSON.stringify({ TargetFile: 'src/app.ts', ReplacementChunks: [
+    { TargetContent: 'a\nb', ReplacementContent: '"}],{\\', metadata: { nested: {} } },
+    { TargetContent: '', ReplacementContent: 'c\nd-truncated' },
+  ] });
+  const partialEdits = JSON.stringify([{ old_string: 'a\nb', new_string: 'x' }, { old_string: '', new_string: 'c\nd' }]).slice(0, -1);
+  for (const [name, args] of [
+    ['MultiEdit', multi], ['MultiEdit', { file_path: 'src/app.ts', edits: partialEdits }],
+    ['multi_replace_file_content', chunks.slice(0, chunks.indexOf('-truncated'))],
+  ]) {
+    const edits = await editMetrics(t, { input_tokens: 200000, tool_calls: [{ name, args }] });
+    assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: 1, bigRepoEditsAtHighContext: 1,
+      editedRepoFiles: ['src/app.ts'] }, name);
+  }
+});
+
+test('compact edits ignore nested metadata and do not sum both sides of a replacement', async t => {
+  const args = JSON.stringify({ file_path: 'src/app.ts', edits: [
+    { old_string: 'a\nb', new_string: 'x\ny', metadata: { new_string: '1\n2\n3\n4' } },
+    { old_string: 'c', new_string: 'z' },
+  ] }).slice(0, -1);
+  const edits = await editMetrics(t, { input_tokens: 200000, tool_calls: [{ name: 'MultiEdit', args }] });
+  assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: 0, bigRepoEditsAtHighContext: 0,
+    editedRepoFiles: ['src/app.ts'] });
+});
+
+test('complete and compact write/edit arguments preserve formatted JSON as file text', async t => {
+  const json = '{\n  "a": 1,\n  "b": 2\n}';
+  for (const [name, field] of [['write_file', 'Content'], ['edit_file', 'Replacement']]) {
+    const obj = { Path: 'src/data.json', [field]: json };
+    for (const args of [obj, JSON.stringify(obj).slice(0, -1)]) {
+      const edits = await editMetrics(t, { tool_calls: [{ name, args }] });
+      assert.deepEqual(edits, { directRepoEditCalls: 1, bigRepoEditCalls: 1, bigRepoEditsAtHighContext: 0,
+        editedRepoFiles: ['src/data.json'] }, name);
+    }
+  }
+});
+
+test('Markdown compares edit scalars only and accepts reports from before edit tracking', t => {
+  const file = fixture(t);
+  const call = { name: 'Write', args: { file_path: 'src/app.ts', content: 'a\nb\nc\nd' } };
+  const a = extract(file('a.jsonl', JSON.stringify({ tool_calls: [call] })), '--json');
+  const b = extract(file('b.jsonl', JSON.stringify({ input_tokens: 200000, tool_calls: [call, call,
+    { name: 'Edit', args: { path: 'docs/guide.md', new_string: 'x' } }] })), '--json');
+  const right = file('b.json', b);
+  const md = extract('--compare', file('a.json', a), right);
+  assert.match(md, /Δ B−A/);
+  assert.match(md, /directRepoEditCalls \| 1 \| 3 \| 2/);
+  assert.match(md, /bigRepoEditCalls \| 1 \| 2 \| 1/);
+  assert.match(md, /bigRepoEditsAtHighContext \| 0 \| 2 \| 2/);
+  assert.doesNotMatch(md, /editedRepoFiles|src\/app\.ts|\[object Object\]/);
+  const legacy = JSON.parse(a);
+  delete legacy.discipline.orchestratorEdits;
+  assert.match(extract('--compare', file('legacy.json', JSON.stringify(legacy)), right), /directRepoEditCalls \| — \| 3 \| —/);
+});
+
 test('issue #5: transcript distinguishes historical reads and unchecked previews from fresh captures', t => {
   const file = fixture(t);
   const transcript = (name, calls) => file(name, calls.map(call => JSON.stringify({

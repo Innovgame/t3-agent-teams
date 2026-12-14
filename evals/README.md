@@ -114,7 +114,7 @@ node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --comp
 | 误报与分级 | FP、Precision、F1、cleanCaseFPR、p2Count | 区分误报数量、被误报的干净题比例和一般建议 |
 | 用量与上下文 | 输入、缓存读取、输出、总量、缓存命中率、峰值、分模型统计 | 定位成本变化来源，令牌数不直接等于费用 |
 | 时延 | wallClockSec、activeSpanSec、avgSecPerTurn | 区分端到端等待与剔除长空窗后的耗时 |
-| 编排纪律与停滞 | 委派前检查、角色、隔离、模型、取消、读线程、轮询、工具分布 | 还原编排顺序，异常信号需结合上下文确认 |
+| 编排纪律与停滞 | 委派前检查、角色、隔离、模型、取消、读线程、轮询、工具分布；`discipline.orchestratorEdits` 统计主会话直接编辑仓库的调用数 `directRepoEditCalls`、其中超过 3 行的 `bigRepoEditCalls`、其中最近一轮输入与缓存读取合计 ≥ 200,000 tokens 时的大改 `bigRepoEditsAtHighContext` | 按调用计数，排除临时路径；结合主会话模型、授权和 JSON 中的 `editedRepoFiles` 核实是否越界 |
 | 技能预算 | 行数、字符、字节、最长行、estTokens | 跟踪提示材料体积，估算值不等于实际账单 |
 
 ## 分析 T3 / Antigravity 线程

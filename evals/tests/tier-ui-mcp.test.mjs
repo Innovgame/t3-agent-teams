@@ -214,12 +214,26 @@ test('optional visual evidence adds only a case diagnostic to existing predictio
 
 test('visual evidence gates cover research, current UI/3D evaluation and A2 within skill budget', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
-  const skill = read('SKILL.md');
-  const lines = skill.replace(/\r?\n$/, '').split(/\r?\n/);
-  assert.ok(lines.length <= 70);
-  assert.match(lines[46], /传给实施者。凡评估/);
-  assert.match(skill, /代码与画面证据.*当前版本 UI \/ 3D.*bench-output\/.*assets\/.*当前工作树.*dev server.*当轮独立临时目录.*HEAD SHA.*工作树状态/);
-  assert.match(lines[67], /阶段 B.*实读.*HEAD SHA.*构建\/采集来源.*无法读图、缺来源或来源陈旧（`STALE`）.*拒收.*未完成.*禁源码推断/);
+  const normalized = read('SKILL.md').replace(/\r\n/g, '\n');
+  const lines = normalized.replace(/\n$/, '').split('\n');
+  assert.ok(lines.length <= 120);
+  assert.ok([...normalized].length <= 7500);
+
+  const sections = normalized.split(/^## /m);
+  const redLines = sections[1];
+  assert.match(redLines, /^主会话铁律（红线）/);
+  const rules = redLines.split('\n').filter(line => /^\d+\.\s/.test(line));
+  assert.equal(rules.length, 6);
+  assert.match(rules[0], /^1\. .*全局写边界.*≤3 行.*超出必派 `builder`/);
+  assert.match(rules[1], /^2\. .*首次委派前必跑 `orchestrator_capabilities`、`resolve-models`、`ensure-codegraph`.*M\/L 审前冻结工作树跑 `--sync`/);
+  assert.match(rules[2], /^3\. .*只用 T3.*新建 `delegate_task`.*禁用 `invoke_subagent`、`swarm`、`t3_thread_send`/);
+  assert.match(rules[3], /^4\. .*异步派发.*禁止主动轮询 `task_status`/);
+  assert.match(rules[4], /^5\. .*防 Context Rot.*~200K.*\/compact/);
+  assert.match(rules[5], /^6\. .*实拍隔离.*禁用历史图.*当前工作树新构建或直连 dev server.*独立临时目录.*HEAD SHA.*工作树状态.*来源.*禁写回.*bench-output\/.*assets\//);
+
+  const delivery = sections.find(section => section.startsWith('UI 定调与交付'));
+  assert.match(delivery, /3D 覆盖全机位/);
+  assert.match(delivery, /阶段 B.*实读对应版本新鲜实拍.*(?:不能|无法)读图、来源缺失或陈旧（`STALE`）立即拒收并报告未完成.*禁止源码推断/s);
 
   const research = read('references/task-templates.md').split('## 1. 只读调研')[1].split('## 2.')[0];
   assert.match(research, /可读范围：.*\r?\n明确排除：.*bench-output\/.*assets\/showcase-.*历史参考.*mtime.*提交基线/);
@@ -233,6 +247,8 @@ test('visual evidence gates cover research, current UI/3D evaluation and A2 with
     '反合理化拦截表', 'bench-output/', 'assets/', 'git log', '独立核验', '构建时间戳']) {
     assert.ok(gate.includes(term), `Missing visual gate: ${term}`);
   }
+  const interceptions = gate.split('反合理化拦截表')[1];
+  assert.match(interceptions, /^\s*\|.*bench\/capture 脚本.*bench-output\/.*\|.*覆写到当轮独立临时目录.*严禁写回仓库产物目录.*\|/m);
   const review = playbook.split('### 模板 A2')[1].split('```markdown')[1].split('```')[0];
   assert.match(review, /画面来源与新鲜度.*HEAD SHA.*clean\/dirty.*dev server.*采集时间.*当轮独立临时目录/);
   assert.match(review, /缺少来源.*早于待审版本.*STALE.*拒收.*视觉审查未完成（画面证据陈旧或来源不明）/);

@@ -89,7 +89,7 @@ function skillBudget(path) {
   const lines = source ? source.replace(/\r?\n$/, '').split(/\r?\n/) : [];
   let chars = 0;
   let cjk = 0;
-  for (const ch of source) {
+  for (const ch of source.replace(/\r\n/g, '\n')) {
     chars++;
     if (/\p{Script=Han}/u.test(ch)) cjk++;
   }
@@ -190,6 +190,147 @@ function scriptPath(file, dir = '') {
   return dir && !/^(?:[a-z]:)?\//i.test(path) ? posix.join(dir, path) : posix.normalize(path);
 }
 
+function repoFile(file) {
+  if (typeof file !== 'string' || !file.trim()) return null;
+  const path = posix.normalize(file.trim().replaceAll('\\', '/'));
+  if (path === '.' || path === '..' || path.endsWith('/')
+    || /(?:^|\/)(?:brain|scratch|\.gemini|tmp|\.tmp)(?:\/|$)/i.test(path)
+    || /^(?:\/private)?\/var\/folders(?:\/|$)/i.test(path)
+    || /(?:^|\/)appdata\/local\/temp(?:\/|$)/i.test(path)) return null;
+  return path;
+}
+
+function lineCount(text) {
+  return typeof text === 'string' && text ? text.replace(/\r?\n$/, '').split(/\r?\n/).length : 0;
+}
+
+// Decode one string layer only: the file content may itself be valid JSON.
+function decodeEditText(raw) {
+  if (!raw.startsWith('"')) return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Compact logs can stop inside a string or after a lone escape character.
+    return raw.slice(1).replace(/\\(u[\da-fA-F]{4}|[bnfrt"\\/])|\\$/g, (_, ch) => {
+      if (!ch) return '';
+      if (ch.startsWith('u')) return String.fromCharCode(parseInt(ch.slice(1), 16));
+      return ({ b: '\b', n: '\n', f: '\f', r: '\r', t: '\t' })[ch] ?? ch;
+    });
+  }
+}
+
+// Keep only the arguments and direct edit objects. Attach each chunk at its
+// opening brace so a truncated last chunk still contributes its visible text.
+function compactEditFields(text) {
+  const fields = Object.create(null);
+  const stack = [];
+  let key;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const parent = stack.at(-1);
+    if (ch === '"') {
+      const start = i;
+      while (++i < text.length && text[i] !== '"') {
+        if (text[i] === '\\') i++;
+      }
+      const value = decodeEditText(text.slice(start, i + 1));
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next])) next++;
+      if (text[next] === ':') key = value;
+      else if (parent && key !== undefined) parent[key] = value;
+    } else if (ch === '{' || ch === '[') {
+      let child;
+      if (ch === '{') {
+        if (!stack.length || (parent === fields && key === 'arguments')) child = fields;
+        else if (Array.isArray(parent)) {
+          child = Object.create(null);
+          parent.push(child);
+        }
+      } else if (parent === fields && (key === 'edits' || key === 'ReplacementChunks')) {
+        child = fields[key] = [];
+      }
+      stack.push(child);
+      key = undefined;
+    } else if (ch === '}' || ch === ']') {
+      stack.pop();
+      key = undefined;
+    } else if (ch === ',') key = undefined;
+  }
+  return fields;
+}
+
+function patchBlocks(patch) {
+  const blocks = [];
+  let block;
+  let added = 0, removed = 0, sawHunk = false;
+  function finishHunk() {
+    if (block?.file) block.lines += Math.max(added, removed);
+    added = removed = 0;
+  }
+  for (const line of patch.split(/\r?\n/)) {
+    const header = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)/.exec(line);
+    const move = /^\*\*\* Move to:\s*(.+)/.exec(line);
+    if (header || line === '*** End Patch') {
+      finishHunk();
+      sawHunk = false;
+      block = header ? { file: repoFile(header[1]), lines: 0 } : null;
+      if (block?.file) blocks.push(block);
+    } else if (block && move) {
+      const dest = repoFile(move[1]);
+      if (dest && !block.file) {
+        block.file = dest;
+        blocks.push(block);
+      } else if (dest && dest !== block.file) {
+        blocks.push({ file: dest, lines: 0 });
+      }
+    } else if (block?.file) {
+      if (line.startsWith('@@')) {
+        // Before the first explicit hunk, +/- lines are diff headers.
+        if (sawHunk) finishHunk();
+        else added = removed = 0;
+        sawHunk = true;
+      } else if (line.startsWith('+')) added++;
+      else if (line.startsWith('-')) removed++;
+    }
+  }
+  finishHunk();
+  return blocks;
+}
+
+function editBlocks(name, payload) {
+  let raw = unwrapJsonString(payload);
+  if (typeof raw === 'string') {
+    raw = decodeEditText(raw.trimStart()).trimStart();
+    if (name === 'apply_patch' && raw.startsWith('***')) return patchBlocks(raw);
+  }
+  const args = typeof raw === 'string' ? compactEditFields(raw) : raw ?? {};
+  if (name === 'apply_patch') {
+    const patch = args.input ?? args.patch;
+    return typeof patch === 'string' ? patchBlocks(patch) : [];
+  }
+  const file = repoFile(unwrapJsonString(name === 'notebookedit'
+    ? args.notebook_path ?? args.Path ?? args.path
+    : args.Path ?? args.path ?? args.file_path ?? args.TargetFile));
+  if (!file) return [];
+  let lines;
+  if (name === 'write_file' || name === 'write') {
+    lines = lineCount(args.Content ?? args.content);
+  } else if (name === 'notebookedit') {
+    lines = lineCount(args.new_source ?? args.Content ?? args.content);
+  } else if (name === 'multiedit' || name === 'multi_replace_file_content') {
+    const rawEdits = unwrapJsonString(args.edits ?? args.ReplacementChunks);
+    const edits = typeof rawEdits === 'string'
+      ? compactEditFields(`{"edits":${decodeEditText(rawEdits.trimStart())}}`).edits
+      : rawEdits;
+    lines = Array.isArray(edits) ? edits.reduce((sum, edit) => sum + Math.max(
+      lineCount(edit?.old_string ?? edit?.TargetContent), lineCount(edit?.new_string ?? edit?.ReplacementContent)), 0) : 0;
+  } else {
+    lines = Math.max(lineCount(args.Target ?? args.old_string ?? args.TargetContent),
+      lineCount(args.Replacement ?? args.new_string ?? args.ReplacementContent));
+  }
+  return [{ file, lines }];
+}
+
 function tracker() {
   const tools = Object.create(null);
   const pendingRuns = new Map();
@@ -208,6 +349,10 @@ function tracker() {
     staleVisualAssetReads: 0, staleVisualAssetPaths: [],
     liveCaptureRuns: 0, previewCaptureWithoutBuildRuns: 0,
   };
+  const orchestratorEdits = {
+    directRepoEditCalls: 0, bigRepoEditCalls: 0, bigRepoEditsAtHighContext: 0, editedRepoFiles: [],
+  };
+  const editedFiles = new Set();
   let sawPreviewBuildCheck = false;
   let sawPreviewServer = false;
   const previewPattern = /\bvite\s+preview\b|\bpreview\s*\(|\bdist[\\/]|\bpreview\b[^\n;]*\bfrom\s+['"]vite['"]/i;
@@ -235,7 +380,7 @@ function tracker() {
     orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
     ensureCodegraphRuns: 0, codegraphBeforeFirstDelegate: null,
     resolveModelsRuns: 0, resolveModelsBeforeFirstDelegate: null,
-    delegations, stallSignals, visualEvidence, toolCallTotal: 0,
+    delegations, stallSignals, visualEvidence, orchestratorEdits, toolCallTotal: 0,
   };
 
   function observeRow(row, time) {
@@ -328,7 +473,7 @@ function tracker() {
     if (hadUncheckedPreview) visualEvidence.previewCaptureWithoutBuildRuns++;
   }
 
-  function record(call, time) {
+  function record(call, time, contextTokens) {
     const args = unwrapJsonString(call?.args);
     const server = unwrapJsonString(args?.ServerName);
     const wrapped = unwrapJsonString(args?.ToolName);
@@ -353,6 +498,17 @@ function tracker() {
     }
     increment(tools, name);
     discipline.toolCallTotal++;
+    if (!isUnrelatedServer && /^(?:edit_file|write_file|replace_file_content|multi_replace_file_content|edit|write|multiedit|notebookedit|apply_patch)$/i.test(name)) {
+      const blocks = editBlocks(name.toLowerCase(), payload);
+      if (blocks.length) {
+        orchestratorEdits.directRepoEditCalls++;
+        for (const { file } of blocks) editedFiles.add(file);
+        if (blocks.reduce((sum, block) => sum + block.lines, 0) > 3) {
+          orchestratorEdits.bigRepoEditCalls++;
+          if (contextTokens >= 200000) orchestratorEdits.bigRepoEditsAtHighContext++;
+        }
+      }
+    }
     if (/^(?:read_file|read|view_image)$/i.test(name)) {
       const params = unwrapJsonString(payload);
       const file = unwrapJsonString(params?.Path ?? params?.path ?? params?.file_path);
@@ -437,6 +593,7 @@ function tracker() {
 
   function report() {
     delegations.timingSummary = timingSummary(delegations.runs);
+    orchestratorEdits.editedRepoFiles = [...editedFiles];
     const topTools = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 10);
     return { ...discipline, topTools: Object.fromEntries(topTools) };
   }
@@ -449,6 +606,7 @@ export async function extract(file, label = basename(file), skillPath = defaultS
   const tools = tracker();
   let first, last;
   let active = 0;
+  let lastContextTokens = 0;
   let lineNumber = 0;
   const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
   for await (const line of lines) {
@@ -467,13 +625,15 @@ export async function extract(file, label = basename(file), skillPath = defaultS
       last = time;
     }
     tools.observeRow(row, time);
-    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(call => tools.record(call, time));
-    if (row.type !== 'PLANNER_RESPONSE' && !(row.type == null && row.input_tokens != null)) continue;
+    const planner = row.type === 'PLANNER_RESPONSE' || (row.type == null && row.input_tokens != null);
+    const input = Number(row.input_tokens) || 0;
+    const cache = Number(row.cache_read_tokens) || 0;
+    if (planner) lastContextTokens = input + cache;
+    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(call => tools.record(call, time, lastContextTokens));
+    if (!planner) continue;
     const model = tokens.models[row.model || 'unknown'] ??= { turns: 0, ...counts() };
     tokens.plannerTurns++;
     model.turns++;
-    const input = Number(row.input_tokens) || 0;
-    const cache = Number(row.cache_read_tokens) || 0;
     const output = Number(row.output_tokens) || 0;
     for (const target of [tokens, model]) {
       target.inputTokens += input;
@@ -497,11 +657,13 @@ export async function extract(file, label = basename(file), skillPath = defaultS
 function metrics(report) {
   const { tokens, timing, discipline, skillBudget } = report;
   const { models, ...totals } = tokens;
-  const { delegations, stallSignals, visualEvidence = {}, topTools, ...checks } = discipline;
+  const { delegations, stallSignals, visualEvidence = {}, orchestratorEdits = {}, topTools, ...checks } = discipline;
+  const { directRepoEditCalls, bigRepoEditCalls, bigRepoEditsAtHighContext } = orchestratorEdits;
   const { staleVisualAssetReads, liveCaptureRuns, previewCaptureWithoutBuildRuns } = visualEvidence;
   const { path, ...budget } = skillBudget ?? {};
   return { ...totals, ...timing, ...checks, delegations: delegations.total, ...stallSignals,
-    staleVisualAssetReads, liveCaptureRuns, previewCaptureWithoutBuildRuns, ...budget };
+    staleVisualAssetReads, liveCaptureRuns, previewCaptureWithoutBuildRuns,
+    directRepoEditCalls, bigRepoEditCalls, bigRepoEditsAtHighContext, ...budget };
 }
 
 const cell = value => String(value ?? '—').replaceAll('|', '\\|').replace(/[\r\n]/g, ' ');

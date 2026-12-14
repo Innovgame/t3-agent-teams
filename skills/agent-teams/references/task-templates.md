@@ -2,6 +2,17 @@
 
 按当前阶段复制对应模板，替换占位文本。模板标签可随用户的对话语言调整。子 Agent 的 `task` 自包含，保持文件清单与验收标准可核对。审查任务固定在同一待审快照，让两位盲审者独立完成判断。流程见 [技能入口](../SKILL.md)。各节标题列的是 Layer 0 默认值，运行时 `target` 以 [resolve-models.ps1](../scripts/resolve-models.ps1) / [resolve-models.sh](../scripts/resolve-models.sh) 的实际解析结果为准，用户当轮明确指定的模型优先。`project` / `local` 覆写须经用户明确确认。仅可信 `user` 全局配置中原有的 `fallbacks` 属于预授权兜底。
 
+## 运行时解析与容错细则
+
+1. 每个线程首次 `delegate_task` 前先调用一次 `orchestrator_capabilities`，再运行 [resolve-models.ps1](../scripts/resolve-models.ps1) `-RepoPath <目标仓> -Json` 或 macOS/Linux 的 [resolve-models.sh](../scripts/resolve-models.sh) `--repo <目标仓> --json`。
+   读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
+2. 用户当轮明确指定的模型优先。用解析角色的 `providerInstanceId`、`model`、`options` 构造 `target`，覆盖技能与模板默认值。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
+   按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；其余情况停下请用户授权。
+   `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
+3. 首次委派前对目标仓运行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1) 或 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)。仅用户明确禁止、无写权限或非代码目录可跳过；只读调研、架构评估和已有未提交改动均不例外。
+   脚本先写本地 `git info/exclude` 再非交互 `init`，不污染 `git status`、`git diff`、Git hooks 与工作树。M/L 审查前保持工作树不变并补跑 `-Sync` / `--sync`，将结果填入简报必填 `CodeGraph:` 字段。
+4. Three.js / React Three Fiber / WebGL / WebGPU / TSL 项目在简报中点名已安装的 `threejsresources` MCP（含 Lazy 延迟加载）：`threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`，GLSL 转 TSL 必用 `threejs_convert_glsl_to_tsl`。按当前版本查证，禁凭旧记忆写 API 或 TSL。
+
 ## 1. 只读调研与方案思考 · Antigravity gemini-4-neon（默认 High / 复杂难题 XHigh）
 
 委派时设置 `role: "research"`、`isolation: "shared"`，使用已解析的 `researcher`。陌生大仓库梳理、长日志调查或常规澄清用默认档位。需求未明、复杂架构权衡或跨模块深层根因用 `modes.deep`。只要目标目录是代码仓库，主会话派发前（含纯只读架构评估）均须先执行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1)（macOS/Linux 用 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)），脚本会先写入本地 `git info/exclude` 再非交互 `init`，不污染工作树，并将输出如实填入下方必填 `CodeGraph:` 字段。调研子任务始终保持只读。
@@ -188,7 +199,7 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 ## 卡死诊断与剪枝重启 SOP
 
-按 T3 异步唤醒流程等待。禁止在后台轮询 `task_status` 或用 `sleep`、定时器监控。仅在用户提示卡住或明显超时时启动以下流程。
+并行任务一次发完后立即结束当前回合，等待 T3 异步唤醒。禁止主动轮询 `task_status` 或用 `sleep`、定时器监控；仅当唤醒通知明确要求读取结果时，才用对应任务 ID 调用 `task_status`。仅在用户提示卡住或明显超时时启动以下流程。
 
 1. **诊断。** 主会话用子线程 ID 调用一次 `t3_thread_read(..., view: "activity", limit: 6)`。仍有实际进展则如实回报并继续等唤醒。若记录显示持续停在 `Provider retry`、反复调用工具无进展或任务发散，进入下一步。
 2. **取消。** 确认卡死或发散后，立即用旧任务的 ID 调用 `task_cancel`。禁止用 `t3_thread_interrupt` 或 `t3_thread_send` 处理旧任务。

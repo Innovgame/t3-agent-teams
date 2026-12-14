@@ -44,7 +44,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 精炼控制在 70 行以节省常驻上下文，任务摘要与对外输出自动跟随用户当前对话语言。
+内置技能主文件 [SKILL.md](skills/agent-teams/SKILL.md) 控制在 120 行且 7,500 字符以内，通过分层组织、按需加载细则减少常驻上下文。任务摘要与对外输出自动跟随用户当前对话语言。
 
 ## 目录
 
@@ -257,7 +257,7 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 
 | 路径 | 职责 |
 | --- | --- |
-| `skills/agent-teams/SKILL.md` | 精炼核心编排技能（控制在 70 行内） |
+| `skills/agent-teams/SKILL.md` | 核心编排规则与按需加载的细则入口（≤ 120 行且 ≤ 7,500 字符） |
 | `skills/agent-teams/references/` | 按需加载的任务、审查、排障 SOP 与 UI 手册 |
 | `skills/agent-teams/scripts/` | 跨平台 CodeGraph 预检（`ensure-codegraph`）与运行时模型解析（`resolve-models`） |
 | `skills/agent-teams/schemas/` | 外部模型配置的 JSON Schema |

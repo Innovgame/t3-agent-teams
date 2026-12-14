@@ -44,7 +44,7 @@ git clone https://github.com/Innovgame/t3-agent-teams.git
 bash ./t3-agent-teams/scripts/install.sh
 ```
 
-The bundled skill and templates are written in Chinese, with [SKILL.md](skills/agent-teams/SKILL.md) kept to 70 lines for token efficiency. Summaries and task outputs follow the user's conversation language.
+The bundled skill and templates are written in Chinese. [SKILL.md](skills/agent-teams/SKILL.md) stays within 120 lines and 7,500 characters and links to details loaded on demand to keep token usage low. Summaries and task outputs follow the user's conversation language.
 
 ## Table of Contents
 
@@ -257,7 +257,7 @@ Issues and pull requests are welcome. Before opening a PR, check PowerShell 5.1 
 
 | Path | Role |
 | --- | --- |
-| `skills/agent-teams/SKILL.md` | Compact core orchestration skill (kept ≤ 70 lines) |
+| `skills/agent-teams/SKILL.md` | Core orchestration rules with on-demand references (≤ 120 lines and ≤ 7,500 characters) |
 | `skills/agent-teams/references/` | On-demand delegation, review, stall SOP, and UI templates |
 | `skills/agent-teams/scripts/` | Cross-platform CodeGraph preflight (`ensure-codegraph`) and runtime model resolution (`resolve-models`) |
 | `skills/agent-teams/schemas/` | JSON Schema for external model configuration |
