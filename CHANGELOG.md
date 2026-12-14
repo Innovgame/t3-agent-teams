@@ -6,16 +6,23 @@
 
 ## [Unreleased]
 
-## [1.2.2] - 2026-12-13
+## [1.3.0] - 2026-12-14
 
 ### Added
 
 - **视觉证据新鲜度红线（#5）。** 只读调研隔离历史产物；当前 UI / 3D 验收须核对工作树、校验预览构建并现拍留存溯源信息。补充三步门禁与反合理化拦截表，模板 A2 明确拒收 `STALE` 证据。
 - **新鲜度回归评测（#5）。** 新增 `evaluateVisualFreshness` 单题诊断和 `discipline.visualEvidence` 线程遥测。[实机盲测 A/B](./evals/BENCHMARKS.md) 中，旧图误读、未校验预览截屏和人工指正分别从 6、4、2 次降至 0 次。
+- **主会话越界直改遥测（#6）。** `evals/scripts/extract-transcript-metrics.mjs` 新增向后兼容的 `discipline.orchestratorEdits`，记录直改调用次数（`directRepoEditCalls`）、大段直改次数（`bigRepoEditCalls`）、高上下文下的大段直改次数（`bigRepoEditsAtHighContext`）及涉及的仓库文件（`editedRepoFiles`）。覆盖常规和多块编辑工具、`apply_patch`（识别 `*** Move to:` 并跨 hunk 累计改动行数）及 compact 日志中截断的 JSON，排除临时和草稿目录。`evals/tests/evals.test.mjs` 新增 14 项回归测试，全套 70/70 通过。
+
+### Changed
+
+- **技能主文件按渐进披露重构（#6）。** `skills/agent-teams/SKILL.md` 置顶 6 条主会话红线，明确全局直改不超过 3 行、委派前预检、只用 T3 委派、异步派发后禁止轮询 `task_status`、上下文接近 200K token 或到达里程碑时执行 `/compact`、视觉实拍隔离保存。长篇细则完整移至 `references/task-templates.md` 与 `references/ui-playbook.md`，后者明确禁止 bench/capture 脚本将实拍产物写回仓库的 `bench-output/` 或 `assets/`。同步更新双语 README。
+- **CI 同时限制行数与字符数（#6）。** `.github/workflows/ci.yml` 将主文件原有的 ≤ 70 行门禁改为 ≤ 120 行且 ≤ 7,500 字符，Windows（PowerShell）与 Linux（Node）均先将 CRLF 规范化为 LF。主文件从 70 行 / 8,879 字符调整为 115 行 / 6,792 字符（**-23.5%**），最长行从 691 字缩短至 231 字。
 
 ### Fixed
 
 - **修复预览截屏漏计（#5）。** 遥测解析器可从截断日志中的 `import { preview } from 'vite'` 识别预览，并追踪 `write_file` / `Write` 写入、随后由 Shell 执行的截屏脚本，按执行前的构建或时间检查判定是否漏检。
+- **统一不同换行符下的技能预算统计（#6）。** `skillBudget()` 在统计字符数和估算 token 前将 CRLF 规范化为 LF，使以 CRLF 检出的文件与 CI 门禁采用相同口径。
 
 ## [1.2.1] - 2026-12-13
 
@@ -99,8 +106,8 @@
   - Windows 安装器默认采用 `-Mode Auto`（`gemini` 与 `t3-antigravity` 自动使用真实目录 Copy 以避开 Antigravity 跳过 Junction 限制，`claude` / `codex` / `agents` 使用 Junction，同一物理目录合并时 Copy 优先），并将 `-Force` / `--force` 备份存放至目标父目录外的同级 `<parent>-backup/` 目录，避免重复扫描 `SKILL.md`。
   - 新增中英双语 `README.md`、`README.zh-CN.md`、`.gitattributes`（锁定 `*.sh` 为 LF）、`.gitignore` 与 MIT `LICENSE`。
 
-[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.2...HEAD
-[1.2.2]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.1...v1.2.2
+[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...v1.1.0
