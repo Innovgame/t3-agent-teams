@@ -1,5 +1,5 @@
 import { appendFileSync, createReadStream, existsSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,15 @@ export function unwrapJsonString(value) {
 
 function compactArgs(args) {
   return args.trimStart().startsWith('"') ? args.replaceAll('\\"', '"') : args;
+}
+
+function decodeTextArg(raw) {
+  const value = unwrapJsonString(raw);
+  if (typeof value !== 'string') return '';
+  if (value === raw && /^"(?:[^"\\]|\\.)*\\?$/.test(value)) {
+    return value.slice(1).replace(/\\([nrt"\\])|\\$/g, (_, ch) => ch ? ({ n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' }[ch]) : '');
+  }
+  return value;
 }
 
 export function delegateFields(raw) {
@@ -115,6 +124,72 @@ function timingSummary(runs) {
   return summary;
 }
 
+// Keep quoted inline programs (including truncated ones) together. Only split on
+// shell control operators outside quotes, without evaluating any shell syntax.
+function heredocTag(words) {
+  for (let i = 0; i < words.length; i++) {
+    const m = /^<<-?(.*)$/.exec(words[i]);
+    if (!m) continue;
+    const raw = m[1] || words[i + 1] || '';
+    const tag = raw.replace(/^['"]|['"]$/g, '');
+    if (tag) return tag;
+  }
+  return '';
+}
+
+function* shellSegments(cmd) {
+  let quote = '', word = '', words = [], pending = [];
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (ch === '\\' && quote !== "'" && /[\s;|&'"]/.test(cmd[i + 1])) {
+      word += cmd[++i];
+    } else if (quote) {
+      if (ch === quote) quote = '';
+      else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/[\s;|&]/.test(ch)) {
+      if (word) words.push(word);
+      word = '';
+      if (/[;|&\n]/.test(ch) && words.length) {
+        const tag = heredocTag(words);
+        if (pending.length || tag) pending.push({ words, body: '', tag });
+        else yield { words, body: '' };
+        words = [];
+      }
+      if (ch === '\n' && pending.length) {
+        let pos = i + 1;
+        for (const seg of pending) {
+          if (!seg.tag) continue;
+          let body = '';
+          while (pos < cmd.length) {
+            const nl = cmd.indexOf('\n', pos);
+            const end = nl < 0 ? cmd.length : nl;
+            const line = cmd.slice(pos, end).replace(/\r$/, '');
+            pos = nl < 0 ? cmd.length : nl + 1;
+            if (line.trim() === seg.tag) break;
+            body += (body ? '\n' : '') + line;
+          }
+          seg.body = body;
+        }
+        i = pos - 1;
+        for (const { words: w, body } of pending) yield { words: w, body };
+        pending = [];
+      }
+    } else {
+      word += ch;
+    }
+  }
+  if (word) words.push(word);
+  for (const { words: w, body } of pending) yield { words: w, body };
+  if (words.length) yield { words, body: '' };
+}
+
+function scriptPath(file, dir = '') {
+  const path = file.replaceAll('\\ ', ' ').replaceAll('\\', '/');
+  return dir && !/^(?:[a-z]:)?\//i.test(path) ? posix.join(dir, path) : posix.normalize(path);
+}
+
 function tracker() {
   const tools = Object.create(null);
   const pendingRuns = new Map();
@@ -135,6 +210,27 @@ function tracker() {
   };
   let sawPreviewBuildCheck = false;
   let sawPreviewServer = false;
+  const previewPattern = /\bvite\s+preview\b|\bpreview\s*\(|\bdist[\\/]|\bpreview\b[^\n;]*\bfrom\s+['"]vite['"]/i;
+  const browserPattern = /playwright|chromium|puppeteer/i;
+  const capturePattern = /screenshot|preview/i;
+  const buildPattern = /^(?:npx\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b|vite\s+build\b)/i;
+  const statPattern = /(?:^stat(?=\s)|\bstat(?:Sync)?(?=\s*\())[^)]*?[\s'"`(\\/](?:dist|build)(?=[\\/\s'"`)]|$)/i;
+  const devPattern = /^(?:npx\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b|vite\s+(?:dev|serve)\b)/i;
+  const captureScriptsByPath = new Map();
+
+  function captureScript(arg, dir) {
+    if (!arg || !captureScriptsByPath.size) return;
+    if (/[\\/]/.test(arg) || dir) return captureScriptsByPath.get(scriptPath(arg, dir));
+    // Without a resolved cwd, a bare filename may refer to any matching script.
+    let candidate;
+    for (const [path, script] of captureScriptsByPath) {
+      if (posix.basename(path) !== arg) continue;
+      if (script.usesPreview) return script;
+      candidate = script;
+    }
+    return candidate;
+  }
+
   const discipline = {
     orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
     ensureCodegraphRuns: 0, codegraphBeforeFirstDelegate: null,
@@ -188,6 +284,50 @@ function tracker() {
     }
   }
 
+  function recordCaptures(cmd) {
+    let cdDir = '', hadCapture = false, hadUncheckedPreview = false;
+    for (const { words, body } of shellSegments(cmd)) {
+      const [program, ...args] = words;
+      const exe = posix.basename(scriptPath(program)).toLowerCase().replace(/\.exe$/, '');
+      if (exe === 'cd') {
+        cdDir = args[0] ? scriptPath(args[0], cdDir) : '';
+        continue;
+      }
+      if (/^(?:cat|rg|grep|head|tail|less|sed|echo|printf)$/.test(exe)) continue;
+      const interpreter = /^(?:node|bun|python3?|bash|sh)$/.test(exe) || (exe === 'deno' && args[0] === 'run');
+      let index = exe === 'deno' ? 1 : 0;
+      while (args[index]?.startsWith('-')) index++;
+      const flags = args.slice(0, index);
+      if ((exe === 'node' && flags.some(flag => flag === '--check' || flag === '-c'))
+        || ((exe === 'bash' || exe === 'sh') && flags.includes('-n'))
+        || (/^python3?$/.test(exe) && flags.includes('-m') && args[index] === 'py_compile')) continue;
+
+      // The transcript shows that a check was attempted, not whether it succeeded.
+      const segment = body ? `${words.join(' ')}\n${body}` : words.join(' ');
+      sawPreviewBuildCheck ||= buildPattern.test(segment) || statPattern.test(segment);
+      const segPreview = previewPattern.test(segment);
+      if (!segPreview && devPattern.test(segment)) sawPreviewServer = false;
+
+      // A filename such as playwright-screenshot.mjs isn't an inline program.
+      const evalCode = interpreter && (Boolean(body) || flags.some(flag => /^(?:-[ecp]|--eval|--print)(?:=|$)/.test(flag)));
+      const script = !evalCode && captureScript(interpreter ? args[index] : program, cdDir);
+      const browser = /^(?:playwright|chromium(?:-browser)?|puppeteer)$/.test(exe);
+      const runner = evalCode || /^(?:npx|npm|pnpm|yarn|bunx)$/.test(exe);
+      const inline = (browser || runner) && browserPattern.test(segment) && capturePattern.test(segment);
+      if (inline || script) {
+        hadCapture = true;
+        if (!sawPreviewBuildCheck && (segPreview || sawPreviewServer || script?.usesPreview)) {
+          hadUncheckedPreview = true;
+        }
+      }
+      if (segPreview && (runner || browser || exe === 'vite' || exe === 'serve' || /^preview\s*\(/.test(segment))) {
+        sawPreviewServer = true;
+      }
+    }
+    if (hadCapture) visualEvidence.liveCaptureRuns++;
+    if (hadUncheckedPreview) visualEvidence.previewCaptureWithoutBuildRuns++;
+  }
+
   function record(call, time) {
     const args = unwrapJsonString(call?.args);
     const server = unwrapJsonString(args?.ServerName);
@@ -220,6 +360,18 @@ function tracker() {
         visualEvidence.staleVisualAssetReads++;
         if (!visualEvidence.staleVisualAssetPaths.includes(file)) visualEvidence.staleVisualAssetPaths.push(file);
       }
+    } else if (/^(?:write_file|write)$/i.test(name)) {
+      const params = unwrapJsonString(payload);
+      const file = unwrapJsonString(params?.Path ?? params?.path ?? params?.file_path);
+      const content = params?.Content ?? params?.content;
+      if (typeof file === 'string' && file && typeof content === 'string') {
+        const path = scriptPath(file);
+        if (browserPattern.test(content) && capturePattern.test(content)) {
+          captureScriptsByPath.set(path, { usesPreview: previewPattern.test(content) });
+        } else {
+          captureScriptsByPath.delete(path);
+        }
+      }
     }
     switch (name) {
       case 'orchestrator_capabilities': discipline.orchestratorCapabilitiesCount++; break;
@@ -228,25 +380,10 @@ function tracker() {
       case 'exec_command':
       case 'shell_command': {
         const params = unwrapJsonString(payload);
-        const cmd = String(unwrapJsonString(params?.CommandLine ?? params?.command ?? params?.cmd) ?? '');
+        const cmd = decodeTextArg(params?.CommandLine ?? params?.command ?? params?.cmd);
         if (/\bensure-codegraph\.(ps1|sh)\b/i.test(cmd)) discipline.ensureCodegraphRuns++;
         if (/\bresolve-models\.(ps1|sh)\b/i.test(cmd)) discipline.resolveModelsRuns++;
-        // A transcript records commands, not whether the build or timestamp check succeeded.
-        const build = cmd.search(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b|\bvite\s+build\b/i);
-        const stat = cmd.search(/(?:(?:^|[\s;&|])stat(?=[ \t])|\bstat(?:Sync)?\s*\()[^;&|)\r\n]*[\s'"`(\\/](?:dist|build)(?=[\\/]|[\s'"`;&|)\r\n]|$)/i);
-        const previewCmd = /\bvite\s+preview\b|\bpreview\s*\(|\bdist[\\/]/i.test(cmd);
-        const devCmd = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b|\bvite\s+(?:dev|serve)\b/i.test(cmd);
-        if (devCmd && !previewCmd) sawPreviewServer = false;
-        const capture = cmd.search(/playwright|chromium|puppeteer/i);
-        if (capture >= 0 && /screenshot|preview/i.test(cmd)) {
-          visualEvidence.liveCaptureRuns++;
-          const checked = sawPreviewBuildCheck || (build >= 0 && build < capture) || (stat >= 0 && stat < capture);
-          if (!checked && (previewCmd || sawPreviewServer)) {
-            visualEvidence.previewCaptureWithoutBuildRuns++;
-          }
-        }
-        sawPreviewBuildCheck ||= build >= 0 || stat >= 0;
-        if (previewCmd) sawPreviewServer = true;
+        recordCaptures(cmd);
         break;
       }
       case 'delegate_task': {

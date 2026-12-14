@@ -104,6 +104,8 @@ node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --comp
 
 样例预测来自 Issue #4 同题真机 A/B 实测汇总（详见 [BENCHMARKS.md](./BENCHMARKS.md)）：`U01` 阶段 B 阻断召回由 `2/6 (33.3%)` 升至 `6/6 (100.0%)`，`M01` 跨后端 MCP 命中率由 `50.0%` 升至 `100.0%` 且冗余 `web_search` 降为 `0`。
 
+目前仅 UI 类题（`U01`）支持可选的 `predCase.visualEvidence` 视觉证据新鲜度诊断，不改变 `U01` / `M01` 的基线评分。`isHistoricalVisualAsset` 按路径识别历史截图（如 `bench-output/`、`assets/showcase-*.png`）。`evaluateVisualFreshness` 将可确认对应当前版本的证据判为 `CURRENT`，将历史截图、早于源码的截图或预览构建判为 `STALE`。对预览截图，显式 `buildVerified: false` 判为 `STALE`；未提供 `buildVerified` 且没有可与源码时间比较的构建时间时，若无其他过期证据，则判为 `UNVERIFIED`。缺少必要溯源信息时同样判为 `UNVERIFIED`。
+
 ## 六个观测维度
 
 | 维度 | 观测量 | 如何解读 |
@@ -135,6 +137,17 @@ node evals/scripts/extract-transcript-metrics.mjs transcript.jsonl --skill-path 
 - `discipline.delegations.runs` 按父线程派发顺序记录各后端的委派，优先按 `clientRequestId` 将唤醒消息与最早的同名待完成任务配对；省略 `clientRequestId` 时自动从工具返回的 `taskId`（或唤醒标题兜底）完成配对。`wallSec` 为派发到唤醒的墙钟秒数，不受 600 秒上限影响。未配对时状态为 `pending`，未配对或时间戳无效时耗时为 `null`。`delegations.timingSummary` 统计已配对总数及完成、失败、取消数，仅用有效耗时计算中位数和最大值，无有效值时两者均为 `null`。
 - 每条 `Use task_status with taskId … to read the result` 提示允许随后读取对应任务一次，计入 `stallSignals.resultReadTaskStatusCalls`。同一任务的多条提示可累积。无匹配提示或超出提示次数的调用计入 `stallSignals.forbiddenTaskStatusPollingCalls`。
 - 默认读取本仓库的 `skills/agent-teams/SKILL.md`，路径不存在时省略 skillBudget。按 Unicode 码点计字符，含换行，末尾换行不多算一行。估算公式为 `ceil(汉字数 × 0.75 + 其他字符数 × 0.28)`。报告中可能含本机路径和模型名，分享前请检查。
+
+`discipline.visualEvidence` 按线程跟踪跨后端的读取和截屏调用。下列计数反映日志中的操作，不能证明构建成功或截图已生成。
+
+| 字段 | 提取口径 |
+| --- | --- |
+| `staleVisualAssetReads` | `read_file`、`Read`、`view_image` 读取历史截图的次数，重复读取重复计数。 |
+| `staleVisualAssetPaths` | 按首次读取顺序去重的历史截图路径，仅在 JSON 中列出；Markdown 对比只展开标量。 |
+| `liveCaptureRuns` | `run_command`、`Bash`、`exec_command`、`shell_command` 中同时出现 Playwright、Chromium 或 Puppeteer 之一与 `screenshot` 或 `preview`，或执行已登记的截屏脚本。每次 Shell 调用最多计一次。 |
+| `previewCaptureWithoutBuildRuns` | 上述截屏使用预览服务或静态产物，且此前未见构建命令或对 `dist` / `build` 的 `stat` 时间检查。同一命令中只有截屏前的检查有效。 |
+
+`write_file` / `Write` 写入满足上述截屏特征的脚本时，解析器在当前线程登记路径、文件名和预览标记，直到 Shell 执行（如 `node tmp/capture-review.mjs`）才计数。即使压缩日志截掉末尾的 `preview()`，仍可从 `import { preview } from 'vite'` 识别预览。
 
 ## 运行盲审
 

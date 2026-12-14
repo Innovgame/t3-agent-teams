@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delegateFields, unwrapJsonString } from '../scripts/extract-transcript-metrics.mjs';
+import { delegateFields, extract as readTranscript, unwrapJsonString } from '../scripts/extract-transcript-metrics.mjs';
 import { loadBench, score } from '../scripts/score-review-bench.mjs';
 import { refresh } from '../tier-r-review-bench/R01-auth-bypass/files/src/session.js';
 import { Ledger } from '../tier-r-review-bench/R02-concurrency-race/files/src/ledger.js';
@@ -276,6 +276,80 @@ test('preview safeguards are scoped to each transcript and respect command order
     const report = JSON.parse(extract(file('preview.jsonl', rows.join('\n')), '--json'));
     assert.equal(report.discipline.visualEvidence.liveCaptureRuns, runs, commands.join('\n'));
     assert.equal(report.discipline.visualEvidence.previewCaptureWithoutBuildRuns, unchecked, commands.join('\n'));
+  }
+});
+
+test('truncated Vite preview imports count even when the preview call is missing', t => {
+  const file = fixture(t);
+  for (const CommandLine of [
+    `node --input-type=module -e "import { preview } from 'vite'; import { chromium } from 'playwright';`,
+    `node - <<'EOF'\nimport { chromium } from 'playwright-core';\nimport { preview } from 'vite';`,
+    `"node - <<'EOF'\\nimport { chromium } from 'playwright-core';\\nimport { preview } from 'vite';`,
+    JSON.stringify('node - <<EOF\nchromium.screenshot(); preview()\nEOF').slice(0, -5),
+    'node - <<EOF | cat\nchromium.screenshot(); preview()\nEOF',
+  ]) {
+    const tool_calls = [{ name: 'run_command', args: { CommandLine } }];
+    const report = JSON.parse(extract(file('truncated.jsonl', JSON.stringify({ tool_calls })), '--json'));
+    assert.equal(report.discipline.visualEvidence.liveCaptureRuns, 1, CommandLine);
+    assert.equal(report.discipline.visualEvidence.previewCaptureWithoutBuildRuns, 1, CommandLine);
+  }
+});
+
+test('written capture scripts count at execution and respect preceding build checks', t => {
+  const file = fixture(t);
+  const content = `import { preview } from 'vite';\nimport { chromium } from 'playwright';`;
+  const write = { name: 'write_file', args: { Path: 'tmp/capture-review.mjs', Content: content } };
+  const shell = command => ({ name: 'Bash', args: { command } });
+  const run = shell('node tmp/capture-review.mjs');
+  for (const [calls, runs, unchecked] of [
+    [[write, run], 1, 1],
+    [[write, shell('npm run build'), run], 1, 0],
+    [[write, shell('npm run build && node "tmp/capture-review.mjs"')], 1, 0],
+    [[write, shell('cd tmp && node capture-review.mjs && npm run build')], 1, 1],
+    [[write, shell('cat tmp/capture-review.mjs'), shell('node tmp/capture-review.mjs.bak')], 0, 0],
+    [[write, { name: 'WRITE_FILE', args: { path: 'tmp/capture-review.mjs', content: 'console.log(1)' } }, run], 0, 0],
+    [[{ name: 'Write', args: { file_path: 'tmp/page shot.mjs', content: 'playwright.screenshot()' } },
+      shell('node "tmp/page shot.mjs"')], 1, 0],
+  ]) {
+    const rows = calls.map(call => JSON.stringify({ type: 'PLANNER_RESPONSE', tool_calls: [call] }));
+    const report = JSON.parse(extract(file('script.jsonl', rows.join('\n')), '--json'));
+    assert.equal(report.discipline.visualEvidence.liveCaptureRuns, runs, rows.join('\n'));
+    assert.equal(report.discipline.visualEvidence.previewCaptureWithoutBuildRuns, unchecked, rows.join('\n'));
+  }
+});
+
+test('capture metrics resolve scripts and evaluate shell segments in order', async t => {
+  const file = fixture(t);
+  const preview = 'chromium.screenshot(); preview()';
+  const write = (Path, Content = 'chromium.screenshot()') => ({ name: 'write_file', args: { Path, Content } });
+  const shell = command => ({ name: 'Bash', args: { command } });
+  const siblings = [write('a/c.mjs', preview), write('b/c.mjs')];
+  const mixed = [write('a.mjs'), write('b.mjs', preview)];
+  for (const [label, calls, expected] of [
+    ['cd selects the preview script', [...siblings, shell('cd a && node c.mjs')], [1, 1]],
+    ['cd selects the ordinary script', [...siblings, shell('cd b && node c.mjs')], [1, 0]],
+    ['cd does not fall back to another directory basename', [write('b/c.mjs', preview), write('a/c.mjs', '{}'), shell('cd a && node c.mjs')], [0, 0]],
+    ['relative cd changes stay within one call', [...siblings, shell('cd a && cd ../b && node c.mjs'), shell('node c.mjs')], [2, 1]],
+    ['ambiguous basename retains preview risk', [...siblings, shell('node c.mjs')], [1, 1]],
+    ['syntax checks and file reads do not execute scripts', [write('tmp/c.mjs', preview),
+      ...['node --check', 'node -c', 'bash -n', 'sh -n', 'python -m py_compile'].map(cmd => shell(`${cmd} tmp/c.mjs`)),
+      shell('cat tmp/playwright-screenshot.mjs')], [0, 0]],
+    ['build between captures checks only the later preview', [...mixed, shell('node a.mjs && npm run build && node b.mjs')], [1, 0]],
+    ['later build cannot clear an unchecked preview', [...mixed, shell('node b.mjs; vite build\nnode a.mjs')], [1, 1]],
+    ['JSON text overwrites a capture script', [write('tmp/c.mjs', preview), write('tmp/c.mjs', '{}'), shell('node tmp/c.mjs')], [0, 0]],
+    ['overwritten filename does not act as inline code', [write('tmp/playwright-screenshot.mjs', preview),
+      write('tmp\\playwright-screenshot.mjs', '{}'), shell('node tmp/playwright-screenshot.mjs')], [0, 0]],
+    ['escaped spaces match', [write('tmp/a b.mjs', preview), shell('node ./tmp/a\\ b.mjs')], [1, 1]],
+    ['equivalent paths invalidate both scripts', [write('tmp/a b.mjs'), write('tmp/c.mjs'),
+      write('./tmp/a\\ b.mjs', '0'), write('tmp/./c.mjs', '0'), shell('node "tmp/a b.mjs" || node tmp/c.mjs')], [0, 0]],
+    ['search does not start a preview server', [write('a.mjs'), shell(`rg "import { preview } from 'vite'" src`), shell('node a.mjs')], [1, 0]],
+    ['quoted separators stay inside search text', [write('a.mjs'), shell('grep "x; vite preview && node a.mjs" src'), shell('node a.mjs')], [1, 0]],
+  ]) {
+    await t.test(label, async () => {
+      const report = await readTranscript(file('capture.jsonl', JSON.stringify({ tool_calls: calls })));
+      const { liveCaptureRuns, previewCaptureWithoutBuildRuns } = report.discipline.visualEvidence;
+      assert.deepEqual([liveCaptureRuns, previewCaptureWithoutBuildRuns], expected);
+    });
   }
 });
 

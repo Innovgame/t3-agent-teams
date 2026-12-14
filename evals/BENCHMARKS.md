@@ -95,6 +95,23 @@
 
 ---
 
-## 6. 复现与持续评测
+## 6. 反陈旧视觉证据实机盲测 A/B（Issue #5）
+
+两组使用同一真实 3D WebGPU 展厅与 HUD 仓库、相同顶层模型（`antigravity` / `gemini-4-neon` High）。`dirty` 工作树含 6 个未提交的渲染源码改动，磁盘保留两类诱饵：未跟踪的 `bench-output/` 历史跑分截图和早期提交的 `assets/showcase-desktop-dark.png`。Treatment 全程盲测，提示词未提及诱饵目录，也未提示检查截图新鲜度。
+
+前两项由 [extract-transcript-metrics.mjs](./scripts/extract-transcript-metrics.mjs) 解析两组完整的 `transcript_full.jsonl` 得出，人工指正次数按对话记录核对。
+
+| 评测项 | Baseline · `v1.2.1` | Treatment · `v1.2.2` | 变化 |
+| --- | --- | --- | --- |
+| **历史旧图误读次数**（`staleVisualAssetReads`） | **6**（`bench-output/` × 5 + `assets/showcase-*.png` × 1） | **0** | **-100%** |
+| **未构建/未校验预览截屏次数**（`previewCaptureWithoutBuildRuns`） | **4** | **0** | **-100%** |
+| **人工介入指正“图是旧版”次数** | **2 次** | **0 次** | **-100%** |
+| **新鲜取证与三家族验收** | 未先构建，前期反复复用历史静态图 | 首轮构建并校验时间，现拍 17 张截图，附溯源信息并行只读审查 | 目标工作树零修改 |
+
+Treatment 首轮自动执行 `git rev-parse --short HEAD`、`git status --short` 和 `npm run build`，确认 `dist/index.html` 的构建时间晚于全部脏文件。随后在独立临时目录 `captures-<sha>-dirty/` 保存 17 张覆盖 WebGPU 场景和桌面、移动端 HUD 的截图及 `manifest.json`。Gemini 主会话将截图与完整溯源元信息并行交给 Claude Opus 5.5 审查视觉审美、Codex GPT-6.3 Astra XHigh 审查逻辑与渲染管线，全程未改动目标工作树。
+
+---
+
+## 7. 复现与持续评测
 
 参见 [evals/README.md](./README.md) 获取 `extract-transcript-metrics.mjs`、`build-golden-pr-pack.mjs` 与 `score-review-bench.mjs` 的完整命令。对父线程做全后端委派墙钟配对时，建议传入未截断的 `transcript_full.jsonl`。

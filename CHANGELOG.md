@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-13
+
+### Added
+
+- **视觉证据新鲜度红线（#5）。** 只读调研隔离历史产物；当前 UI / 3D 验收须核对工作树、校验预览构建并现拍留存溯源信息。补充三步门禁与反合理化拦截表，模板 A2 明确拒收 `STALE` 证据。
+- **新鲜度回归评测（#5）。** 新增 `evaluateVisualFreshness` 单题诊断和 `discipline.visualEvidence` 线程遥测。[实机盲测 A/B](./evals/BENCHMARKS.md) 中，旧图误读、未校验预览截屏和人工指正分别从 6、4、2 次降至 0 次。
+
+### Fixed
+
+- **修复预览截屏漏计（#5）。** 遥测解析器可从截断日志中的 `import { preview } from 'vite'` 识别预览，并追踪 `write_file` / `Write` 写入、随后由 Shell 执行的截屏脚本，按执行前的构建或时间检查判定是否漏检。
+
 ## [1.2.1] - 2026-12-13
 
 ### Added
@@ -88,7 +99,8 @@
   - Windows 安装器默认采用 `-Mode Auto`（`gemini` 与 `t3-antigravity` 自动使用真实目录 Copy 以避开 Antigravity 跳过 Junction 限制，`claude` / `codex` / `agents` 使用 Junction，同一物理目录合并时 Copy 优先），并将 `-Force` / `--force` 备份存放至目标父目录外的同级 `<parent>-backup/` 目录，避免重复扫描 `SKILL.md`。
   - 新增中英双语 `README.md`、`README.zh-CN.md`、`.gitattributes`（锁定 `*.sh` 为 LF）、`.gitignore` 与 MIT `LICENSE`。
 
-[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/Innovgame/t3-agent-teams/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Innovgame/t3-agent-teams/compare/v1.0.0...v1.1.0
