@@ -8,17 +8,15 @@ description: >-
 
 # T3 Code 多智能体编排
 
-适用于 T3 Code 顶层项目和 Scratch 会话。用户明确指定的分工、范围与交付条件优先。若你是被委派的子 Agent，直接完成收到的任务并回报验证结果，跳过本编排流程，禁止嵌套委派。
-
-面向用户的摘要和任务输出使用用户当前的对话语言。
+用户指定的分工、范围与交付条件优先。子 Agent 跳过编排，直接完成任务并回报验证结果，禁止嵌套委派。摘要和任务输出沿用用户当前语言。
 
 ## 主会话铁律（红线）
 
 1. **全局写边界**：Neon / Claude 直改所有仓库文件（源码、文档、SVG、评测、配置与脚本）仅限 ≤3 行定点修复，超出必派 `builder`，禁止自免。Codex 顶层可直接单线实施，并行仍派 `builder`。
 2. **委派前预检**：首次委派前必跑 `orchestrator_capabilities`、`resolve-models`、`ensure-codegraph`，只读/脏仓不免；M/L 审前冻结工作树跑 `--sync`。用户明确禁写盘时改用下述只读预检。
 3. **只用 T3**：每次委派、审查、复查或修复都新建 `delegate_task`；禁用 `invoke_subagent`、`swarm`、`t3_thread_send` 续接旧线程或替代委派。
-4. **异步派发即收手**：并行任务一次发完，立即结束当前回合等系统唤醒。禁止主动轮询 `task_status` 或用 `sleep`、定时器监控；仅当唤醒通知明确要求读取结果时才调用对应 `task_status`。
-5. **防 Context Rot**：每完成一个可独立提交的里程碑，或单线程上下文逼近 ~200K tokens，主动建议用户执行 `/compact` 或带结构化摘要（已完成项、未决问题、关键路径、下一委派边界）开新线程。
+4. **异步派发即收手**：同波次并行任务在同一回合一次发完，立即结束回合等系统唤醒。禁止主动轮询 `task_status` 或用 `sleep`、定时器监控；仅按唤醒通知的明确要求调用 `task_status` 读结果。
+5. **防 Context Rot**：完成可独立提交的里程碑或上下文逼近 ~200K tokens，主动建议 `/compact` 或开新线程。多次压缩或近 ~400K 时优先带结构化摘要（已完成项、未决问题、关键路径、下一委派边界）切新线程。
 6. **实拍隔离**：验收/评估 UI、3D 禁用历史图。当前工作树新构建或直连 dev server 现拍至独立临时目录，标注 HEAD SHA、工作树状态、来源；禁写回 `bench-output/`、`assets/`。
 
 ## 默认角色
@@ -31,7 +29,7 @@ description: >-
 | `logic_reviewer` · 深度逻辑与方案审查者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"xhigh"}`（默认），`plan_critique` 为 `high`，`plan_critique_high_risk` 为 `xhigh`，`code_review_max` 为 `max` | 全新上下文、只读。核查方案前提、调用方及代码中的逻辑、边界、竞态、安全、性能与测试缺口。 |
 | `global_reviewer` · 全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}`（默认），`deep` 为 `xhigh` | 全新上下文、只读。核查规格偏移、跨模块契约、架构一致性及 UI 和文档同步。 |
 
-上表为 Layer 0 默认值。另有两个视觉角色：
+Layer 0 另含两个视觉角色：
 
 - `designer`：`antigravity` / `gemini-4-neon`，`thought_level` 为 `high`，`deep` 为 `xhigh`。
 - `visual_reviewer`：`codex` / `gpt-6.3-astra`，`reasoningEffort` 为 `high`，`deep` 为 `xhigh`。
@@ -40,8 +38,9 @@ description: >-
 ## T3 Code 委派协议
 
 - 每线程按[运行时解析与容错细则](./references/task-templates.md#运行时解析与容错细则)预检。用户当轮指定优先，配置非法即停；需批准的覆写先确认，仅按 `trustedFallbacks` 兜底。
-- 按下表设置 `delegate_task.role`。子 Agent 不继承对话；按[任务与审查模板](./references/task-templates.md)写自包含 `task`，附证据或精确引用和必填 `CodeGraph:` 结果。
-- `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。下表非瞬时任务统一 `mode: "async"`，禁用 `mode: "wait"`（仅等 45 秒）。
+- 压缩后首次 `delegate_task` 前核对 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 及各 provider 的 `target.options`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，禁猜键名。
+- 按表选 `role`。子 Agent 不继承对话，按[模板](./references/task-templates.md)写自包含 `task`，附证据或精确引用，必填 `CodeGraph:`。
+- `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。非瞬时任务用 `mode: "async"`，禁用 `mode: "wait"`（仅等 45 秒）。
 - 普通只读调研照常执行 `ensure-codegraph`。用户明确禁止任何磁盘写入时传 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `--sync` 互斥。
 
 | 解析角色 | `role` | 权限 |

@@ -42,6 +42,366 @@ const mcp = (name, args) => ({
   args: { ServerName: '"t3-code"', ToolName: JSON.stringify(name), Arguments: args },
 });
 
+async function transcript(t, ...rows) {
+  return readTranscript(fixture(t)('sample.jsonl', rows.map(row => JSON.stringify(row)).join('\n')));
+}
+
+const at = seconds => new Date(Date.UTC(2025, 0, 1, 0, 0, seconds)).toISOString();
+const item = (seconds, payload) => ({ timestamp: at(seconds), type: 'response_item', payload });
+const invoke = (seconds, call_id, name, args) =>
+  item(seconds, { type: 'function_call', name, call_id, arguments: JSON.stringify(args) });
+const output = (call_id, value) =>
+  item(4, { type: 'function_call_output', call_id, output: value });
+const wakeup = taskId => 'Delegated task ' + taskId + ' (Check) in child thread child [completed]';
+
+test('compact failed tool result cannot claim a later successful retry', async t => {
+  const taskId = 'delegate-task:retry';
+  const call = mcp('delegate_task', { clientRequestId: 'retry' });
+  const { discipline: d } = await transcript(t,
+    { created_at: at(0), tool_calls: [call] },
+    { type: 'TOOL_RESULT', status: 'FAILED', content: 'call_mcp_tool failed: invalid arguments' },
+    { created_at: at(2), tool_calls: [call] },
+    { type: 'TOOL_RESULT', content: JSON.stringify({ taskId }) },
+    { created_at: at(7), content: wakeup(taskId) });
+  assert.deepEqual(d.delegations.runs.map(r => [r.status, r.wallSec]), [['rejected', null], ['completed', 5]]);
+  assert.equal(d.stallSignals.rejectedDelegateCalls, 1);
+});
+
+test('pretty-printed rejection with a task ID cannot consume the retry wakeup', async t => {
+  const taskId = 'delegate-task:retry';
+  const call = mcp('delegate_task', { clientRequestId: 'retry' });
+  const { discipline: d } = await transcript(t,
+    { tool_calls: [call] },
+    { type: 'TOOL_RESULT', content: JSON.stringify({ taskId, status: 'FAILED' }, null, 2) },
+    { tool_calls: [call] }, { tool_results: [{ taskId }] }, { content: wakeup(taskId) });
+  assert.deepEqual(d.delegations.runs.map(r => r.status), ['rejected', 'completed']);
+  assert.equal(d.stallSignals.rejectedDelegateCalls, 1);
+});
+
+test('confirmed tasks sharing a request ID wake by full task ID', async t => {
+  const call = mcp('delegate_task', { clientRequestId: 'review' });
+  const a = 'delegate-task:review:a', b = 'delegate-task:review:b';
+  const { discipline: d } = await transcript(t, { tool_calls: [call, call] },
+    { tool_results: [{ taskId: a }, { taskId: b }] }, { content: wakeup(b) });
+  assert.deepEqual(d.delegations.runs.map(r => [r.taskId, r.status]), [[a, 'pending'], [b, 'completed']]);
+});
+
+test('explicit failures override task IDs in direct results', async t => {
+  const taskId = 'delegate-task:bad';
+  const failures = ['invalid', 'Failed', 'ERROR', 'Rejected'].map(status => ({ status, taskId }));
+  failures.push({ error: 'bad', taskId }, { is_error: true, taskId }, { isError: true, taskId },
+    { _tag: 'OrchestratorMcpFailure', code: 'invalid_request' },
+    'call_mcp_tool failed: invalid arguments', 'delegate_task failed');
+  const { discipline: d } = await transcript(t, ...failures.flatMap((result, i) => [
+    invoke(0, String(i), 'delegate_task', {}), output(String(i), JSON.stringify(result)),
+  ]));
+  assert.equal(d.stallSignals.rejectedDelegateCalls, failures.length);
+  assert.ok(d.delegations.runs.every(r => r.status === 'rejected' && !r.taskId));
+});
+
+test('confirmed task wakes before an unanswered retry with the same request ID', async t => {
+  const args = { clientRequestId: 'retry' }, taskId = 'delegate-task:retry';
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'a', 'delegate_task', args), invoke(2, 'b', 'delegate_task', args),
+    output('a', { taskId }), item(9, { type: 'user_message', message: wakeup(taskId) }),
+    item(10, { type: 'function_call_output', call_id: 'b', status: 'FAILED', output: '' }));
+  assert.deepEqual(d.delegations.runs.map(r => [r.status, r.wallSec]), [['completed', 9], ['rejected', null]]);
+});
+
+test('compact exact title beats duplicate request IDs behind an unrelated tool', async t => {
+  const call = title => mcp('delegate_task', { clientRequestId: 'retry', title });
+  const taskId = 'delegate-task:retry';
+  const { discipline: d } = await transcript(t,
+    { created_at: at(0), tool_calls: [{ name: 'read_file' }, call('First'), call('Second')] },
+    { tool_results: [{ taskId, link: '[Second](t3-thread://child)' }, 'ok', { isError: true }] },
+    { created_at: at(8), content: wakeup(taskId) });
+  assert.deepEqual(d.delegations.runs.map(r => [r.status, r.wallSec]), [['rejected', null], ['completed', 8]]);
+});
+
+test('compact rejection without a task ID selects the unique delegate title', async t => {
+  const call = title => mcp('delegate_task', { title });
+  const taskId = 'delegate-task:first';
+  for (const identity of [{ title: 'Second' }, { link: '[Second](t3-thread://child)' }]) {
+    const { discipline: d } = await transcript(t,
+      { tool_calls: [{ name: 'read_file' }, call('First'), call('Second')] },
+      { tool_results: [{ status: 'REJECTED', ...identity }, { taskId, title: 'First' }, 'ok'] },
+      { content: wakeup(taskId) });
+    assert.deepEqual(d.delegations.runs.map(r => r.status), ['completed', 'rejected']);
+    assert.equal(d.stallSignals.rejectedDelegateCalls, 1);
+  }
+});
+
+test('compact status results cannot bind an old task to a new delegate', async t => {
+  const status = mcp('task_status', { taskId: 'old' });
+  const delegate = mcp('delegate_task', { clientRequestId: 'new' });
+  for (const identity of [{}, { toolName: 'task_status' }, { name: 'task_status' }, { tool_name: 'task_status' }]) {
+    const { discipline: d } = await transcript(t,
+      { tool_calls: [status, delegate] },
+      { tool_results: [{ ...identity, taskId: 'old', childThreadId: 'child' }, { status: 'REJECTED' }] });
+    assert.deepEqual(d.delegations.runs.map(r => [r.status, r.taskId]), [['rejected', undefined]]);
+    assert.equal(d.stallSignals.rejectedDelegateCalls, 1);
+  }
+});
+
+test('compact slots honor explicit tool names and out-of-order status IDs', async t => {
+  const { discipline: d } = await transcript(t,
+    { tool_calls: [mcp('delegate_task', {}), { name: 'read_file' }, mcp('task_status', { taskId: 'old' })] },
+    { tool_results: [{ name: 'read_file', content: 'ok' }, { taskId: 'old' }, { status: 'REJECTED' }] });
+  assert.equal(d.stallSignals.rejectedDelegateCalls, 1);
+});
+
+test('compact model breaks tied title and ID matches, but a unique ID beats model', async t => {
+  const call = (clientRequestId, model) => mcp('delegate_task', { title: 'Check', clientRequestId, target: { model } });
+  const { discipline: d } = await transcript(t,
+    { tool_calls: [call('same', 'alpha'), call('same', 'beta'), call('other', 'gamma')] },
+    { tool_results: [
+      { taskId: 'delegate-task:same', title: 'Check', model: 'beta' },
+      { taskId: 'delegate-task:other', title: 'Check', model: 'alpha' },
+      { status: 'REJECTED' },
+    ] });
+  assert.deepEqual(d.delegations.runs.map(r => r.taskId), [undefined, 'delegate-task:same', 'delegate-task:other']);
+});
+
+test('ACP shell decodes each launch independently and skips mixed status results', async t => {
+  const launch = taskId => ({ structuredContent: { taskId, childThreadId: 'child', status: 'running' } });
+  const cmd = 'acp-mcp-call delegate_task -';
+  const lines = (...values) => values.map(v => JSON.stringify(v)).join('\n');
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'a', 'exec_command', { cmd: [cmd, cmd, cmd].join('; ') }),
+    output('a', lines(launch('a'), { ...launch('bad'), isError: true }, launch('b'))),
+    invoke(1, 'b', 'exec_command', { cmd: cmd + '; acp-mcp-call task_status -' }),
+    output('b', lines(launch('c'), launch('old'))),
+    invoke(2, 'c', 'exec_command', { cmd }),
+    output('c', lines({ taskId: 'incomplete' }, { ...launch('bad'), error: 'failed' },
+      { taskId: 'old', childThreadId: 'child', status: 'completed', latestTerminalRunId: 'done' })),
+    invoke(3, 'd', 'exec_command', { cmd: 'acp-mcp-call task_status -; echo "avoid task_status" | ' + cmd }),
+    output('d', lines(launch('old'), launch('d'))));
+  assert.deepEqual(d.delegations.runs.map(r => r.taskId), ['a', 'b', 'c', 'd']);
+});
+
+test('ACP text failures consume a launch slot and queried status IDs are never imported', async t => {
+  const cmd = 'acp-mcp-call delegate_task -; acp-mcp-call task_status \'{"taskId":"old-task-id"}\'';
+  const old = JSON.stringify({ structuredContent: { taskId: 'old-task-id', childThreadId: 'child', status: 'running' } });
+  const next = JSON.stringify({ taskId: 'new', childThreadId: 'child', status: 'running' });
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'a', 'exec_command', { cmd }),
+    output('a', 'call_mcp_tool failed: invalid arguments\n' + old),
+    invoke(1, 'b', 'exec_command', { cmd }), output('b', old));
+  assert.equal(d.delegations.total, 0);
+  const retry = await transcript(t,
+    invoke(2, 'c', 'exec_command', { cmd: "acp-mcp-call delegate_task '{\"role\":\"review\"}'; " + cmd }),
+    output('c', 'call_mcp_tool failed: invalid arguments\n' + next + '\n' + old));
+  assert.deepEqual(retry.discipline.delegations.runs.map(r => [r.taskId, r.role]), [['new', 'unknown']]);
+});
+
+test('mixed ACP commands keep launch metadata separate from status arguments', async t => {
+  const args = JSON.stringify({ role: 'review', target: { model: 'alpha' }, isolation: 'worktree', clientRequestId: 'req' });
+  const status = JSON.stringify({ taskId: 'old' });
+  for (const cmd of [
+    "acp-mcp-call delegate_task '" + args + "'; acp-mcp-call task_status '" + status + "'",
+    "acp-mcp-call delegate_task - <<'END'\n" + args + "\nEND\nacp-mcp-call task_status '" + status + "'",
+    "echo '" + args + "' | & $env:T3_ACP_MCP_CALL delegate_task -\necho '" + status + "' | & $env:T3_ACP_MCP_CALL task_status -",
+  ]) {
+    const launch = taskId => JSON.stringify({ structuredContent: { taskId, childThreadId: 'child', status: 'running' } });
+    const { discipline: d } = await transcript(t,
+      invoke(0, 'a', 'exec_command', { cmd }), output('a', launch('new') + '\n' + launch('old')));
+    assert.deepEqual(d.delegations.runs.map(r => [r.role, r.model, r.isolation, r.clientRequestId]),
+      [['review', 'alpha', 'worktree', 'req']]);
+  }
+});
+
+test('exec patch documentation and script readers never count as preflight', async t => {
+  const scripts = 'ensure-codegraph.sh --sync resolve-models.sh';
+  const patch = '*** Begin Patch\n*** Add File: docs.md\n+' + scripts + '\n*** End Patch';
+  const { discipline: d } = await transcript(t,
+    item(0, { type: 'custom_tool_call', name: 'exec', input: 'await tools.apply_patch(' + JSON.stringify(patch) + ')' }),
+    ...['Get-Content', 'cat', 'head', 'tail', 'rg', 'grep', 'Select-String'].map(reader =>
+      invoke(1, reader, 'exec_command', { cmd: reader + ' ' + scripts })),
+    invoke(2, 'js', 'exec', 'fs.readFileSync("' + scripts + '")'));
+  assert.deepEqual([d.ensureCodegraphRuns, d.ensureCodegraphSyncRuns, d.resolveModelsRuns], [0, 0, 0]);
+  assert.equal(d.orchestratorEdits.directRepoEditCalls, 1);
+});
+
+test('raw patch literals preserve backslashes and only executable preflight commands count', async t => {
+  const patch = '*** Begin Patch\n*** Update File: docs/guide.md\n@@\n' +
+    '+Run ensure-codegraph.sh --sync and resolve-models.sh\\n+x\\n+y\\n+z\n*** End Patch';
+  const source = 'await tools.apply_patch(String.raw`' + patch + '`)';
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'patch', 'exec', source),
+    invoke(1, 'js', 'exec', "fs.promises.readFile('skills/scripts/ensure-codegraph.sh'); readFile('resolve-models.sh')"),
+    ...["sed -n '1,20p'", 'awk', 'less', 'more', 'type', 'echo'].map(reader =>
+      invoke(2, reader, 'exec_command', { cmd: reader + ' skills/scripts/resolve-models.sh ensure-codegraph.sh' })));
+  assert.equal(d.orchestratorEdits.directRepoEditCalls, 1);
+  assert.deepEqual(d.orchestratorEdits.editedRepoFiles, ['docs/guide.md']);
+  assert.equal(d.orchestratorEdits.bigRepoEditCalls, 0);
+  assert.deepEqual([d.ensureCodegraphRuns, d.ensureCodegraphSyncRuns, d.resolveModelsRuns], [0, 0, 0]);
+  const cmd = 'await tools.exec_command({cmd: `echo ready; sh ensure-codegraph.sh --sync; sh resolve-models.sh`})';
+  const { discipline: adjacent } = await transcript(t, invoke(3, 'both', 'exec', source + '; ' + cmd));
+  assert.deepEqual([adjacent.ensureCodegraphRuns, adjacent.ensureCodegraphSyncRuns, adjacent.resolveModelsRuns], [1, 1, 1]);
+});
+
+test('exec decodes JS patch literals once, preserving escaped newlines and CRLF paths', async t => {
+  const patch = '*** Begin Patch\r\n*** Add File: src\\a.ts\r\n+const s = "a\\n+b\\n+c\\n+d";\r\n*** End Patch';
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'js', 'exec', 'tools.apply_patch(' + JSON.stringify(patch) + ')'));
+  assert.deepEqual(d.orchestratorEdits.editedRepoFiles, ['src/a.ts']);
+  assert.equal(d.orchestratorEdits.bigRepoEditCalls, 0);
+});
+
+test('raw code starting with a quoted directive is not a truncated JSON string', async t => {
+  const edits = await editMetrics(t, { tool_calls: [
+    { name: 'write_file', args: { Path: 'src/a.js', Content: '"use strict";\nconst s = "a\\nb\\nc\\nd";' } },
+  ] });
+  assert.equal(edits.directRepoEditCalls, 1);
+  assert.equal(edits.bigRepoEditCalls, 0);
+});
+
+test('rollout caps cached tokens at inclusive input', async t => {
+  const usage = { input_tokens: 10, cached_input_tokens: 50, output_tokens: 2 };
+  const { tokens } = await transcript(t, { type: 'token_usage_record', payload: { usage } });
+  assert.deepEqual([tokens.cacheReadTokens, tokens.totalTokens, tokens.peakContextTokens], [10, 12, 10]);
+});
+
+test('reusing a rollout call ID for an unrelated tool drops the stale delegate slot', async t => {
+  const { discipline: d } = await transcript(t, invoke(0, 'a', 'delegate_task', {}),
+    invoke(1, 'a', 'read_file', {}), output('a', { taskId: 'unrelated' }));
+  assert.equal(d.delegations.runs[0].taskId, undefined);
+});
+
+test('rollout counts inclusive input once and attributes each usage record to its current model', async t => {
+  const usage = { input_tokens: 100, cached_input_tokens: 80, output_tokens: 5 };
+  const record = { type: 'token_usage_record', payload: { usage } };
+  const { tokens, timing } = await transcript(t,
+    { ...record, timestamp: at(0) },
+    { type: 'session_meta', payload: { model: 'alpha' } }, record,
+    { type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: usage } } },
+    { type: 'turn_context', payload: { model: 'beta' } },
+    { type: 'event_msg', payload: { type: 'item_completed', usage } },
+    { ...record, timestamp: at(12), payload: { usage: { input_tokens: 200, output_tokens: 7 } } });
+  const { models, ...counts } = tokens;
+  assert.deepEqual(counts, { plannerTurns: 3, inputTokens: 240, cacheReadTokens: 160,
+    outputTokens: 17, totalTokens: 417, peakContextTokens: 200, cacheHitRatio: 0.4 });
+  assert.deepEqual(models.alpha, { turns: 1, inputTokens: 20, cacheReadTokens: 80, outputTokens: 5, totalTokens: 105 });
+  assert.deepEqual(models.unknown, models.alpha);
+  assert.equal(models.beta.totalTokens, 207);
+  assert.deepEqual(timing, { wallClockSec: 12, activeSpanSec: 12, avgSecPerTurn: 4 });
+});
+
+test('rollout pairs out-of-order outputs by call ID and consumes mirrored prompts only once', async t => {
+  const args = { clientRequestId: 'retry', target: { model: 'alpha' } };
+  const taskId = 'node:delegated-task:delegate-task%3Aserver';
+  const message = wakeup(taskId) + '\nUse task_status with taskId ' + taskId + ' to read the result';
+  const { discipline: d } = await transcript(t,
+    invoke(0, 'a', 'delegate_task', args), invoke(3, 'b', 'mcp__t3_code_direct__delegate_task', args),
+    output('b', [{ type: 'text', text: JSON.stringify({ taskId, childThreadId: 'child' }) }]),
+    output('a', 'OrchestratorMcpFailure: Provider is not authenticated'),
+    invoke(5, 'c', 't3_thread_wait', {}),
+    item(6, { type: 'message', role: 'assistant', content: [{ text: message }] }),
+    item(9, { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }] }),
+    { timestamp: at(9), type: 'event_msg', payload: { type: 'user_message', message: message.replace('\n', ' \r\n') + '\n' } },
+    invoke(10, 'd', 'task_status', { taskId }), invoke(11, 'e', 'task_status', { taskId }));
+  assert.deepEqual(d.delegations.runs.map(r => [r.status, r.taskId, r.wallSec]),
+    [['rejected', undefined, null], ['completed', taskId, 6]]);
+  assert.deepEqual(d.delegations.timingSummary, { pairedCount: 1, completedCount: 1, failedCount: 0,
+    cancelledCount: 0, rejectedCount: 1, medianWallSec: 6, maxWallSec: 6 });
+  const s = d.stallSignals;
+  assert.deepEqual([s.rejectedDelegateCalls, s.threadWaitCount, s.resultReadTaskStatusCalls,
+    s.forbiddenTaskStatusPollingCalls], [1, 1, 1, 1]);
+});
+
+test('rollout custom calls track scripts, patches, and shell output with a user event wakeup', async t => {
+  const custom = (call_id, name, input) => item(0, { type: 'custom_tool_call', call_id, name, input });
+  const patch = '*** Begin Patch\n*** Add File: src/a.ts\n+1\n+2\n+3\n+4\n*** End Patch';
+  const taskId = 'delegate-task:shell';
+  const { discipline: d } = await transcript(t,
+    { type: 'token_usage_record', payload: { usage: { input_tokens: 200000, cached_input_tokens: 100000 } } },
+    custom('a', 'exec', 'await tools.exec_command({cmd: "pwsh ensure-codegraph.ps1 -Sync"})'),
+    custom('b', 'exec', 'sh resolve-models.sh'), custom('c', 'apply_patch', patch),
+    custom('d', 'exec', 'await tools.apply_patch(' + JSON.stringify(patch) + ')'),
+    custom('e', 'exec', 'acp-mcp-call delegate_task -'),
+    item(1, { type: 'custom_tool_call_output', call_id: 'e', output: { structuredContent: { taskId, childThreadId: 'child' } } }),
+    { type: 'event_msg', timestamp: at(6), payload: { type: 'user_message', message: wakeup(taskId) } });
+  assert.deepEqual([d.ensureCodegraphRuns, d.ensureCodegraphSyncRuns, d.resolveModelsRuns], [1, 1, 1]);
+  assert.equal(d.orchestratorEdits.bigRepoEditsAtHighContext, 2);
+  assert.equal(d.delegations.runs[0].wallSec, 6);
+  assert.equal(d.stallSignals.forbiddenTaskStatusPollingCalls, 0);
+});
+
+test('compact edit fields decode individually and sum visible chunk maxima through truncation', async t => {
+  const four = JSON.stringify('a\nb\nc\nd');
+  const chunks = [{ Target: 'a\nb', Replacement: 'a\nb' }, { Replacement: 'c\nd' }];
+  const calls = [
+    ['edit_file', { Target: four }], ['edit_file', { Replacement: four.slice(0, -1) + '\\' }],
+    ['write_file', { Content: four }], ['NotebookEdit', { new_source: four }],
+    ['Edit', { old_string: four }], ['Edit', { new_string: four }],
+    ['replace_file_content', { TargetContent: four }], ['replace_file_content', { ReplacementContent: four }],
+    ['edit_file', { Edits: [{ Target: JSON.stringify('a\nb') }, { Replacement: JSON.stringify('c\nd') }] }],
+    ['edit_file', { Edits: JSON.stringify(chunks) }],
+    ['edit_file', { Edits: JSON.stringify(chunks).slice(0, -3) }],
+    ['edit_file', { Edits: JSON.stringify(JSON.stringify(chunks)).slice(0, -5) }],
+  ].map(([name, args]) => ({ name, args: { Path: '"src/a.ts"', ...args } }));
+  const edits = await editMetrics(t, { input_tokens: 200000, tool_calls: [...calls,
+    { name: 'edit_file', args: { Path: 'src/a.ts', Edits: chunks.slice(0, 1) } }] });
+  assert.equal(edits.directRepoEditCalls, calls.length + 1);
+  assert.equal(edits.bigRepoEditCalls, calls.length);
+  assert.equal(edits.bigRepoEditsAtHighContext, calls.length);
+});
+
+test('compact rejection evicts both unbound and reused IDs before a later retry', async t => {
+  const taskId = 'delegate-task:retry';
+  const args = { title: 'Check', target: { model: 'alpha' } };
+  const retry = { ...args, clientRequestId: 'retry' };
+  const { discipline: d } = await transcript(t,
+    { created_at: at(0), tool_calls: [mcp('delegate_task', args), mcp('delegate_task', retry)] },
+    { type: 'GENERIC', status: 'INVALID', error: 'unknown tool', content: 'Error invalid tool call' },
+    { type: 'TOOL_RESULT', content: 'Invalid parameters' },
+    { created_at: at(10), tool_calls: [mcp('delegate_task', { target: 'invalid' }), mcp('delegate_task', args)] },
+    { tool_results: [{ isError: true }, { content: JSON.stringify({ taskId, childThreadId: 'child', model: 'alpha' }) }] },
+    { created_at: at(376), content: wakeup(taskId) },
+    { created_at: at(377), content: wakeup('delegate-task:other') });
+  assert.deepEqual(d.delegations.runs.map(r => r.status), ['rejected', 'rejected', 'rejected', 'completed']);
+  assert.equal(d.stallSignals.malformedDelegateTargetCalls, 1);
+  assert.equal(d.stallSignals.rejectedDelegateCalls, 3);
+  assert.equal(d.delegations.timingSummary.maxWallSec, 366);
+});
+
+test('mixed compact call IDs keep unrelated outputs and failed attempts out of the retry', async t => {
+  const first = { ...mcp('delegate_task', { clientRequestId: 'same' }), id: 'early' };
+  const second = mcp('delegate_task', { clientRequestId: 'same' });
+  const taskId = 'delegate-task:assigned';
+  const { discipline: d } = await transcript(t,
+    { created_at: at(0), tool_calls: [first, { name: 'read_file', id: 'read' }, second] },
+    { type: 'TOOL_RESULT', tool_call_id: 'read', content: 'unknown tool' },
+    { type: 'TOOL_RESULT', tool_call_id: 'early', content: '{"error":"unavailable"}' },
+    { type: 'GENERIC', content: JSON.stringify({ taskId, childThreadId: 'child' }) },
+    { created_at: at(3), content: wakeup(taskId) });
+  assert.deepEqual(d.delegations.runs.map(r => [r.status, r.taskId]), [['rejected', undefined], ['completed', taskId]]);
+});
+
+test('ACP shell recovers multiple accepted IDs, excludes status reads and splits sync commands', async t => {
+  const first = 'node:delegated-task:first', second = 'node:delegated-task:second';
+  const accepted = taskId => ({ structuredContent: { taskId, childThreadId: 'child', status: 'starting' } });
+  const cmd = 'echo \'{"role":"review","isolation":"worktree","target":{"model":"alpha"}}\' | & $env:T3_ACP_MCP_CALL delegate_task -';
+  const { discipline: d } = await transcript(t,
+    { created_at: at(0), tool_calls: [
+      { name: 'bash', args: { command: 'cat ensure-codegraph.sh && sh ensure-codegraph.sh && pwsh ensure-codegraph.ps1 -Sync' } },
+      { name: 'bash', args: { command: 'sh ensure-codegraph.sh --sync' } },
+      { name: 'run_command', args: { CommandLine: JSON.stringify(cmd) } },
+      { name: 'run_command', args: { CommandLine: 'acp-mcp-call task_status -' } },
+    ] },
+    { tool_results: ['ok', 'ok', [accepted(first), accepted(first), accepted(second)], accepted(first)] },
+    { created_at: at(1), tool_calls: [{ name: 'run_command', args: { CommandLine: 'node -e "...\n<truncated 99 bytes>' } }] },
+    { type: 'GENERIC', content: 'Command output:\n' + JSON.stringify(accepted('delegate-task:third')) },
+    { created_at: at(4), content: wakeup(second) },
+    { created_at: at(6), content: wakeup(first) });
+  assert.deepEqual([d.ensureCodegraphRuns, d.ensureCodegraphSyncRuns], [3, 2]);
+  assert.equal(d.delegations.total, 3);
+  assert.deepEqual(d.delegations.runs.map(r => [r.taskId, r.wallSec]),
+    [[first, 6], [second, 4], ['delegate-task:third', null]]);
+  const run = d.delegations.runs[0];
+  assert.deepEqual([run.role, run.isolation, run.model], ['review', 'worktree', 'alpha']);
+});
+
 test('decode wrapped fields, complete objects and compact Arguments without guessing partial values', () => {
   assert.equal(unwrapJsonString(JSON.stringify(JSON.stringify('delegate_task'))), 'delegate_task');
   const expected = { clientRequestId: 'req', role: 'review', isolation: 'worktree',
@@ -96,8 +456,8 @@ test('transcript CLI handles model turns, idle gaps, wrappers, scripts and stall
   assert.deepEqual(runs.map(r => [r.clientRequestId, r.status, r.wallSec]),
     [['req', 'pending', null], [null, 'pending', null]]);
   assert.deepEqual(timingSummary, { pairedCount: 0, completedCount: 0, failedCount: 0, cancelledCount: 0,
-    medianWallSec: null, maxWallSec: null });
-  assert.deepEqual(d.stallSignals, { taskCancelCount: 1, threadReadCount: 1,
+    rejectedCount: 0, medianWallSec: null, maxWallSec: null });
+  assert.deepEqual(d.stallSignals, { taskCancelCount: 1, threadReadCount: 1, threadWaitCount: 0, rejectedDelegateCalls: 0,
     malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 2, forbiddenTaskStatusPollingCalls: 1, resultReadTaskStatusCalls: 0 });
   assert.equal(d.toolCallTotal, 12);
@@ -207,7 +567,7 @@ test('parent wakeups time concurrent delegations in dispatch order across backen
   ]);
   assert.equal(runs[2].startedAt, Date.parse(rows[1].created_at));
   assert.deepEqual(timingSummary, { pairedCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 1,
-    medianWallSec: 5.5, maxWallSec: 720 });
+    rejectedCount: 0, medianWallSec: 5.5, maxWallSec: 720 });
   const md = extract(input);
   assert.ok(md.includes('| clientRequestId | role | model | status | wallSec |'));
   assert.ok(md.includes('| cx-2 | implementation | gpt | completed | 5.5 |'));
@@ -225,7 +585,7 @@ test('reused request IDs pair FIFO and only finite wall times contribute to the 
   const { runs, timingSummary } = JSON.parse(extract(input, '--json')).discipline.delegations;
   assert.deepEqual(runs.map(r => [r.status, r.wallSec]), [['completed', 4], ['failed', 0], ['cancelled', null]]);
   assert.deepEqual(timingSummary, { pairedCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 1,
-    medianWallSec: 2, maxWallSec: 4 });
+    rejectedCount: 0, medianWallSec: 2, maxWallSec: 4 });
 });
 
 test('task_status consumes one matching result-read prompt per call', t => {
@@ -285,7 +645,7 @@ test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers no
     ['ag-deferred', 'pending', null],
   ]);
   assert.deepEqual(d.stallSignals, {
-    taskCancelCount: 1, threadReadCount: 1,
+    taskCancelCount: 1, threadReadCount: 1, threadWaitCount: 0, rejectedDelegateCalls: 0,
     malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
     resultReadTaskStatusCalls: 1,
@@ -682,7 +1042,7 @@ test('delegations without clientRequestId pair via returned taskId or fallback w
   ]);
   assert.deepEqual(timingSummary, {
     pairedCount: 3, completedCount: 2, failedCount: 1, cancelledCount: 0,
-    medianWallSec: 40, maxWallSec: 60,
+    rejectedCount: 0, medianWallSec: 40, maxWallSec: 60,
   });
   const md = extract(input);
   assert.ok(md.includes('| uuid-logic-1 | review | gpt-6.3-astra | completed | 40 |'));

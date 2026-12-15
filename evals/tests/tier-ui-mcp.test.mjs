@@ -306,6 +306,27 @@ test('delegation requires async structured targets and distinguishes no-write pr
   }
 });
 
+test('delegation recovers schema after compaction and dispatches each wave in one turn within budget', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const skill = read('SKILL.md');
+  assert.ok(skill.replace(/\n$/, '').split('\n').length <= 120);
+  assert.ok([...skill].length <= 7500);
+  assert.match(skill, /^4\. .*同波次并行任务在同一回合一次发完.*结束.*回合.*唤醒/m);
+  assert.match(skill, /^5\. .*多次压缩或.*~400K.*优先.*结构化.*新线程/m);
+
+  const protocol = skill.split('## T3 Code 委派协议')[1].split('\n## ')[0];
+  const runtime = read('references/task-templates.md').split('## 运行时解析与容错细则')[1].split('\n2. ')[1].split('\n3. ')[0];
+  for (const section of [protocol, runtime]) {
+    assert.match(section, /非瞬时.*mode: "async".*禁用.*mode: "wait"/);
+    assert.match(section, /压缩后首次 `delegate_task` 前核对.*`task`.*`role`.*`isolation`.*`mode`.*`clientRequestId`.*结构化 `target`.*`target\.options`/);
+    assert.match(section, /参数或选项首次报错.*重读工具 schema 或 `orchestrator_capabilities`.*禁猜键名/);
+  }
+  assert.match(runtime, /同一模型回合一次发完.*全部 `delegate_task`.*mode: "async".*结束.*回合.*唤醒.*禁止.*每回合/);
+  assert.match(runtime, /Antigravity.*`thought_level`.*Codex.*`reasoningEffort`.*禁用 `thinkingLevel`/);
+  assert.match(runtime, /多次压缩或.*~400K.*主动建议.*结构化.*新线程/);
+});
+
 test('exclusive external state has one operator and immutable evidence for other roles', () => {
   const templates = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', 'references', 'task-templates.md'), 'utf8');
   const contract = templates.split('## 独占外部状态环境契约')[1].split('## ')[0];

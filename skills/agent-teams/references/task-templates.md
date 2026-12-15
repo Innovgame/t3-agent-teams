@@ -10,6 +10,9 @@
    按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；其余情况停下请用户授权。
    `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
    非瞬时 `research`、`implementation`、`review`、`design` 统一 `mode: "async"`。禁用 `mode: "wait"`，其等待窗口上限为 45 秒，超时不代表任务结束。
+   - 执行 `/compact` 或上下文自动压缩后首次 `delegate_task` 前核对顶层字段 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 对象及对应的 `target.options`。禁止用 `id`、`prompt`、`implement`、`provider` 等猜测的别名。Antigravity 用 `thought_level`，Codex 用 `reasoningEffort`，禁用 `thinkingLevel`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，核实后再重试，禁猜键名。
+   - 跨家族调研、双盲审查或独立切片并行时，在同一模型回合一次发完该波全部 `delegate_task` 调用（`mode: "async"`），再结束回合等系统唤醒。禁止拆成每回合一条的串行派发。
+   - 跨多个里程碑的会话若已多次压缩或上下文逼近 ~400K tokens，主动建议用户带结构化交接摘要开新线程。按红线 5 列出已完成项、未决问题、关键路径和下一委派边界。
 3. 首次委派前对目标仓运行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1) 或 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)。普通只读调研、架构评估和脏工作树照常预检。仅用户明确禁止运行、无执行权限或非代码目录可跳过并记录原因。
    - 常规预检先写本地 `git info/exclude` 再非交互 `init`。M/L 审前冻结工作树并补跑 `-Sync` / `--sync`。
    - 用户明确禁止任何磁盘写入时，首次预检及下文所有同步步骤均改用 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `-Sync` / `--sync` 互斥。禁止写排除项、初始化或刷新。将实际结果填入 `CodeGraph:`，无法确认索引覆盖当前快照时标为不可用并直接核对源码。

@@ -131,14 +131,17 @@ node evals/scripts/extract-transcript-metrics.mjs transcript.jsonl --skill-path 
 
 `--out` 每次向历史文件追加一条 LF 结尾的 JSON。对比命令读两个单对象 UTF-8 报告，数值差为 B 减 A。使用旧版 Windows PowerShell 时请用 `| Set-Content -Encoding utf8 a.json` 保存单对象报告，避免默认重定向产生 UTF-16。
 
-- 每个输入文件代表一条线程。按物理行序处理，跳过空行，外层 JSON 损坏会报行号。只统计 `PLANNER_RESPONSE` 的令牌，缺少 type 时接受带 input_tokens 的记录。totalTokens = input + cacheRead + output，cacheHitRatio = cacheRead / (input + cacheRead)，保留 4 位小数。峰值取单轮输入与缓存之和的最大值。主线程日志未记录的子线程用量要分别提取，再按不重叠口径汇总。并行耗时以共同起止时间测量。
-- 首尾有效 created_at 之差为墙钟时间。相邻有效步骤每段按 0 到 600 秒截断并求和，再除以 plannerTurns 得到平均每轮活跃秒数。ISO 时间遵循其时区，无时区的 `YYYY/MM/DD H:MM:SS` 按运行机器本地时间解析。跨机器比较请统一时区。
+- 每个输入文件代表一条线程。按物理行序处理，跳过空行，外层 JSON 损坏会报行号。紧凑日志统计 `PLANNER_RESPONSE` 的令牌，缺少 type 时接受带 input_tokens 的记录。totalTokens = input + cacheRead + output，cacheHitRatio = cacheRead / (input + cacheRead)，保留 4 位小数。峰值取单轮输入与缓存之和的最大值。主线程日志未记录的子线程用量要分别提取，再按不重叠口径汇总。并行耗时以共同起止时间测量。
+- Codex `rollout-*.jsonl` 只从 `token_usage_record.payload.usage` 取令牌，按当前模型汇总。输入已含缓存，缓存最多按输入量计。按 `call_id` 配对工具调用与结果，对两路镜像唤醒消息去重。
+- 首尾有效 `created_at` 或 `timestamp` 之差为墙钟时间。相邻有效步骤每段按 0 到 600 秒截断并求和，再除以 plannerTurns 得到平均每轮活跃秒数。ISO 时间遵循其时区，无时区的 `YYYY/MM/DD H:MM:SS` 按运行机器本地时间解析。跨机器比较请统一时区。
 - 工具按日志出现顺序计数，工具调用记录不能证明脚本执行成功。三个前置标志只在第一次 delegate_task 时确定，无委派时为 null。角色和模型取自请求参数，缺失记为 unknown，缺少隔离参数按 T3 默认 shared 统计。截断的 Arguments 仅尽力提取完整字段。取消和读线程单独计数。topTools 最多展示十项。
 - `discipline.delegations.byResearchModel` 按请求模型统计所有 `role: "research"` 委派，模型缺失记为 `unknown`。没有调研委派时 JSON 为 `{}`，Markdown 显示 `—`。计数本身无法证明任务在时间上重叠。
 - `discipline.stallSignals.malformedDelegateTargetCalls` 统计显式传入 `null`、字符串、数字、布尔值或数组作为 `target` 的委派次数。字符串化的 JSON 对象即使能解码出模型也计入。结构化对象、缺失或截断未能确认的值均不计入。
 - `discipline.stallSignals.waitModeDelegations` 仅统计显式传入完整 `mode: "wait"` 的委派，作为观测值，单独列在指标表中，不计入违规轮询。
 - `transcript.jsonl` 尚未稳定记录主会话每次工具调用的执行结果。待具备调用与结果配对的测试夹具后，再补充连续工具失败指标 `consecutiveToolFailureBursts`。
-- `discipline.delegations.runs` 按父线程派发顺序记录各后端的委派，优先按 `clientRequestId` 将唤醒消息与最早的同名待完成任务配对；省略 `clientRequestId` 时自动从工具返回的 `taskId`（或唤醒标题兜底）完成配对。`wallSec` 为派发到唤醒的墙钟秒数，不受 600 秒上限影响。未配对时状态为 `pending`，未配对或时间戳无效时耗时为 `null`。`delegations.timingSummary` 统计已配对总数及完成、失败、取消数，仅用有效耗时计算中位数和最大值，无有效值时两者均为 `null`。
+- ACP shell 按单条 JSON 结果恢复带 `taskId` 和 `childThreadId` 的成功委派，跳过错误和 `task_status` 查询。缺失或截断的输出可能漏计。
+- `discipline.ensureCodegraphSyncRuns` 统计同步预检，`stallSignals.threadWaitCount` 统计线程等待。直接委派被拒时计入 `stallSignals.rejectedDelegateCalls` 和 `delegations.timingSummary.rejectedCount`，状态为 `rejected`，不再匹配唤醒。
+- `discipline.delegations.runs` 按父线程派发顺序记录各后端的委派。唤醒优先匹配已确认的 `taskId`，再按 `clientRequestId` 先入先出，缺少请求 ID 时按标题兜底。`wallSec` 为派发到唤醒的墙钟秒数，不受 600 秒上限影响。等待唤醒时状态为 `pending`，未配对或时间戳无效时耗时为 `null`。`delegations.timingSummary` 统计已配对总数及完成、失败、取消数，仅用有效耗时计算中位数和最大值，无有效值时两者均为 `null`。
 - 每条 `Use task_status with taskId … to read the result` 提示允许随后读取对应任务一次，计入 `stallSignals.resultReadTaskStatusCalls`。同一任务的多条提示可累积。无匹配提示或超出提示次数的调用计入 `stallSignals.forbiddenTaskStatusPollingCalls`。
 - 默认读取本仓库的 `skills/agent-teams/SKILL.md`，路径不存在时省略 skillBudget。按 Unicode 码点计字符，含换行，末尾换行不多算一行。估算公式为 `ceil(汉字数 × 0.75 + 其他字符数 × 0.28)`。报告中可能含本机路径和模型名，分享前请检查。
 
