@@ -111,7 +111,7 @@ function delegateTitle(raw) {
 
 function taskIdSuffix(taskId) {
   return typeof taskId === 'string'
-    ? (/delegate-task(?:%3A|:)([A-Za-z0-9._-]+)/i.exec(taskId)?.[1] ?? null)
+    ? (/delegate-task(?:%3A|:)([A-Za-z0-9._-]+)/i.exec(taskId)?.[1] ?? taskId)
     : null;
 }
 
@@ -147,11 +147,11 @@ function increment(map, value) {
 
 function timingSummary(runs) {
   const summary = { pairedCount: 0, completedCount: 0, failedCount: 0, cancelledCount: 0,
-    medianWallSec: null, maxWallSec: null };
+    rejectedCount: 0, medianWallSec: null, maxWallSec: null };
   const times = [];
   for (const { status, wallSec } of runs) {
     if (status === 'pending') continue;
-    summary.pairedCount++;
+    if (status !== 'rejected') summary.pairedCount++;
     summary[status + 'Count']++;
     if (Number.isFinite(wallSec)) times.push(wallSec);
   }
@@ -251,6 +251,7 @@ function decodeEditText(raw) {
     return JSON.parse(raw);
   } catch {
     // Compact logs can stop inside a string or after a lone escape character.
+    if (!/^"(?:[^"\\]|\\.)*\\?$/.test(raw)) return raw;
     return raw.slice(1).replace(/\\(u[\da-fA-F]{4}|[bnfrt"\\/])|\\$/g, (_, ch) => {
       if (!ch) return '';
       if (ch.startsWith('u')) return String.fromCharCode(parseInt(ch.slice(1), 16));
@@ -286,7 +287,7 @@ function compactEditFields(text) {
           child = Object.create(null);
           parent.push(child);
         }
-      } else if (parent === fields && (key === 'edits' || key === 'ReplacementChunks')) {
+      } else if (parent === fields && ['Edits', 'edits', 'ReplacementChunks'].includes(key)) {
         child = fields[key] = [];
       }
       stack.push(child);
@@ -337,6 +338,56 @@ function patchBlocks(patch) {
   return blocks;
 }
 
+// Remove literal patch calls, leaving adjacent exec commands visible.
+function extractExecPatches(cmd, recordEdit) {
+  const literal = /\b(?:tools\.)?apply_patch\s*\(\s*(String\.raw\s*)?(['"\x60])((?:\\[\s\S]|(?!\2)[^\\])*)\2\s*\)/g;
+  return cmd.replace(literal, (_, raw, quote, body) => {
+    const patch = raw ? body : body.replace(/\\([\s\S])/g, (_, ch) => ({ n: '\n', r: '\r', t: '\t' })[ch] ?? ch);
+    if (patch.startsWith('*** Begin Patch')) recordEdit(patchBlocks(patch.replace(/\r/g, '')));
+    return '';
+  });
+}
+
+// Inspect the command position or the script argument of a shell interpreter.
+// Other arguments (including file reads and documentation) are not executions.
+function* preflightScripts(source, exec) {
+  if (!/\b(?:ensure-codegraph|resolve-models)\.(?:ps1|sh)\b/i.test(source)) return;
+  const commands = [];
+  if (exec) {
+    const literal = /\bexec_command\s*\(\s*\{\s*["']?cmd["']?\s*:\s*(String\.raw\s*)?(['"\x60])((?:\\[\s\S]|(?!\2)[^\\])*)\2/g;
+    source = source.replace(literal, (_, raw, quote, body) => {
+      commands.push(raw ? body : body.replace(/\\([\\'"\x60n])/g, (_, ch) => ch === 'n' ? '\n' : ch));
+      return '';
+    });
+  }
+  commands.push(source);
+  for (const cmd of commands) {
+    for (const { words } of shellSegments(cmd)) {
+      let i = 0;
+      const exe = posix.basename(scriptPath(words[i])).replace(/\.exe$/i, '');
+      if (/^(?:bash|sh|pwsh|powershell)$/i.test(exe)) {
+        i++;
+        while (words[i]?.startsWith('-')) {
+          if (/^-ExecutionPolicy$/i.test(words[i])) i++;
+          i++;
+        }
+      }
+      if (!words[i]) continue;
+      const script = /^(ensure-codegraph|resolve-models)\.(?:ps1|sh)$/i.exec(posix.basename(scriptPath(words[i])));
+      if (script) yield { name: script[1].toLowerCase(), sync: words.slice(i + 1).some(arg => /^--?sync$/i.test(arg)) };
+    }
+  }
+}
+
+function editLines(field) {
+  return typeof field === 'string' ? lineCount(decodeEditText(field)) : 0;
+}
+
+function replacementLines(edit) {
+  return Math.max(editLines(edit?.Target ?? edit?.old_string ?? edit?.TargetContent),
+    editLines(edit?.Replacement ?? edit?.new_string ?? edit?.ReplacementContent));
+}
+
 function editBlocks(name, payload) {
   let raw = unwrapJsonString(payload);
   if (typeof raw === 'string') {
@@ -354,26 +405,112 @@ function editBlocks(name, payload) {
   if (!file) return [];
   let lines;
   if (name === 'write_file' || name === 'write') {
-    lines = lineCount(args.Content ?? args.content);
+    lines = editLines(args.Content ?? args.content);
   } else if (name === 'notebookedit') {
-    lines = lineCount(args.new_source ?? args.Content ?? args.content);
-  } else if (name === 'multiedit' || name === 'multi_replace_file_content') {
-    const rawEdits = unwrapJsonString(args.edits ?? args.ReplacementChunks);
+    lines = editLines(args.new_source ?? args.Content ?? args.content);
+  } else if (name === 'multiedit' || name === 'multi_replace_file_content' || args.Edits != null) {
+    const rawEdits = unwrapJsonString(args.Edits ?? args.edits ?? args.ReplacementChunks);
     const edits = typeof rawEdits === 'string'
       ? compactEditFields(`{"edits":${decodeEditText(rawEdits.trimStart())}}`).edits
       : rawEdits;
-    lines = Array.isArray(edits) ? edits.reduce((sum, edit) => sum + Math.max(
-      lineCount(edit?.old_string ?? edit?.TargetContent), lineCount(edit?.new_string ?? edit?.ReplacementContent)), 0) : 0;
+    lines = Array.isArray(edits) ? edits.reduce((sum, edit) => sum + replacementLines(edit), 0) : 0;
   } else {
-    lines = Math.max(lineCount(args.Target ?? args.old_string ?? args.TargetContent),
-      lineCount(args.Replacement ?? args.new_string ?? args.ReplacementContent));
+    lines = replacementLines(args);
   }
   return [{ file, lines }];
+}
+
+function failedEnvelope(value) {
+  return Boolean(value?.error || value?.isError || value?.is_error || value?._tag === 'OrchestratorMcpFailure'
+    || /^(?:invalid|failed|error|rejected)$/i.test(value?.status));
+}
+
+const failureText = /(?:call_mcp_tool|delegate_task) failed|unknown tool|invalid parameters|OrchestratorMcpFailure|provider is not authenticated|\berror\b|"is_?error"\s*:\s*true/i;
+
+// Keep errors attached to their own MCP response, even in a shell batch.
+function* resultEnvelopes(value) {
+  if (Array.isArray(value)) {
+    for (const part of value) yield* resultEnvelopes(part);
+  } else if (typeof value === 'string') {
+    const whole = unwrapJsonString(value.trim());
+    if (whole && typeof whole === 'object') {
+      yield* resultEnvelopes(whole);
+      return;
+    }
+    for (const line of value.split(/\r?\n/)) {
+      const decoded = unwrapJsonString(line);
+      if (decoded && typeof decoded === 'object') yield* resultEnvelopes(decoded);
+      else if (line.trim()) {
+        const text = line.replace(/\\"/g, '"');
+        yield { text, failed: failureText.test(text) };
+      }
+    }
+  } else if (value) {
+    const data = value.structuredContent ?? value;
+    const failed = failedEnvelope(value) || failedEnvelope(data);
+    const nested = value.output ?? value.content ?? value.text ?? value.result;
+    if (failed || value.structuredContent || value.taskId || nested == null) {
+      yield { data, failed, text: JSON.stringify(data) };
+    } else yield* resultEnvelopes(nested);
+  }
+}
+
+// Extract only simple literal metadata from shell/JS snippets. Never execute them.
+function shellDelegates(cmd, envelopes) {
+  const fields = source => {
+    const items = [];
+    const pattern = /\b(clientRequestId|role|isolation|model|taskId)["']?\s*[:=]\s*["']([^"'\n]+)["']/g;
+    for (const [, key, value] of source.replace(/\\"/g, '"').matchAll(pattern)) {
+      if (!items.length || Object.hasOwn(items.at(-1), key)) items.push({});
+      items.at(-1)[key] = value;
+    }
+    return items;
+  };
+  // Match command arguments, since the prompt itself may mention task_status.
+  const command = /(?:T3_ACP_MCP_CALL|acp-mcp-call(?:\.exe)?)["'\s,\\[\]]+(delegate_task|task_status)\b/gi;
+  const matches = [...cmd.matchAll(command)];
+  // Stdin may be piped from a literal before the executable, or supplied after it.
+  const starts = matches.map((match, i) => {
+    const before = cmd.slice(matches[i - 1]?.index ?? 0, match.index);
+    const prefix = before.split(/;|\r?\n|&&|\|\|/).at(-1);
+    return prefix.includes('|') ? match.index - prefix.length : match.index;
+  });
+  const calls = matches.map((match, i) => {
+    const [args = {}] = fields(cmd.slice(starts[i], starts[i + 1]));
+    return { name: match[1].toLowerCase(), args };
+  });
+  const queries = calls.filter(call => call.name === 'task_status');
+  const queriedIds = new Set(queries.map(call => call.args.taskId));
+  const explicit = calls.some(call => call.name === 'delegate_task');
+  const clipped = /<truncated \d+ bytes>/.test(cmd);
+  const input = clipped && !calls.length ? fields(cmd).filter(args => !args.taskId) : [];
+  const tasks = new Map();
+  let index = 0;
+  for (const { data, failed } of envelopes) {
+    if (!failed && !data?.taskId) continue;
+    const call = calls[index];
+    const args = call?.args ?? input[index];
+    index++;
+    if (failed || call?.name === 'task_status' || (!call && queries.length)) continue;
+    if (typeof data.taskId !== 'string' || !data.taskId || !data.childThreadId) continue;
+    if (tasks.has(data.taskId) || queriedIds.has(data.taskId)) continue;
+    const starting = /^(starting|running)$/i.test(data.status);
+    if (!explicit && !(clipped && starting)) continue;
+    if (data.tool === 'task_status' || data.toolName === 'task_status') continue;
+    if (data.latestTerminalRunId != null || (data.status && !starting)) continue;
+    tasks.set(data.taskId, { ...args, ...data });
+  }
+  return tasks;
+}
+
+function toolName(value) {
+  return String(value).replace(/^(?:mcp_{1,2}t3[-_]code(?:_direct)?_{1,2}|t3-code[./:])/i, '');
 }
 
 function tracker() {
   const tools = Object.create(null);
   const pendingRuns = new Map();
+  const acceptedRuns = new Map();
   const unboundRuns = [];
   const pendingResultReads = new Map();
   const delegations = {
@@ -381,7 +518,7 @@ function tracker() {
     byResearchModel: Object.create(null), runs: [],
   };
   const stallSignals = {
-    taskCancelCount: 0, threadReadCount: 0,
+    taskCancelCount: 0, threadReadCount: 0, threadWaitCount: 0, rejectedDelegateCalls: 0,
     malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
     resultReadTaskStatusCalls: 0,
@@ -419,37 +556,138 @@ function tracker() {
 
   const discipline = {
     orchestratorCapabilitiesCount: 0, capabilitiesBeforeFirstDelegate: null,
-    ensureCodegraphRuns: 0, codegraphBeforeFirstDelegate: null,
+    ensureCodegraphRuns: 0, ensureCodegraphSyncRuns: 0, codegraphBeforeFirstDelegate: null,
     resolveModelsRuns: 0, resolveModelsBeforeFirstDelegate: null,
     delegations, stallSignals, visualEvidence, orchestratorEdits, toolCallTotal: 0,
   };
 
-  function observeRow(row, time) {
-    if (typeof row.content !== 'string') return;
-    // Bind server-generated taskId from delegate_task tool output when clientRequestId was omitted.
-    if (unboundRuns.length && row.content.includes('"taskId"') && row.content.includes('"childThreadId"')) {
-      const taskIdMatch = /"taskId"\s*:\s*"([^"]+)"/.exec(row.content);
-      const id = taskIdSuffix(taskIdMatch?.[1]);
-      if (id && !pendingRuns.has(id)) {
-        const model = /"model"\s*:\s*"([^"]+)"/.exec(row.content)?.[1] ?? null;
-        const rawLinkTitle = /"link"\s*:\s*"\[((?:[^\]\\]|\\.)*)\]\(/.exec(row.content)?.[1];
-        const linkTitle = rawLinkTitle
-          ? rawLinkTitle.replace(/\\([[\]\\"])/g, '$1').replace(/\\\\/g, '\\')
-          : null;
-        let idx = linkTitle ? unboundRuns.findIndex(u => u.title === linkTitle) : -1;
-        if (idx < 0 && model) idx = unboundRuns.findIndex(u => u.run.model === model);
-        if (idx < 0) idx = 0;
-        const [bound] = unboundRuns.splice(idx, 1);
-        if (bound) {
-          bound.run.taskId = taskIdMatch[1];
-          pendingRuns.set(id, [bound.run]);
-        }
-      }
+  function startDelegate(payload, time) {
+    if (!delegations.total) {
+      discipline.capabilitiesBeforeFirstDelegate = discipline.orchestratorCapabilitiesCount > 0;
+      discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
+      discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
     }
+    const recovered = rawDelegateArgs(payload);
+    const { target, mode } = recovered;
+    const { clientRequestId, role, isolation, model } = delegateFields(recovered);
+    if (target !== undefined && (target === null || typeof target !== 'object' || Array.isArray(target))) {
+      stallSignals.malformedDelegateTargetCalls++;
+    }
+    if (mode === 'wait') stallSignals.waitModeDelegations++;
+    const title = delegateTitle(payload);
+    const run = {
+      clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
+      isolation: isolation ?? 'shared', model: model ?? 'unknown',
+      startedAt: Number.isFinite(time) ? time : null, status: 'pending', wallSec: null,
+    };
+    delegations.runs.push(run);
+    if (clientRequestId) {
+      if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
+      pendingRuns.get(clientRequestId).push(run);
+    } else {
+      unboundRuns.push({ run, title });
+    }
+    delegations.total++;
+    increment(delegations.byRole, run.role);
+    increment(delegations.byIsolation, run.isolation);
+    increment(delegations.byModel, run.model);
+    if (run.role === 'research') increment(delegations.byResearchModel, run.model);
+    return run;
+  }
+
+  function removePending(run) {
+    const key = run.clientRequestId;
+    if (key) {
+      const remaining = pendingRuns.get(key)?.filter(item => item !== run);
+      if (remaining?.length) pendingRuns.set(key, remaining);
+      else pendingRuns.delete(key);
+    } else {
+      const index = unboundRuns.findIndex(item => item.run === run);
+      if (index >= 0) unboundRuns.splice(index, 1);
+    }
+  }
+
+  function accept(run, taskId) {
+    removePending(run);
+    run.taskId = taskId;
+    if (!acceptedRuns.has(taskId)) acceptedRuns.set(taskId, []);
+    acceptedRuns.get(taskId).push(run);
+  }
+
+  // Compact transcripts omit call IDs. Keep a slot for every call in the batch,
+  // including unrelated tools, and prefer the returned title for parallel delegates.
+  const byCallId = new Map();
+  const batch = [];
+
+  function compactSlot(result, task, taskId, text) {
+    const name = toolName(result?.toolName ?? result?.tool_name ?? result?.name
+      ?? task?.toolName ?? task?.tool_name ?? task?.name ?? '');
+    const named = batch.filter(item => item.toolName === name);
+    const candidates = named.length ? named : batch;
+    const status = candidates.find(item => item.toolName === 'task_status' && taskId && item.taskId === taskId);
+    if (status) return status;
+    if (name === 'task_status') return named[0];
+    if (named.length === 1) return named[0];
+
+    const link = task?.link ?? result?.link ?? /"link"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+    const title = task?.title ?? result?.title ?? /"title"\s*:\s*"([^"]+)"/.exec(text)?.[1]
+      ?? /^\[((?:[^\]\\]|\\.)*)\]\(/.exec(link)?.[1]?.replace(/\\([[\]\\"])/g, '$1');
+    const delegates = candidates.filter(item => item.run);
+    const titled = delegates.filter(item => title && item.title === title);
+    if (titled.length === 1) return titled[0];
+    if (!taskId || !delegates.length) return candidates[0];
+    const model = task?.model ?? /"model"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+    const matches = [
+      titled,
+      delegates.filter(item => item.run.clientRequestId === taskIdSuffix(taskId)),
+      delegates.filter(item => model && item.run.model === model),
+    ];
+    const best = matches.find(group => group.length === 1) ?? matches.find(group => group.length);
+    return best?.[0] ?? delegates[0];
+  }
+
+  function observeResult(result, callId) {
+    if (callId && !byCallId.has(callId)) return;
+    if (!callId && !batch.length) return;
+    const envelopes = [...resultEnvelopes(result)];
+    const text = envelopes.map(e => e.text).join('\n');
+    const task = envelopes.find(e => typeof e.data?.taskId === 'string' && e.data.taskId)?.data
+      ?? envelopes.find(e => e.data)?.data;
+    const taskId = typeof task?.taskId === 'string' ? task.taskId : /"taskId"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+    let slot;
+    if (callId) {
+      slot = byCallId.get(callId);
+      byCallId.delete(callId);
+      const index = batch.indexOf(slot);
+      if (index >= 0) batch.splice(index, 1);
+    } else {
+      slot = compactSlot(result, task, taskId, text);
+      if (!slot) return;
+      batch.splice(batch.indexOf(slot), 1);
+      if (slot.callId) byCallId.delete(slot.callId);
+    }
+    const { run, cmd, time } = slot;
+    if (!run && !cmd) return;
+    if (run) {
+      if (run.status !== 'pending') return;
+      const failed = envelopes.some(e => e.failed || failureText.test(e.data?.message ?? ''));
+      if (failed) {
+        removePending(run);
+        run.status = 'rejected';
+        stallSignals.rejectedDelegateCalls++;
+      } else if (taskId) accept(run, taskId);
+    } else if (taskId) {
+      for (const [id, args] of shellDelegates(cmd, envelopes)) accept(startDelegate(args, time), id);
+    }
+  }
+
+  function observeMessage(content, time) {
+    if (typeof content !== 'string') return;
     const wake = /Delegated task\s+(\S+)\s+\((.*?)\)\s+in child thread\s+\S+\s+\[(completed|failed|cancelled)\]/g;
-    for (const [, taskId, wakeTitle, status] of row.content.matchAll(wake)) {
-      const id = taskIdSuffix(taskId);
-      let run = id ? pendingRuns.get(id)?.shift() : undefined;
+    for (const [, taskId, wakeTitle, status] of content.matchAll(wake)) {
+      const confirmed = acceptedRuns.get(taskId);
+      let run = confirmed?.shift() ?? pendingRuns.get(taskIdSuffix(taskId))?.shift();
+      if (!confirmed?.length) acceptedRuns.delete(taskId);
       if (!run && wakeTitle && unboundRuns.length) {
         const idx = unboundRuns.findIndex(u => u.title === wakeTitle && u.run.status === 'pending');
         if (idx >= 0) {
@@ -465,7 +703,7 @@ function tracker() {
       }
     }
     const prompt = /Use task_status with taskId\s+(\S+)\s+to read the result/g;
-    for (const [, taskId] of row.content.matchAll(prompt)) {
+    for (const [, taskId] of content.matchAll(prompt)) {
       pendingResultReads.set(taskId, (pendingResultReads.get(taskId) ?? 0) + 1);
     }
   }
@@ -518,25 +756,24 @@ function tracker() {
     const args = unwrapJsonString(call?.args);
     const server = unwrapJsonString(args?.ServerName);
     const wrapped = unwrapJsonString(args?.ToolName);
-    const tool = wrapped || call?.name || 'unknown';
+    const tool = wrapped || call?.name || call?.toolName || call?.tool_name || 'unknown';
     // Keep unrelated MCP servers' task_status etc. out of T3 discipline counts.
     const isUnrelatedServer = Boolean(wrapped && server && !/^t3[-_]code(?:_direct)?$/i.test(server));
     let name = isUnrelatedServer
       ? server + '/' + wrapped
-      : String(tool).replace(/^(?:mcp_{1,2}t3[-_]code(?:_direct)?_{1,2}|t3-code[./:])/i, '');
+      : toolName(tool);
     let payload = args?.Arguments ?? args;
     if (!isUnrelatedServer && name === 'tool_call') {
       const deferred = rawDelegateArgs(payload, 'arguments');
       const inner = unwrapJsonString(deferred.name);
       if (typeof inner === 'string' && inner) {
-        name = inner;
+        name = toolName(inner);
         if (deferred.arguments !== undefined) payload = deferred.arguments;
       }
     }
     increment(tools, name);
     discipline.toolCallTotal++;
-    if (!isUnrelatedServer && /^(?:edit_file|write_file|replace_file_content|multi_replace_file_content|edit|write|multiedit|notebookedit|apply_patch)$/i.test(name)) {
-      const blocks = editBlocks(name.toLowerCase(), payload);
+    function recordEdit(blocks) {
       if (blocks.length) {
         orchestratorEdits.directRepoEditCalls++;
         for (const { file } of blocks) editedFiles.add(file);
@@ -545,6 +782,9 @@ function tracker() {
           if (contextTokens >= 200000) orchestratorEdits.bigRepoEditsAtHighContext++;
         }
       }
+    }
+    if (!isUnrelatedServer && /^(?:edit_file|write_file|replace_file_content|multi_replace_file_content|edit|write|multiedit|notebookedit|apply_patch)$/i.test(name)) {
+      recordEdit(editBlocks(name.toLowerCase(), payload));
     }
     if (/^(?:read_file|read|view_image)$/i.test(name)) {
       const params = unwrapJsonString(payload);
@@ -569,49 +809,30 @@ function tracker() {
     switch (name) {
       case 'orchestrator_capabilities': discipline.orchestratorCapabilitiesCount++; break;
       case 'run_command':
+      case 'exec':
+      case 'bash':
       case 'Bash':
       case 'exec_command':
       case 'shell_command': {
         const params = unwrapJsonString(payload);
-        const cmd = decodeTextArg(params?.CommandLine ?? params?.command ?? params?.cmd);
-        if (/\bensure-codegraph\.(ps1|sh)\b/i.test(cmd)) discipline.ensureCodegraphRuns++;
-        if (/\bresolve-models\.(ps1|sh)\b/i.test(cmd)) discipline.resolveModelsRuns++;
+        const source = decodeTextArg(params?.CommandLine ?? params?.command ?? params?.cmd ?? params);
+        const cmd = name === 'exec' ? extractExecPatches(source, recordEdit) : source;
+        let resolved = false;
+        for (const script of preflightScripts(cmd, name === 'exec')) {
+          if (script.name === 'resolve-models') {
+            resolved = true;
+            continue;
+          }
+          discipline.ensureCodegraphRuns++;
+          if (script.sync) discipline.ensureCodegraphSyncRuns++;
+        }
+        if (resolved) discipline.resolveModelsRuns++;
         recordCaptures(cmd);
+        if (/T3_ACP_MCP_CALL|acp-mcp-call|<truncated \d+ bytes>/i.test(cmd)) return { toolName: name, cmd, time };
         break;
       }
-      case 'delegate_task': {
-        if (!delegations.total) {
-          discipline.capabilitiesBeforeFirstDelegate = discipline.orchestratorCapabilitiesCount > 0;
-          discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
-          discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
-        }
-        const recovered = rawDelegateArgs(payload);
-        const { target, mode } = recovered;
-        const { clientRequestId, role, isolation, model } = delegateFields(recovered);
-        if (target !== undefined && (target === null || typeof target !== 'object' || Array.isArray(target))) {
-          stallSignals.malformedDelegateTargetCalls++;
-        }
-        if (mode === 'wait') stallSignals.waitModeDelegations++;
-        const title = delegateTitle(payload);
-        const run = {
-          clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
-          isolation: isolation ?? 'shared', model: model ?? 'unknown',
-          startedAt: Number.isFinite(time) ? time : null, status: 'pending', wallSec: null,
-        };
-        delegations.runs.push(run);
-        if (clientRequestId) {
-          if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
-          pendingRuns.get(clientRequestId).push(run);
-        } else {
-          unboundRuns.push({ run, title });
-        }
-        delegations.total++;
-        increment(delegations.byRole, run.role);
-        increment(delegations.byIsolation, run.isolation);
-        increment(delegations.byModel, run.model);
-        if (run.role === 'research') increment(delegations.byResearchModel, run.model);
-        break;
-      }
+      case 'delegate_task': return { toolName: name, run: startDelegate(payload, time), title: delegateTitle(payload) };
+      case 't3_thread_wait': stallSignals.threadWaitCount++; break;
       case 'task_cancel': stallSignals.taskCancelCount++; break;
       case 't3_thread_read': stallSignals.threadReadCount++; break;
       case 'task_status': {
@@ -626,13 +847,14 @@ function tracker() {
         } else {
           stallSignals.forbiddenTaskStatusPollingCalls++;
         }
-        break;
+        return { toolName: name, taskId };
       }
       case 'invoke_subagent':
       case 'spawn_agent':
       case 'subagent':
       case 'swarm': stallSignals.forbiddenSubagentOrSwarmCalls++; break;
     }
+    return { toolName: name };
   }
 
   function report() {
@@ -641,7 +863,53 @@ function tracker() {
     const topTools = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 10);
     return { ...discipline, topTools: Object.fromEntries(topTools) };
   }
-  return { observeRow, record, report };
+  const messages = new Map();
+  function observeRow(row, time, contextTokens) {
+    const p = row.payload;
+    if (row.type === 'response_item' || row.type === 'event_msg') {
+      if (!p) return;
+      if (row.type === 'response_item' && (p.type === 'function_call' || p.type === 'custom_tool_call')) {
+        const slot = record({ name: p.name, args: p.arguments ?? p.input }, time, contextTokens);
+        if (p.call_id) {
+          if (slot.run || slot.cmd) byCallId.set(p.call_id, slot);
+          else byCallId.delete(p.call_id);
+        }
+      } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
+        if (p.call_id) observeResult(p, p.call_id);
+      } else if ((p.type === 'message' && p.role === 'user') || p.type === 'user_message') {
+        const raw = p.message ?? (Array.isArray(p.content)
+          ? p.content.map(part => part.text ?? part).join('\n') : p.content);
+        if (typeof raw !== 'string') return;
+        if (!/Delegated task|Use task_status/.test(raw)) return;
+        // The same user message may be mirrored in the other rollout stream.
+        const key = raw.replace(/\s+/g, ' ').trim();
+        if (messages.has(key) && messages.get(key) !== row.type) {
+          messages.delete(key);
+          return;
+        }
+        messages.set(key, row.type);
+        observeMessage(raw, time);
+      }
+      return;
+    }
+    if (Array.isArray(row.tool_calls) && row.tool_calls.length) {
+      batch.length = 0;
+      for (const call of row.tool_calls) {
+        const slot = record(call, time, contextTokens);
+        slot.callId = call?.call_id ?? call?.tool_call_id ?? call?.id;
+        if (slot.callId) byCallId.set(slot.callId, slot);
+        batch.push(slot);
+      }
+    }
+    if (Array.isArray(row.tool_results) && row.tool_results.length) {
+      for (const result of row.tool_results) observeResult(result, result?.call_id ?? result?.tool_call_id);
+    } else if (!row.tool_calls?.length && (row.type === 'TOOL_RESULT' || row.type === 'GENERIC'
+      || row.error || (!row.type && row.content))) {
+      observeResult(row, row.call_id ?? row.tool_call_id);
+    }
+    observeMessage(row.content, time);
+  }
+  return { observeRow, report };
 }
 
 export async function extract(file, label = basename(file), skillPath = defaultSkill) {
@@ -651,6 +919,7 @@ export async function extract(file, label = basename(file), skillPath = defaultS
   let first, last;
   let active = 0;
   let lastContextTokens = 0;
+  let currentModel = 'unknown';
   let lineNumber = 0;
   const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
   for await (const line of lines) {
@@ -662,23 +931,27 @@ export async function extract(file, label = basename(file), skillPath = defaultS
     } catch {
       throw new Error(file + ':' + lineNumber + ' invalid JSONL');
     }
-    const time = timestamp(row.created_at);
+    const time = timestamp(row.created_at ?? row.timestamp);
     if (Number.isFinite(time)) {
       first ??= time;
       if (last !== undefined) active += Math.max(0, Math.min(time - last, 600000));
       last = time;
     }
-    tools.observeRow(row, time);
-    const planner = row.type === 'PLANNER_RESPONSE' || (row.type == null && row.input_tokens != null);
-    const input = Number(row.input_tokens) || 0;
-    const cache = Number(row.cache_read_tokens) || 0;
+    if (row.type === 'session_meta' || row.type === 'turn_context') currentModel = row.payload?.model || currentModel;
+    // Rollout event messages mirror usage. Count only the authoritative record.
+    const usage = row.type === 'token_usage_record' ? row.payload?.usage : null;
+    const planner = usage || row.type === 'PLANNER_RESPONSE' || (row.type == null && row.input_tokens != null);
+    const rawCache = Number(usage ? usage.cached_input_tokens : row.cache_read_tokens) || 0;
+    const rawInput = Number((usage ?? row).input_tokens) || 0;
+    const cache = usage ? Math.min(rawCache, rawInput) : rawCache;
+    const input = usage ? rawInput - cache : rawInput;
     if (planner) lastContextTokens = input + cache;
-    if (Array.isArray(row.tool_calls)) row.tool_calls.forEach(call => tools.record(call, time, lastContextTokens));
+    tools.observeRow(row, time, lastContextTokens);
     if (!planner) continue;
-    const model = tokens.models[row.model || 'unknown'] ??= { turns: 0, ...counts() };
+    const model = tokens.models[usage ? currentModel : row.model || 'unknown'] ??= { turns: 0, ...counts() };
     tokens.plannerTurns++;
     model.turns++;
-    const output = Number(row.output_tokens) || 0;
+    const output = Number((usage ?? row).output_tokens) || 0;
     for (const target of [tokens, model]) {
       target.inputTokens += input;
       target.cacheReadTokens += cache;
