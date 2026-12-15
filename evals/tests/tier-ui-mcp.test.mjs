@@ -254,6 +254,50 @@ test('visual evidence gates cover research, current UI/3D evaluation and A2 with
   assert.match(review, /缺少来源.*早于待审版本.*STALE.*拒收.*视觉审查未完成（画面证据陈旧或来源不明）/);
 });
 
+test('parallel research reuses the resolved logic reviewer across model families', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
+  const skill = read('SKILL.md');
+  assert.match(skill, /^\| `logic_reviewer` \| `research` \|.*源码.*协议.*边界/m);
+  assert.match(skill, /^\| `logic_reviewer` .*global_reviewer.* \| `review` \|/m);
+  assert.match(skill, /^\| \*\*M\*\*.*logic_reviewer.*核验 diff.*builder.*三者同家族.*并行.*global_reviewer.*盲审/m);
+  for (const section of [
+    skill.split('### 1. 探索')[1].split('### 2.')[0],
+    read('references/task-templates.md').split('## 1. 只读调研')[1].split('## 2.')[0],
+  ]) {
+    assert.match(section, /并行 ≥2 路.*诊断.*高风险纯只读评估.*跨家族/);
+    assert.match(section, /广度.*联网.*researcher.*源码.*logic_reviewer.*plan_critique.*plan_critique_high_risk/);
+    assert.match(section, /role: "research"/);
+    assert.match(section, /同质机械分片.*同模型/);
+    assert.match(section, /实际.*作者.*跨家族/);
+  }
+});
+
+test('delegation requires async structured targets and distinguishes no-write preflight', () => {
+  for (const file of ['SKILL.md', 'references/task-templates.md']) {
+    const doc = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
+    assert.match(doc, /delegate_task\.target.*JSON 对象.*providerInstanceId.*model.*options.*禁传.*null.*字符串化/);
+    assert.match(doc, /非瞬时.*mode: "async".*禁用.*mode: "wait".*45 秒/);
+    assert.match(doc, /普通只读调研.*照常/);
+    assert.match(doc, /禁止任何磁盘写入.*-ReadOnly.*--read-only.*零写入.*既有索引.*--sync.*互斥/);
+    assert.match(doc, /主会话.*批量.*验证 1 项.*连续同类失败 2 次.*熔断/);
+  }
+});
+
+test('exclusive external state has one operator and immutable evidence for other roles', () => {
+  const templates = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', 'references', 'task-templates.md'), 'utf8');
+  const contract = templates.split('## 独占外部状态环境契约')[1].split('## ')[0];
+  assert.match(contract, /桌面 GUI.*硬件.*仿真 MCP.*共享浏览器.*主会话或唯一指定执行者.*串行.*写权限/);
+  assert.match(contract, /调研.*审查.*视觉.*不可变落盘工件.*截图快照.*禁止并发操作活动端点/);
+
+  const ui = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', 'references', 'ui-playbook.md'), 'utf8');
+  for (const name of ['A-Proto', 'A1', 'A2']) {
+    const brief = ui.split('### 模板 ' + name)[1].split('```markdown')[1].split('```')[0];
+    assert.match(brief, /CodeGraph：.*必填/);
+    assert.match(brief, /调用预算.*非交互.*退出边界.*连续 2 次.*熔断/);
+    if (name === 'A2') assert.match(brief, /git status --short.*dirty.*关键改动摘要.*git diff --stat/);
+  }
+});
+
 test('scoreUiMcp flags deprecated Three.js symbols and rejects unknown case IDs', () => {
   const bench = loadUiMcpBench(BENCH_DIR);
   const badApiPred = {

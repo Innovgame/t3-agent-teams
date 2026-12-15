@@ -3,7 +3,9 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: bash ensure-codegraph.sh [--repo PATH | PATH] [--sync] [--dry-run]
+Usage: bash ensure-codegraph.sh [--repo PATH | PATH] [--sync | --read-only] [--dry-run] [--timeout N]
+--read-only checks an existing index without changing Git excludes or running init/sync.
+--timeout sets positive seconds per invocation (default 120 for init/sync, 30 for status).
 Idempotently prepares the CodeGraph index via local Git info/exclude without dirtying git status.
 USAGE
 }
@@ -11,6 +13,8 @@ USAGE
 repo_path=.
 repo_set=0
 do_sync=0
+read_only=0
+timeout_sec=
 dry_run=0
 
 while (( $# > 0 )); do
@@ -22,6 +26,15 @@ while (( $# > 0 )); do
             shift 2
             ;;
         --sync) do_sync=1; shift ;;
+        --read-only) read_only=1; shift ;;
+        --timeout)
+            if [[ ! ${2:-} =~ ^[1-9][0-9]*$ ]]; then
+                printf 'ensure-codegraph.sh: --timeout requires a positive integer.\n' >&2
+                exit 2
+            fi
+            timeout_sec=$2
+            shift 2
+            ;;
         --dry-run) dry_run=1; shift ;;
         --help|-h) usage; exit 0 ;;
         --*) printf "ensure-codegraph.sh: Unknown argument '%s'.\n" "$1" >&2; exit 2 ;;
@@ -36,6 +49,99 @@ while (( $# > 0 )); do
             ;;
     esac
 done
+
+if (( read_only && do_sync )); then
+    printf 'ensure-codegraph.sh: --read-only and --sync are mutually exclusive.\n' >&2
+    exit 2
+fi
+
+# Only the monitor owns the shell capture pipe. Its first field is either a
+# real exit code or "timeout", followed by a colon and the captured output.
+run_with_timeout() {
+    perl -e '
+        use strict;
+        use IO::Select;
+        use POSIX qw(WNOHANG);
+        use Time::HiRes qw(time sleep);
+
+        my ($seconds, $stage) = (shift, shift);
+        my $deadline = time + $seconds;
+        pipe(my $reader, my $writer) or die "pipe: $!\n";
+        my $pid = fork();
+        die "fork: $!\n" unless defined $pid;
+        if (!$pid) {
+            close $reader;
+            setpgrp(0, 0) or die "setpgrp: $!\n";
+            open STDOUT, ">&", $writer or die "stdout: $!\n";
+            close $writer;
+            if ($stage eq "status") {
+                open STDERR, ">", "/dev/null" or die "stderr: $!\n";
+            } else {
+                open STDERR, ">&", \*STDOUT or die "stderr: $!\n";
+            }
+            exec @ARGV or die "exec: $!\n";
+        }
+        close $writer;
+        my $pipe = IO::Select->new($reader);
+        my $output = "";
+        my $status;
+        # EOF and process exit can arrive in either order. Bound both waits.
+        while (1) {
+            if (!defined $status) {
+                my $done = waitpid($pid, WNOHANG);
+                next if $done < 0 && $!{EINTR};
+                die "waitpid: $!\n" if $done < 0;
+                $status = $? if $done == $pid;
+            }
+            last if defined $status && !$pipe->count;
+            my $left = $deadline - time;
+            if ($left <= 0) {
+                kill 9, -$pid;
+                if (!defined $status) {
+                    kill 9, $pid;
+                    waitpid($pid, 0);
+                }
+                close $reader;
+                print "timeout:";
+                exit 0;
+            }
+            if (!$pipe->count) {
+                sleep($left < 0.01 ? $left : 0.01);
+                next;
+            }
+            next unless $pipe->can_read($left);
+            my $n = sysread($reader, my $chunk, 65536);
+            next if !defined $n && $!{EINTR};
+            die "read: $!\n" unless defined $n;
+            if (!$n) { $pipe->remove($reader); next; }
+            $output .= $chunk;
+        }
+        my $code = ($status & 127) ? 128 + ($status & 127) : $status >> 8;
+        print "$code:", $output;
+    ' -- "$@"
+}
+
+run_codegraph() {
+    local stage=$1 seconds=${timeout_sec:-120} reply
+    local command=("$codegraph_path" "$@")
+    if [[ $stage == init ]]; then
+        command=(env -u CODEGRAPH_NO_WATCH CODEGRAPH_FORCE_WATCH=1 "${command[@]}")
+    elif [[ $stage == status ]]; then
+        seconds=${timeout_sec:-30}
+    fi
+    reply=$(cd "$root" && run_with_timeout "$seconds" "$stage" "${command[@]}") || {
+        rc=$?
+        out=
+        return 0
+    }
+    if [[ $reply == timeout: ]]; then
+        printf 'CODEGRAPH=unavailable reason=timeout stage=%s timeout=%s dir=%s root=%s exclude=%s\n' \
+            "$stage" "$seconds" "$data_dir" "$safe_root" "$exclude_state"
+        exit 0
+    fi
+    rc=${reply%%:*}
+    out=${reply#*:}
+}
 
 sanitize_line() {
     printf '%s' "$1" | tr '\r\n' '  '
@@ -147,7 +253,7 @@ root=$(CDPATH= cd -P -- "$repo_path" && pwd -P)
 safe_root=$(sanitize_line "$root")
 exclude_path=
 ancestor_git=0
-if has_ancestor_git "$root"; then
+if (( ! read_only )) && has_ancestor_git "$root"; then
     ancestor_git=1
 fi
 
@@ -164,19 +270,21 @@ if command -v git >/dev/null 2>&1; then
             root=$(CDPATH= cd -P -- "$git_top" && pwd -P)
             safe_root=$(sanitize_line "$root")
         fi
-        raw_exclude=$(git -C "$root" -c core.quotepath=false rev-parse --git-path info/exclude 2>/dev/null || true)
-        raw_exclude=${raw_exclude%$'\r'}
-        if [[ -z $raw_exclude ]]; then
-            printf 'CODEGRAPH=unavailable reason=git_exclude_unresolved root=%s\n' "$safe_root"
-            exit 0
-        fi
-        if command -v cygpath >/dev/null 2>&1 && [[ $raw_exclude =~ ^[A-Za-z]:[/\\] ]]; then
-            raw_exclude=$(cygpath -u -- "$raw_exclude" 2>/dev/null || printf '%s' "$raw_exclude")
-        fi
-        if [[ $raw_exclude == /* || $raw_exclude =~ ^[A-Za-z]:[/\\] ]]; then
-            exclude_path=$raw_exclude
-        else
-            exclude_path="$root/$raw_exclude"
+        if (( ! read_only )); then
+            raw_exclude=$(git -C "$root" -c core.quotepath=false rev-parse --git-path info/exclude 2>/dev/null || true)
+            raw_exclude=${raw_exclude%$'\r'}
+            if [[ -z $raw_exclude ]]; then
+                printf 'CODEGRAPH=unavailable reason=git_exclude_unresolved root=%s\n' "$safe_root"
+                exit 0
+            fi
+            if command -v cygpath >/dev/null 2>&1 && [[ $raw_exclude =~ ^[A-Za-z]:[/\\] ]]; then
+                raw_exclude=$(cygpath -u -- "$raw_exclude" 2>/dev/null || printf '%s' "$raw_exclude")
+            fi
+            if [[ $raw_exclude == /* || $raw_exclude =~ ^[A-Za-z]:[/\\] ]]; then
+                exclude_path=$raw_exclude
+            else
+                exclude_path="$root/$raw_exclude"
+            fi
         fi
     elif (( ancestor_git )); then
         printf 'CODEGRAPH=unavailable reason=git_exclude_unresolved root=%s\n' "$safe_root"
@@ -187,16 +295,29 @@ elif (( ancestor_git )); then
     exit 0
 fi
 
-codegraph_path=$(type -P codegraph 2>/dev/null || true)
-if [[ -z $codegraph_path ]]; then
-    printf 'CODEGRAPH=unavailable reason=cli_not_found root=%s\n' "$safe_root"
-    exit 0
-fi
-
 data_dir=$(resolve_codegraph_dir_name "$root")
 has_index=0
 if is_index_initialized "$root" "$data_dir"; then
     has_index=1
+fi
+
+if (( read_only )); then
+    planned_action=readonly
+    if (( ! has_index )); then planned_action=missing_index_readonly; fi
+    if (( dry_run )); then
+        printf 'CODEGRAPH=dry-run action=%s dir=%s root=%s exclude=skipped\n' "$planned_action" "$data_dir" "$safe_root"
+        exit 0
+    fi
+    if (( ! has_index )); then
+        printf 'CODEGRAPH=unavailable reason=missing_index_readonly dir=%s root=%s exclude=skipped\n' "$data_dir" "$safe_root"
+        exit 0
+    fi
+fi
+
+codegraph_path=$(type -P codegraph 2>/dev/null || true)
+if [[ -z $codegraph_path ]]; then
+    printf 'CODEGRAPH=unavailable reason=cli_not_found root=%s\n' "$safe_root"
+    exit 0
 fi
 
 if [[ -n $exclude_path ]] && is_index_tracked_in_git "$root" "$data_dir"; then
@@ -231,29 +352,23 @@ if [[ -n $exclude_path ]]; then
 fi
 
 action=existing
-if (( ! has_index )); then
-    set +e
-    out=$(cd "$root" && env -u CODEGRAPH_NO_WATCH CODEGRAPH_FORCE_WATCH=1 "$codegraph_path" init --yes --local-only 2>&1)
-    rc=$?
+if (( read_only )); then
+    action=readonly
+elif (( ! has_index )); then
+    run_codegraph init --yes --local-only
     if (( rc != 0 )) && printf '%s\n' "$out" | grep -qE "unknown option[[:space:]]+'?--local-only'?([[:space:]]|$)"; then
-        out=$(cd "$root" && env -u CODEGRAPH_NO_WATCH CODEGRAPH_FORCE_WATCH=1 "$codegraph_path" init --yes 2>&1)
-        rc=$?
+        run_codegraph init --yes
     fi
-    set -e
     if (( rc != 0 )) || ! is_index_initialized "$root" "$data_dir"; then
         printf 'CODEGRAPH=unavailable reason=init_failed exit=%d dir=%s root=%s exclude=%s\n' "$rc" "$data_dir" "$safe_root" "$exclude_state"
         exit 0
     fi
     action=init
 elif (( do_sync )); then
-    set +e
-    out=$(cd "$root" && "$codegraph_path" sync --quiet 2>&1)
-    rc=$?
+    run_codegraph sync --quiet
     if (( rc != 0 )) && printf '%s\n' "$out" | grep -qE "unknown option[[:space:]]+'?--quiet'?([[:space:]]|$)"; then
-        out=$(cd "$root" && "$codegraph_path" sync 2>&1)
-        rc=$?
+        run_codegraph sync
     fi
-    set -e
     if (( rc != 0 )); then
         printf 'CODEGRAPH=unavailable reason=sync_failed exit=%d dir=%s root=%s exclude=%s\n' "$rc" "$data_dir" "$safe_root" "$exclude_state"
         exit 0
@@ -261,10 +376,9 @@ elif (( do_sync )); then
     action=sync
 fi
 
-set +e
-status_out=$(cd "$root" && "$codegraph_path" status 2>/dev/null)
-status_rc=$?
-set -e
+run_codegraph status
+status_out=$out
+status_rc=$rc
 if (( status_rc != 0 )); then
     printf 'CODEGRAPH=unavailable reason=status_failed exit=%d action=%s dir=%s root=%s exclude=%s\n' "$status_rc" "$action" "$data_dir" "$safe_root" "$exclude_state"
     exit 0

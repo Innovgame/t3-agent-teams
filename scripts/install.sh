@@ -5,11 +5,13 @@ usage() {
     cat <<'USAGE'
 Usage: bash scripts/install.sh [--source PATH] [--targets TARGETS] [--dest PATH]...
                                [--mode auto|link|copy] [--force] [--dry-run] [--skip-codegraph]
-                               [--init-config]
+                               [--init-config] [--install-routing-rules]
 TARGETS is a comma-separated list of gemini, claude, codex, agents, and t3-antigravity.
 Without --targets or --dest, the default targets are gemini, claude, codex, and agents.
 The default mode, auto, uses links.
-Use --skip-codegraph to install only the skill.
+Use --skip-codegraph to skip CodeGraph setup.
+Use --install-routing-rules to add global T3 Code routing rules for mapped hosts
+(Codex, Claude, Gemini including t3-antigravity), even with --skip-codegraph.
 Use --init-config to create a user model config if one does not exist.
 USAGE
 }
@@ -62,9 +64,11 @@ contains_path() {
     done
 }
 
-assert_config_path_disjoint() (
+checked_config_path() (
     local config_path=${T3_AGENT_TEAMS_CONFIG:-} parent target
-    local non_whitespace=$'[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+    # List Unicode whitespace explicitly. Locale-dependent ranges can make
+    # the expression invalid and silently discard a custom config path.
+    local non_whitespace=$'[^\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000]'
     if [[ ! $config_path =~ $non_whitespace ]]; then
         [[ -n ${HOME:-} ]] || fail 'HOME is required to locate the user model config.'
         config_path="${HOME%/}/.t3/agent-teams.json"
@@ -74,19 +78,20 @@ assert_config_path_disjoint() (
     fi
     case $OSTYPE in
         msys*|cygwin*)
-            config_path=$(cygpath -au -- "$config_path")
+            config_path=$(cygpath -au -- "$config_path") || exit 1
             shopt -s nocasematch
             ;;
     esac
     if [[ $config_path != /* ]]; then config_path="$(pwd -P)/$config_path"; fi
     parent=${config_path%/*}
-    parent=$(resolve_parent "${parent:-/}")
+    parent=$(resolve_parent "${parent:-/}") || exit 1
     config_path="${parent%/}/${config_path##*/}"
     for target in "$source_path" "${destinations[@]}"; do
         if contains_path "$target" "$config_path" || contains_path "$config_path" "$target"; then
             fail "User config '$config_path' overlaps source or install target '$target'."
         fi
     done
+    printf '%s\n' "$config_path"
 )
 
 get_action() {
@@ -219,35 +224,178 @@ install_target() (
     fi
 )
 
+host_directory() {
+    local dir=
+    case $1 in
+        codex) dir=${CODEX_HOME:-} ;;
+        claude) dir=${CLAUDE_CONFIG_DIR:-} ;;
+    esac
+    dir=${dir#"${dir%%[![:space:]]*}"}
+    dir=${dir%"${dir##*[![:space:]]}"}
+    dir=${dir:-"${install_home%/}/.$1"}
+    if [[ $dir == '~' || $dir == '~/'* ]]; then
+        dir="${install_home%/}${dir:1}"
+    fi
+    case $OSTYPE in
+        msys*|cygwin*) dir=$(cygpath -au -- "$dir") || return 1 ;;
+    esac
+    if [[ $dir != /* ]]; then dir="$(pwd -P)/$dir"; fi
+    printf '%s\n' "${dir%/}"
+}
+
+global_rule_file() {
+    local dir
+    case $1 in
+        gemini|antigravity|t3-antigravity) printf '%s\n' "${install_home%/}/.gemini/GEMINI.md" ;;
+        codex|claude)
+            dir=$(host_directory "$1") || return 1
+            if [[ $1 == codex ]]; then printf '%s\n' "$dir/AGENTS.md"
+            else printf '%s\n' "$dir/CLAUDE.md"; fi
+            ;;
+    esac
+}
+
+# Normalize the name without following any symlink, including the last entry.
+logical_path() {
+    local rest=$1 part result=
+    [[ $rest == /* ]] || rest="$PWD/$rest"
+    while [[ -n $rest ]]; do
+        part=${rest%%/*}
+        if [[ $rest == */* ]]; then rest=${rest#*/}; else rest=; fi
+        case $part in
+            ''|.) ;;
+            ..) result=${result%/*} ;;
+            *) result="$result/$part" ;;
+        esac
+    done
+    printf '%s\n' "${result:-/}"
+}
+
+assert_rule_disjoint() {
+    local protected
+    if (( init_config )) && { contains_path "$config_path" "$1" || contains_path "$1" "$config_path"; }; then
+        fail "Routing rule file '$1' overlaps user config '$config_path'."
+    fi
+    for protected in "${rule_roots[@]}"; do
+        if contains_path "$protected" "$1" || contains_path "$1" "$protected"; then
+            fail "Routing rule file '$1' overlaps source or install target '$protected'."
+        fi
+    done
+}
+
+resolve_rule_target() (
+    local path=$1 parent target depth=0 rest part entry protected
+    case $OSTYPE in msys*|cygwin*) shopt -s nocasematch ;; esac
+    while :; do
+        assert_rule_disjoint "$(logical_path "$path")"
+        # Expand one link per pass, including links in parent directories.
+        # Keep the original suffix so that '..' after a link uses its real parent.
+        rest=${path#/}
+        parent=/
+        while [[ -n $rest ]]; do
+            part=${rest%%/*}
+            if [[ $rest == */* ]]; then rest=${rest#*/}; else rest=; fi
+            case $part in
+                ''|.) continue ;;
+                ..) parent=${parent%/*}; parent=${parent:-/}; continue ;;
+            esac
+            entry="${parent%/}/$part"
+            # A shared ancestor (e.g. a linked CODEX_HOME) is safe. Entering
+            # the protected directory itself is not, even before another link.
+            for protected in "${rule_roots[@]}"; do
+                if [[ $entry == "$protected" ]]; then
+                    fail "Routing rule file '$path' overlaps source or install target '$protected'."
+                fi
+            done
+            if [[ -L $entry ]]; then
+                (( ++depth <= 40 )) || fail "Too many symlink hops while resolving '$1'."
+                target=$(readlink "$entry") || exit 1
+                [[ $target == /* ]] || target="${parent%/}/$target"
+                path="$target${rest:+/$rest}"
+                continue 2
+            fi
+            parent=$entry
+        done
+        path=$parent
+        parent=${path%/*}
+        parent=$(resolve_parent "${parent:-/}") || exit 1
+        path="${parent%/}/${path##*/}"
+        assert_rule_disjoint "$path"
+        break
+    done
+    if path_exists "$path" && [[ ! -f $path ]]; then fail "Expected a rule file at '$path'."; fi
+    printf '%s\n' "$path"
+)
+
+plan_routing_rules() {
+    local path=$1 operation=Create raw= bom= content newline=$'\n' before after updated
+    local start='<!-- AGENT_TEAMS_START -->' end='<!-- AGENT_TEAMS_END -->'
+    local block='<!-- AGENT_TEAMS_START -->
+## T3 Code
+In top-level T3 Code project or Scratch sessions, load the `agent-teams` skill first for complex implementation, multi-module research or planning, UI direction, or substantive code review, even if the skill list omits its description.
+Skip this rule in delegated sessions and for simple questions or tiny edits.
+<!-- AGENT_TEAMS_END -->'
+    if [[ -f $path ]]; then
+        operation=Update
+        # Read through EOF, including trailing newlines. A NUL means a binary file.
+        if IFS= read -r -d '' raw; then fail "Unexpected NUL in '$path'."; fi < "$path"
+    fi
+    if [[ $raw == $'\xef\xbb\xbf'* ]]; then bom=$'\xef\xbb\xbf'; fi
+    content=${raw#"$bom"}
+    if [[ $content == *$'\r\n'* ]]; then
+        newline=$'\r\n'
+        block=${block//$'\n'/$newline}
+    fi
+    if [[ $content != *"$start"* && $content != *"$end"* ]]; then
+        updated=$content
+        if [[ -n $content ]]; then
+            [[ $content == *$'\n' ]] || updated+=$newline
+            [[ $content == *$'\n'"$newline" ]] || updated+=$newline
+        fi
+        updated+="$block$newline"
+    else
+        before=${content%%"$start"*}
+        after=${content#*"$end"}
+        if [[ $content != *"$start"*"$end"* || $content == *"$start"*"$start"* || $content == *"$end"*"$end"* ]]; then
+            fail "Invalid AGENT_TEAMS markers in '$path'. Expected one ordered pair."
+        fi
+        updated="$before$block$after"
+    fi
+    [[ $updated != "$content" ]] || return 0
+    routing_operations+=("$operation")
+    routing_paths+=("$path")
+    routing_contents+=("$bom$updated")
+    routing_expected_raw+=("$raw")
+}
+
+write_routing_rules() (
+    local index=$1 path=${routing_paths[$1]} parent tmp
+    local changed="Routing rule file '$path' changed since preflight."
+    parent=${path%/*}
+    mkdir -p "${parent:-/}"
+    tmp=$(mktemp "$parent/.agent-teams.rules.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    if [[ ${routing_operations[index]} == Update ]]; then
+        [[ -f $path && ! -L $path ]] || fail "$changed"
+        cp -p "$path" "$tmp"
+        printf '%s' "${routing_contents[index]}" > "$tmp"
+        printf '%s' "${routing_expected_raw[index]}" | cmp -s - "$path" || fail "$changed"
+        mv -f "$tmp" "$path"
+    else
+        printf '%s' "${routing_contents[index]}" > "$tmp"
+        if path_exists "$path"; then fail "$changed"; fi
+        move_entry "$tmp" "$path"
+    fi
+    printf "Installed routing rules in '%s'.\n" "$path"
+)
+
 reconcile_codegraph_rules() {
-    local target rule_file seen_files=: dir rc
+    local target rule_file seen_files=: rc
     local legacy_line="If there is no \`.codegraph/\` directory, skip CodeGraph entirely — indexing is the user's decision."
     local reconciled_line="If there is no \`.codegraph/\` directory, skip CodeGraph in ad-hoc chats — indexing is the user's decision, except when an active workflow skill (such as \`\$agent-teams\`) explicitly authorizes initializing \`.codegraph/\` via local Git \`info/exclude\`."
     for target in "$@"; do
-        case $target in
-            gemini|antigravity) rule_file="${install_home%/}/.gemini/GEMINI.md" ;;
-            claude)
-                dir=${CLAUDE_CONFIG_DIR:-}
-                dir=${dir#"${dir%%[![:space:]]*}"}
-                dir=${dir%"${dir##*[![:space:]]}"}
-                if [[ -n $dir ]]; then
-                    rule_file="${dir%/}/CLAUDE.md"
-                else
-                    rule_file="${install_home%/}/.claude/CLAUDE.md"
-                fi
-                ;;
-            codex)
-                dir=${CODEX_HOME:-}
-                dir=${dir#"${dir%%[![:space:]]*}"}
-                dir=${dir%"${dir##*[![:space:]]}"}
-                if [[ -n $dir ]]; then
-                    rule_file="${dir%/}/AGENTS.md"
-                else
-                    rule_file="${install_home%/}/.codex/AGENTS.md"
-                fi
-                ;;
-            *) continue ;;
-        esac
+        rule_file=$(global_rule_file "$target")
+        [[ -n $rule_file ]] || continue
         if [[ $seen_files == *":$rule_file:"* ]]; then
             continue
         fi
@@ -418,6 +566,7 @@ mode=auto
 force=0
 dry_run=0
 skip_codegraph=0
+install_routing_rules=0
 init_config=0
 
 while (( $# > 0 )); do
@@ -436,6 +585,7 @@ while (( $# > 0 )); do
         --dry-run) dry_run=1; shift ;;
         --skip-codegraph) skip_codegraph=1; shift ;;
         --init-config) init_config=1; shift ;;
+        --install-routing-rules) install_routing_rules=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Unknown argument '$1'. See --help." ;;
     esac
@@ -453,6 +603,7 @@ fi
     fail 'Provide a comma-separated list of targets.'
 
 [[ -d $source_path && -f $source_path/SKILL.md ]] || fail "Source '$source_path' must be a directory containing SKILL.md."
+source_requested=$source_path
 source_path=$(physical_directory "$source_path")
 
 if [[ -n $target_list ]]; then
@@ -461,10 +612,9 @@ if [[ -n $target_list ]]; then
     IFS=, read -r -a targets <<< "$target_list"
     for target in "${targets[@]}"; do
         case $target in
-            gemini) root=.gemini/config/skills ;;
-            claude) root=.claude/skills ;;
-            codex) root=.codex/skills ;;
-            agents) root=.agents/skills ;;
+            gemini) root="${install_home%/}/.gemini/config/skills" ;;
+            claude|codex) root="$(host_directory "$target")/skills" ;;
+            agents) root="${install_home%/}/.agents/skills" ;;
             t3-antigravity)
                 provider_root="${install_home%/}/.t3/userdata/providers/antigravity"
                 found_config=0
@@ -478,7 +628,7 @@ if [[ -n $target_list ]]; then
                 ;;
             *) fail "Unknown target '$target'. Choose gemini, claude, codex, agents, or t3-antigravity." ;;
         esac
-        requested_paths+=("${install_home%/}/$root/agent-teams")
+        requested_paths+=("$root/agent-teams")
     done
 fi
 
@@ -514,7 +664,7 @@ for requested_path in "${requested_paths[@]}"; do
     actions+=("$(get_action "$destination")")
 done
 
-if (( init_config )); then assert_config_path_disjoint; fi
+if (( init_config )); then config_path=$(checked_config_path); fi
 
 has_conflict=0
 for index in "${!destinations[@]}"; do
@@ -546,6 +696,38 @@ if (( ! dry_run )); then
         mv_supports_no_target=1
     elif ! command -v perl >/dev/null 2>&1; then
         fail 'Perl or mv with -T support is required for exact-path renames.'
+    fi
+fi
+
+# Validate every selected rule file before making any changes.
+routing_operations=()
+routing_paths=()
+routing_contents=()
+routing_expected_raw=()
+if (( install_routing_rules )); then
+    # Keep the original names, the planned entries and their current referents.
+    rule_roots=("$source_path" "$(logical_path "$source_requested")" "${destinations[@]}")
+    for requested_path in "${requested_paths[@]}"; do
+        rule_roots+=("$(logical_path "$requested_path")")
+    done
+    for destination in "${destinations[@]}"; do
+        if [[ -L $destination && -d $destination ]]; then
+            rule_roots+=("$(physical_directory "$destination")")
+        fi
+    done
+    seen_rules=()
+    for target in "${targets[@]:-}"; do
+        rule_file=$(global_rule_file "$target")
+        [[ -n $rule_file ]] || continue
+        rule_path=$(resolve_rule_target "$rule_file")
+        for seen in "${seen_rules[@]:-}"; do
+            [[ $seen != "$rule_path" ]] || continue 2
+        done
+        seen_rules+=("$rule_path")
+        plan_routing_rules "$rule_path"
+    done
+    if [[ -z ${seen_rules[0]:-} ]]; then
+        printf 'Skipping routing rules. No mapped host targets selected.\n'
     fi
 fi
 
@@ -590,6 +772,16 @@ for index in "${!destinations[@]}"; do
         install_target "$destination"
     fi
 done
+
+if [[ -n ${routing_paths[0]:-} ]]; then
+    for index in "${!routing_paths[@]}"; do
+        if (( dry_run )); then
+            printf "DRY RUN  %s routing rules in '%s'.\n" "${routing_operations[index]}" "${routing_paths[index]}"
+        else
+            write_routing_rules "$index"
+        fi
+    done
+fi
 
 if (( ! skip_codegraph )); then
     setup_codegraph "${targets[@]:-}"

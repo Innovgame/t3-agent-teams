@@ -92,16 +92,92 @@ test('transcript CLI handles model turns, idle gaps, wrappers, scripts and stall
     d.resolveModelsBeforeFirstDelegate], [true, true, true]);
   const { runs, timingSummary, ...totals } = d.delegations;
   assert.deepEqual(totals, { total: 2, byRole: { review: 1, implementation: 1 },
-    byIsolation: { worktree: 1, shared: 1 }, byModel: { beta: 1, alpha: 1 } });
+    byIsolation: { worktree: 1, shared: 1 }, byModel: { beta: 1, alpha: 1 }, byResearchModel: {} });
   assert.deepEqual(runs.map(r => [r.clientRequestId, r.status, r.wallSec]),
     [['req', 'pending', null], [null, 'pending', null]]);
   assert.deepEqual(timingSummary, { pairedCount: 0, completedCount: 0, failedCount: 0, cancelledCount: 0,
     medianWallSec: null, maxWallSec: null });
   assert.deepEqual(d.stallSignals, { taskCancelCount: 1, threadReadCount: 1,
+    malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 2, forbiddenTaskStatusPollingCalls: 1, resultReadTaskStatusCalls: 0 });
   assert.equal(d.toolCallTotal, 12);
   assert.equal(d.topTools['unrelated/task_status'], 1);
   assert.equal(d.topTools.delegate_task, 2);
+});
+
+test('research model counts and raw delegation signals render in JSON and Markdown comparisons', t => {
+  const file = fixture(t);
+  const input = file('research.jsonl', JSON.stringify({ tool_calls: [
+    { name: 'delegate_task', args: { role: 'research', target: { model: 'alpha' }, mode: 'wait' } },
+    mcp('delegate_task', { role: 'research', target: '{"model":"alpha"}', mode: 'async' }),
+    mcp('delegate_task', JSON.stringify({ role: 'research', target: '{"model":"beta"}', mode: 'wait' })),
+    mcp('delegate_task', { role: 'research', target: null }),
+    mcp('delegate_task', { role: 'review', target: { model: 'beta' } }),
+  ] }));
+  const json = extract(input, '--json');
+  const { delegations, stallSignals } = JSON.parse(json).discipline;
+  assert.deepEqual(delegations.byResearchModel, { alpha: 2, beta: 1, unknown: 1 });
+  assert.deepEqual(delegations.byModel, { alpha: 2, beta: 2, unknown: 1 });
+  assert.equal(stallSignals.malformedDelegateTargetCalls, 3);
+  assert.equal(stallSignals.waitModeDelegations, 2);
+
+  const md = extract(input);
+  assert.ok(md.includes('| malformedDelegateTargetCalls | 3 |'));
+  assert.ok(md.includes('| waitModeDelegations | 2 |'));
+  const empty = extract(file('empty.jsonl', ''), '--json');
+  const compare = extract('--compare', file('a.json', empty), file('b.json', json));
+  assert.ok(compare.includes('| malformedDelegateTargetCalls | 0 | 3 | 3 |'));
+  assert.ok(compare.includes('| waitModeDelegations | 0 | 2 | 2 |'));
+  assert.ok(compare.includes('- byResearchModel · —'));
+  for (const report of [md, compare]) {
+    assert.ok(report.includes('- byResearchModel · alpha × 2, beta × 1, unknown × 1'));
+    assert.doesNotMatch(report, /\[object Object\]/);
+  }
+});
+
+test('raw delegation signals count only explicit, complete top-level arguments', async t => {
+  const file = fixture(t);
+  async function signals(...args) {
+    const input = file('raw.jsonl', JSON.stringify({ tool_calls: args.map(arg => mcp('delegate_task', arg)) }));
+    const { stallSignals } = (await readTranscript(input)).discipline;
+    return [stallSignals.malformedDelegateTargetCalls, stallSignals.waitModeDelegations];
+  }
+  assert.deepEqual(await signals(...[null, '', 0, false, []].map(target => ({ target }))), [5, 0]);
+  assert.deepEqual(await signals({}, { target: {}, mode: 'async' }, '{"task":"cut',
+    '{"target":nu', '{"target":"cut', '{"mode":"wait', '{"mode":"wai',
+    '{"target":{"options":{"mode":"wait","target":null}},"task":"cut'), [0, 0]);
+  const compact = JSON.stringify({ target: '{"model":"alpha"}', mode: 'wait', task: 'cut' }).slice(0, -2);
+  assert.deepEqual(await signals(compact, JSON.stringify(compact).slice(0, -1)), [2, 2]);
+  assert.deepEqual(await signals('{"target":null,"mode":"wa', '{"mode":"wait","target":'), [1, 1]);
+});
+
+test('truncated deferred calls retain complete arguments before an unfinished task', async t => {
+  const file = fixture(t);
+  const partial = '{"name":"delegate_task","arguments":{"target":null,"mode":"wait","task":"cut';
+  const input = file('deferred.jsonl', JSON.stringify({ tool_calls: [
+    mcp('tool_call', partial),
+    { name: 'mcp_t3-code_tool_call', args: JSON.stringify(partial).slice(0, -1) },
+    mcp('tool_call', '{"name":"delegate_task","arguments":{"options":{"target":null,"mode":"wait"},"task":"cut'),
+  ] }));
+  const { delegations, stallSignals } = (await readTranscript(input)).discipline;
+  assert.equal(delegations.total, 3);
+  assert.equal(stallSignals.malformedDelegateTargetCalls, 2);
+  assert.equal(stallSignals.waitModeDelegations, 2);
+});
+
+test('compact research counts use the outer role and direct target model only', async t => {
+  const file = fixture(t);
+  const args = [
+    '{"role":"research","target":{"model":"alpha","options":{"model":"nested"}},"task":"cut',
+    '{"role":"research","target":{"options":{"model":"nested"}},"task":"cut',
+    '{"role":"research","target":{"model":"beta","options":{"role":"review","x":"cut',
+    '{"role":"review","target":{"model":"gamma","options":{"role":"research"}},"task":"cut',
+    '{"target":{"model":"delta","options":{"role":"research"}},"task":"cut',
+  ];
+  const input = file('roles.jsonl', JSON.stringify({ tool_calls: args.map(arg => mcp('delegate_task', arg)) }));
+  const { delegations } = (await readTranscript(input)).discipline;
+  assert.deepEqual({ ...delegations.byResearchModel }, { alpha: 1, beta: 1, unknown: 1 });
+  assert.equal(delegateFields(args[0]).model, 'nested');
 });
 
 test('parent wakeups time concurrent delegations in dispatch order across backends', t => {
@@ -203,12 +279,14 @@ test('single-underscore mcp_t3-code_ prefixes and deferred tool_call wrappers no
   assert.deepEqual(d.delegations.byRole, { research: 1, review: 1 });
   assert.deepEqual(d.delegations.byIsolation, { shared: 1, worktree: 1 });
   assert.deepEqual(d.delegations.byModel, { 'gemini-4-neon': 1, 'gpt-6.3-astra': 1 });
+  assert.deepEqual(d.delegations.byResearchModel, { 'gemini-4-neon': 1 });
   assert.deepEqual(d.delegations.runs.map(r => [r.clientRequestId, r.status, r.wallSec]), [
     ['ag-single', 'completed', 12],
     ['ag-deferred', 'pending', null],
   ]);
   assert.deepEqual(d.stallSignals, {
     taskCancelCount: 1, threadReadCount: 1,
+    malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
     resultReadTaskStatusCalls: 1,
   });

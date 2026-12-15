@@ -81,7 +81,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs
+          node --test evals/tests/scripts.test.mjs evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Node tests failed' }
           node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --compare evals/tier-r-review-bench/sample-predictions/run-logic.json evals/tier-r-review-bench/sample-predictions/run-global.json
           node evals/scripts/score-review-bench.mjs --bench evals/tier-r-hard-bench --compare evals/tier-r-hard-bench/sample-predictions/run-logic.json evals/tier-r-hard-bench/sample-predictions/run-global.json
           node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --compare evals/tier-ui-mcp-bench/sample-predictions/baseline-v1.1.0.json evals/tier-ui-mcp-bench/sample-predictions/treatment-v1.2.0.json
@@ -150,7 +151,7 @@ jobs:
       - name: Run evals unit tests and verify Markdown relative links
         run: |
           set -euo pipefail
-          node --test evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs
+          node --test evals/tests/scripts.test.mjs evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs
           node evals/scripts/score-ui-mcp-bench.mjs --bench evals/tier-ui-mcp-bench --compare evals/tier-ui-mcp-bench/sample-predictions/baseline-v1.1.0.json evals/tier-ui-mcp-bench/sample-predictions/treatment-v1.2.0.json
           node -e '
             const fs = require("fs");
