@@ -1,5 +1,12 @@
 #Requires -Version 5.1
 
+<#
+.SYNOPSIS
+Install the agent-teams skill for named targets or custom destinations.
+.PARAMETER InstallRoutingRules
+Opt in to global T3 Code routing rules for Codex, Claude and Gemini (including
+t3-antigravity). Works with -SkipCodeGraph. Use -DryRun to preview changes.
+#>
 [CmdletBinding()]
 param(
     [string]$Source,
@@ -10,7 +17,8 @@ param(
     [switch]$DryRun,
     [string[]]$Destination,
     [switch]$SkipCodeGraph,
-    [switch]$InitConfig
+    [switch]$InitConfig,
+    [switch]$InstallRoutingRules
 )
 
 Set-StrictMode -Version Latest
@@ -25,15 +33,35 @@ function Get-Entry([string]$Path) {
     }
 }
 
-function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0) {
+# Expand existing 8.3 names without replacing a link's own name with its target.
+function Resolve-LogicalPath([string]$Path) {
+    $parentPath = [IO.Path]::GetDirectoryName($Path)
+    if (-not $parentPath) { return $Path }
+
+    $parent = Resolve-LogicalPath $parentPath
+    $leaf = [IO.Path]::GetFileName($Path)
+    if (-not $leaf) { return $parent }
+    $entry = Get-Entry ([IO.Path]::Combine($parent, $leaf))
+    if ($null -ne $entry) { $leaf = $entry.Name }
+    return [IO.Path]::Combine($parent, $leaf)
+}
+
+function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0, [switch]$CheckOverlap) {
     if ($LinkDepth -ge 40) { throw "Too many directory links while resolving '$Path'." }
 
     $parentPath = [IO.Path]::GetDirectoryName($Path)
     if (-not $parentPath) { return $Path }
 
-    $physicalParent = Resolve-DirectoryPath $parentPath $LinkDepth
-    $physicalPath = [IO.Path]::Combine($physicalParent, [IO.Path]::GetFileName($Path))
+    $physicalParent = Resolve-DirectoryPath $parentPath $LinkDepth -CheckOverlap:$CheckOverlap
+    $leaf = [IO.Path]::GetFileName($Path)
+    if (-not $leaf) { return $physicalParent }
+    $physicalPath = [IO.Path]::Combine($physicalParent, $leaf)
     $entry = Get-Entry $physicalPath
+    if ($null -ne $entry) { $physicalPath = [IO.Path]::Combine($physicalParent, $entry.Name) }
+    # Check the directory entry before following a junction or symlink.
+    if ($CheckOverlap -and $ruleProtectedPaths.Contains($physicalPath)) {
+        throw "Routing rule directory '$physicalPath' overlaps source or install target."
+    }
     if ($null -eq $entry) { return $physicalPath }
     if (-not [IO.Directory]::Exists($physicalPath)) {
         throw "Expected an accessible directory at '$physicalPath'."
@@ -42,7 +70,7 @@ function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0) {
         $linkPath = [string](@($entry.Target)[0])
         if (-not $linkPath) { throw "Cannot read the target of '$physicalPath'." }
         $linkPath = [IO.Path]::GetFullPath([IO.Path]::Combine($physicalParent, $linkPath))
-        return Resolve-DirectoryPath $linkPath ($LinkDepth + 1)
+        return Resolve-DirectoryPath $linkPath ($LinkDepth + 1) -CheckOverlap:$CheckOverlap
     }
     return $physicalPath
 }
@@ -151,47 +179,137 @@ function Find-ToolPath([string]$Name) {
     if ($null -ne $command) { [string](@($command)[0].Source) }
 }
 
-function Resolve-RuleFileTarget([string]$Path, [int]$Depth = 0) {
+function Get-HostDirectory([string]$Target) {
+    $custom = switch ($Target) {
+        'codex' { $env:CODEX_HOME }
+        'claude' { $env:CLAUDE_CONFIG_DIR }
+    }
+    if ([string]::IsNullOrWhiteSpace($custom)) { return Resolve-LogicalPath (Join-Path $HOME ".$Target") }
+    return Resolve-LogicalPath ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($custom.Trim()))
+}
+
+function Get-GlobalRuleFiles([string[]]$TargetNames, [switch]$Routing) {
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $TargetNames) {
+        $path = switch ($name) {
+            { $_ -in @('gemini', 'antigravity', 't3-antigravity') } { Join-Path $HOME '.gemini/GEMINI.md' }
+            'claude' { Join-Path (Get-HostDirectory 'claude') 'CLAUDE.md' }
+            'codex' { Join-Path (Get-HostDirectory 'codex') 'AGENTS.md' }
+        }
+        if (-not $path) { continue }
+        if ($Routing) { $path = Resolve-RuleFileTarget $path -CheckOverlap }
+        if ($seen.Add($path)) { $path }
+    }
+}
+
+function Assert-RulePathDisjoint([string]$Path) {
+    if ($InitConfig -and ((Test-PathOverlap $Path $configPath) -or
+        (Test-PathOverlap $Path $physicalConfigPath))) {
+        throw "Routing rule file '$Path' overlaps user config '$configPath'."
+    }
+    foreach ($protected in $ruleProtectedPaths) {
+        if (Test-PathOverlap $Path $protected) {
+            throw "Routing rule file '$Path' overlaps source or install target '$protected'."
+        }
+    }
+}
+
+function Resolve-RuleFileTarget([string]$Path, [int]$Depth = 0, [switch]$CheckOverlap) {
     if ($Depth -ge 40) { throw "Too many symlink hops while resolving '$Path'." }
+    $Path = Resolve-LogicalPath ([IO.Path]::GetFullPath($Path))
+    $parent = [IO.Path]::GetDirectoryName($Path)
+    if ($CheckOverlap) {
+        Assert-RulePathDisjoint $Path
+        $parent = Resolve-DirectoryPath $parent -CheckOverlap
+        $Path = [IO.Path]::Combine($parent, [IO.Path]::GetFileName($Path))
+        Assert-RulePathDisjoint $Path
+    }
     $entry = Get-Entry $Path
     if ($null -eq $entry) { return $Path }
     if ($entry.LinkType -eq 'SymbolicLink') {
         $target = [string](@($entry.Target)[0])
-        if (-not $target) { return $Path }
-        $parent = [IO.Path]::GetDirectoryName($Path)
+        if (-not $target) { throw "Cannot read the target of '$Path'." }
         $next = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $target))
-        return Resolve-RuleFileTarget $next ($Depth + 1)
+        return Resolve-RuleFileTarget $next ($Depth + 1) -CheckOverlap:$CheckOverlap
     }
     return $Path
 }
 
-function Reconcile-CodeGraphGlobalRules([string[]]$CodeGraphTargets) {
-    $ruleFiles = [Collections.Generic.List[string]]::new()
-    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($target in $CodeGraphTargets) {
-        $full = switch ($target) {
-            'gemini' { Join-Path $HOME '.gemini/GEMINI.md' }
-            'antigravity' { Join-Path $HOME '.gemini/GEMINI.md' }
-            'claude' {
-                $claudeDir = if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_CONFIG_DIR)) {
-                    $pInfo = $null; $dInfo = $null
-                    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CLAUDE_CONFIG_DIR.Trim(), [ref]$pInfo, [ref]$dInfo)
-                }
-                else { Join-Path $HOME '.claude' }
-                Join-Path $claudeDir 'CLAUDE.md'
-            }
-            'codex' {
-                $codexDir = if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
-                    $pInfo = $null; $dInfo = $null
-                    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME.Trim(), [ref]$pInfo, [ref]$dInfo)
-                }
-                else { Join-Path $HOME '.codex' }
-                Join-Path $codexDir 'AGENTS.md'
-            }
-            default { $null }
-        }
-        if ($full -and $seen.Add($full)) { $ruleFiles.Add($full) }
+function Write-RuleFile([string]$WriteTarget, [string]$Updated, [Text.Encoding]$Encoding, [switch]$Create, [byte[]]$ExpectedBytes) {
+    if ($Create) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($WriteTarget))
     }
+    $parent = [IO.Path]::GetDirectoryName($WriteTarget)
+    $tempFile = [IO.Path]::Combine($parent, ".$([IO.Path]::GetFileName($WriteTarget)).tmp.$([guid]::NewGuid().ToString('N'))")
+    try {
+        [IO.File]::WriteAllText($tempFile, $Updated, $Encoding)
+        if ($PSBoundParameters.ContainsKey('ExpectedBytes')) {
+            $entry = Get-Entry $WriteTarget
+            if (($Create -and $null -ne $entry) -or
+                (-not $Create -and ($null -eq $entry -or $entry.PSIsContainer -or $entry.LinkType -eq 'SymbolicLink' -or
+                    -not [Linq.Enumerable]::SequenceEqual($ExpectedBytes, [IO.File]::ReadAllBytes($WriteTarget))))) {
+                throw "Routing rule file changed since preflight at '$WriteTarget'."
+            }
+        }
+        if ($Create) { [IO.File]::Move($tempFile, $WriteTarget) }
+        else { [IO.File]::Replace($tempFile, $WriteTarget, [NullString]::Value) }
+    }
+    catch {
+        if ([IO.File]::Exists($tempFile)) { [IO.File]::Delete($tempFile) }
+        throw
+    }
+}
+
+function Get-RoutingPlan([string]$Path) {
+    $create = -not [IO.File]::Exists($Path)
+    if ($create -and $null -ne (Get-Entry $Path)) { throw "Expected a rule file at '$Path'." }
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $bytes = $null
+    if (-not $create) { $bytes = [IO.File]::ReadAllBytes($Path) }
+    $raw = if ($create) { '' } else { $utf8.GetString($bytes) }
+    $hasBom = $raw.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)
+    $content = if ($hasBom) { $raw.Substring(1) } else { $raw }
+    $newline = if ($content.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $block = @'
+<!-- AGENT_TEAMS_START -->
+## T3 Code
+In top-level T3 Code project or Scratch sessions, load the `agent-teams` skill first for complex implementation, multi-module research or planning, UI direction, or substantive code review, even if the skill list omits its description.
+Skip this rule in delegated sessions and for simple questions or tiny edits.
+<!-- AGENT_TEAMS_END -->
+'@
+    $block = $block -replace "\r?\n", $newline
+    $start = '<!-- AGENT_TEAMS_START -->'
+    $end = '<!-- AGENT_TEAMS_END -->'
+    $first = $content.IndexOf($start, [StringComparison]::Ordinal)
+    $last = $content.IndexOf($end, [StringComparison]::Ordinal)
+    if ($first -lt 0 -and $last -lt 0) {
+        $updated = $content
+        if ($content.Length -gt 0) {
+            if (-not $content.EndsWith("`n")) { $updated += $newline }
+            if ($content -notmatch '\n\r?\n\z') { $updated += $newline }
+        }
+        $updated += $block + $newline
+    }
+    elseif ($first -lt 0 -or $last -lt $first -or
+        $first -ne $content.LastIndexOf($start, [StringComparison]::Ordinal) -or
+        $last -ne $content.LastIndexOf($end, [StringComparison]::Ordinal)) {
+        throw "Invalid AGENT_TEAMS markers in '$Path'. Expected one ordered pair."
+    }
+    else {
+        $updated = $content.Substring(0, $first) + $block + $content.Substring($last + $end.Length)
+    }
+    if ($content.Equals($updated)) { return }
+    [pscustomobject]@{
+        Path = $Path
+        Create = $create
+        ExpectedBytes = $bytes
+        Content = $updated
+        Encoding = [Text.UTF8Encoding]::new($hasBom)
+    }
+}
+
+function Reconcile-CodeGraphGlobalRules([string[]]$CodeGraphTargets) {
+    $ruleFiles = Get-GlobalRuleFiles $CodeGraphTargets
     $emDash = [string][char]0x2014
     $legacyLine = 'If there is no `.codegraph/` directory, skip CodeGraph entirely ' + $emDash + ' indexing is the user''s decision.'
     $reconciledLine = 'If there is no `.codegraph/` directory, skip CodeGraph in ad-hoc chats ' + $emDash + ' indexing is the user''s decision, except when an active workflow skill (such as `$agent-teams`) explicitly authorizes initializing `.codegraph/` via local Git `info/exclude`.'
@@ -215,16 +333,7 @@ function Reconcile-CodeGraphGlobalRules([string[]]$CodeGraphTargets) {
         $updatedBlock = $block.Replace($legacyLine, $reconciledLine)
         if ($updatedBlock -ceq $block) { continue }
         $updated = $content.Substring(0, $match.Groups[1].Index) + $updatedBlock + $content.Substring($match.Groups[1].Index + $match.Groups[1].Length)
-        $parent = [IO.Path]::GetDirectoryName($writeTarget)
-        $tempFile = [IO.Path]::Combine($parent, ".$([IO.Path]::GetFileName($writeTarget)).tmp.$([guid]::NewGuid().ToString('N'))")
-        try {
-            [IO.File]::WriteAllText($tempFile, $updated, $encoding)
-            [IO.File]::Replace($tempFile, $writeTarget, [NullString]::Value)
-        }
-        catch {
-            if ([IO.File]::Exists($tempFile)) { [IO.File]::Delete($tempFile) }
-            throw
-        }
+        Write-RuleFile $writeTarget $updated $encoding
         "Reconciled CodeGraph rule exception in '$ruleFile'."
     }
 }
@@ -303,8 +412,6 @@ if (-not [IO.File]::Exists([IO.Path]::Combine($sourcePath, 'SKILL.md'))) {
 
 $skillRoots = @{
     gemini = '.gemini/config/skills'
-    claude = '.claude/skills'
-    codex = '.codex/skills'
     agents = '.agents/skills'
 }
 $namedTargets = [Collections.Generic.List[string]]::new()
@@ -321,6 +428,10 @@ $requests = @(
                 foreach ($path in Get-T3Destinations) {
                     [pscustomobject]@{ Path = $path; TargetMode = $targetMode }
                 }
+            }
+            elseif ($targetName -in @('claude', 'codex')) {
+                $path = Join-Path (Get-HostDirectory $targetName) 'skills/agent-teams'
+                [pscustomobject]@{ Path = $path; TargetMode = $targetMode }
             }
             elseif ($skillRoots.ContainsKey($targetName)) {
                 $path = Join-Path $HOME ($skillRoots[$targetName] + '/agent-teams')
@@ -346,6 +457,7 @@ $separator = [IO.Path]::DirectorySeparatorChar
 $separators = [char[]]@($separator, [IO.Path]::AltDirectorySeparatorChar)
 $comparison = [StringComparison]::OrdinalIgnoreCase
 $destinations = [Collections.Generic.List[string]]::new()
+$ruleProtectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $plansByPath = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
 $planList = [Collections.Generic.List[object]]::new()
 foreach ($request in $requests) {
@@ -361,8 +473,10 @@ foreach ($request in $requests) {
     if ($absolutePath -ieq $pathRoot.TrimEnd($separators)) {
         throw "Cannot use a filesystem root as an install target ('$requestedPath')."
     }
+    $absolutePath = Resolve-LogicalPath $absolutePath
     $parent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($absolutePath))
     $destinationPath = [IO.Path]::Combine($parent, [IO.Path]::GetFileName($absolutePath))
+    if ($InstallRoutingRules) { [void]$ruleProtectedPaths.Add($absolutePath) }
     if ($plansByPath.ContainsKey($destinationPath)) {
         if ($request.TargetMode -eq 'Copy' -and $plansByPath[$destinationPath].TargetMode -ne 'Copy') {
             $plansByPath[$destinationPath].TargetMode = 'Copy'
@@ -396,7 +510,7 @@ if ($InitConfig) {
     if ([string]::IsNullOrWhiteSpace($configPath)) {
         $configPath = [IO.Path]::Combine($HOME, '.t3', 'agent-teams.json')
     }
-    $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath)
+    $configPath = Resolve-LogicalPath ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath))
     $configParent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($configPath))
     $physicalConfigPath = [IO.Path]::Combine($configParent, [IO.Path]::GetFileName($configPath))
     foreach ($protectedPath in @($sourcePath) + $destinations.ToArray()) {
@@ -420,6 +534,22 @@ if ($conflicts.Count -gt 0) {
 
 foreach ($plan in $plans) {
     if ($plan.Action -eq 'Replace') { Get-BackupRoot $plan.Parent | Out-Null }
+}
+
+# Validate every selected rule file before making any changes.
+if ($InstallRoutingRules) {
+    [void]$ruleProtectedPaths.Add((Resolve-LogicalPath $sourceItem.FullName))
+    [void]$ruleProtectedPaths.Add($sourcePath)
+    foreach ($destination in $destinations) {
+        # Protect both the replaceable entry and its current directory.
+        [void]$ruleProtectedPaths.Add($destination)
+        if ([IO.Directory]::Exists($destination)) {
+            [void]$ruleProtectedPaths.Add((Resolve-DirectoryPath $destination))
+        }
+    }
+    $ruleFiles = @(Get-GlobalRuleFiles $namedTargets.ToArray() -Routing)
+    if (-not $ruleFiles.Count) { 'Skipping routing rules. No mapped host targets selected.' }
+    $routingPlans = @(foreach ($file in $ruleFiles) { Get-RoutingPlan $file })
 }
 
 if ($InitConfig) {
@@ -505,6 +635,17 @@ foreach ($plan in $plans) {
             [IO.Directory]::Delete($candidate)
         }
         [IO.Directory]::Delete($stagingPath, $true)
+    }
+}
+
+if ($InstallRoutingRules) {
+    foreach ($rule in $routingPlans) {
+        $operation = if ($rule.Create) { 'Create' } else { 'Update' }
+        if ($DryRun) { "DRY RUN  $operation routing rules in '$($rule.Path)'." }
+        else {
+            Write-RuleFile $rule.Path $rule.Content $rule.Encoding -Create:$rule.Create -ExpectedBytes $rule.ExpectedBytes
+            "Installed routing rules in '$($rule.Path)'."
+        }
     }
 }
 

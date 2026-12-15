@@ -6,16 +6,27 @@
 
 1. 每个线程首次 `delegate_task` 前先调用一次 `orchestrator_capabilities`，再运行 [resolve-models.ps1](../scripts/resolve-models.ps1) `-RepoPath <目标仓> -Json` 或 macOS/Linux 的 [resolve-models.sh](../scripts/resolve-models.sh) `--repo <目标仓> --json`。
    读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
-2. 用户当轮明确指定的模型优先。用解析角色的 `providerInstanceId`、`model`、`options` 构造 `target`，覆盖技能与模板默认值。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
+2. 用户当轮明确指定的模型优先。`delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
    按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；其余情况停下请用户授权。
    `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
-3. 首次委派前对目标仓运行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1) 或 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)。仅用户明确禁止、无写权限或非代码目录可跳过；只读调研、架构评估和已有未提交改动均不例外。
-   脚本先写本地 `git info/exclude` 再非交互 `init`，不污染 `git status`、`git diff`、Git hooks 与工作树。M/L 审查前保持工作树不变并补跑 `-Sync` / `--sync`，将结果填入简报必填 `CodeGraph:` 字段。
+   非瞬时 `research`、`implementation`、`review`、`design` 统一 `mode: "async"`。禁用 `mode: "wait"`，其等待窗口上限为 45 秒，超时不代表任务结束。
+3. 首次委派前对目标仓运行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1) 或 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)。普通只读调研、架构评估和脏工作树照常预检。仅用户明确禁止运行、无执行权限或非代码目录可跳过并记录原因。
+   - 常规预检先写本地 `git info/exclude` 再非交互 `init`。M/L 审前冻结工作树并补跑 `-Sync` / `--sync`。
+   - 用户明确禁止任何磁盘写入时，首次预检及下文所有同步步骤均改用 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `-Sync` / `--sync` 互斥。禁止写排除项、初始化或刷新。将实际结果填入 `CodeGraph:`，无法确认索引覆盖当前快照时标为不可用并直接核对源码。
 4. Three.js / React Three Fiber / WebGL / WebGPU / TSL 项目在简报中点名已安装的 `threejsresources` MCP（含 Lazy 延迟加载）：`threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`，GLSL 转 TSL 必用 `threejs_convert_glsl_to_tsl`。按当前版本查证，禁凭旧记忆写 API 或 TSL。
+5. 主会话与子任务均须使用非交互且有退出边界的命令。批量先验证 1 项再展开。同一工具或批量操作连续同类失败 2 次即熔断，停止重试并回报尝试、精确报错、根因假设与待决项。
 
-## 1. 只读调研与方案思考 · Antigravity gemini-4-neon（默认 High / 复杂难题 XHigh）
+## 独占外部状态环境契约
 
-委派时设置 `role: "research"`、`isolation: "shared"`，使用已解析的 `researcher`。陌生大仓库梳理、长日志调查或常规澄清用默认档位。需求未明、复杂架构权衡或跨模块深层根因用 `modes.deep`。只要目标目录是代码仓库，主会话派发前（含纯只读架构评估）均须先执行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1)（macOS/Linux 用 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)），脚本会先写入本地 `git info/exclude` 再非交互 `init`，不污染工作树，并将输出如实填入下方必填 `CodeGraph:` 字段。调研子任务始终保持只读。
+桌面 GUI 应用、单一硬件或仿真 MCP 端点、共享浏览器视图仅由主会话或唯一指定执行者串行持有写权限。简报写明执行者和快照路径，交接前先停止操作。其他只读调研、审查和视觉角色仅消费不可变落盘工件与截图快照，禁止并发操作活动端点。
+
+## 1. 只读调研与方案思考 · 按能力分流
+
+按上述预检结果填写 `CodeGraph:`。每路都新建只读任务，设置 `role: "research"`、`isolation: "shared"`。复用现有角色和档位，无需扩展 Schema。
+
+- 单路常规探索、广度调研、长日志或联网对标用 `researcher` 默认档。需求未明、复杂架构权衡或跨模块深层根因用 `modes.deep`。
+- 并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度/联网走 `researcher`，本地源码、协议、逻辑与边界深审复用已解析的 `logic_reviewer`，常规用 `plan_critique`，深度用 `plan_critique_high_risk`。按覆写和兜底后的实际家族核对，无法错开时报告缺口。同质机械分片可同模型并行。
+- 档位只决定推理强度。若 `logic_reviewer` 参与推演方案，触发第 2 节时仍须新派与实际方案作者跨家族的前置审查者。
 
 ```text
 任务
@@ -25,6 +36,7 @@
 CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codegraph_explore，MCP 未加载时直接用只读 CLI：codegraph explore / node / callers / impact / affected；无需重复探测 .codegraph，严禁子任务自行 init/sync） | 不可用（原因：...）]
 领域 MCP：[Three.js / R3F / WebGL / WebGPU / TSL 项目必填：**优先且首先**只读调用本机 `threejsresources` MCP（若为延迟/Lazy 加载，按名称唤醒 `threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`；GLSL 转 WebGPU TSL **必用** `threejs_convert_glsl_to_tsl`）并结合本地 `node_modules/three` 源码核验；在 `threejsresources` 与本地源码已回答问题时，**禁止发起冗余的外部 `web_search`**；非 Three.js 项目可省略本行]
 约束：保持只读。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。
+收敛预算：[常规 8–12 次、深度 12–18 次只读调用，按路指定上限]。只查本路问题，证据足够即收口。预算耗尽立即停手，分项回报已完成项与证据、未完成项、阻塞原因及最小下一步。
 证据要求：每个符号、接口及依赖必须引用实际读过的 file:line 或已核实的 CodeGraph 输出。将未核实的假设标为「待证」，列出下一步取证位置。主会话只能将已核实的前提作为事实写入实施简报。
 涉及当前版本 UI / 3D 渲染实拍时，只核验主会话提供的当轮实拍与来源。禁止将历史截图或旧 scorecard 混作当前 HEAD 证据，未核验新鲜度的画面一律标为「STALE/待证」。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
@@ -41,7 +53,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codeg
 
 命中任一条件时启用。第一项是经深度调研推演的复杂/高风险实施方案。若调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件，则默认跳过。其他条件包括跨 ≥2 个核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权或安全边界、拆给多路 `worktree` 并行实施的切片接口契约，以及用户明确要求先审方案再写码。委派时设置 `role: "review"`、`isolation: "shared"`，使用已解析的 `logic_reviewer.modes.plan_critique`，核心并发（含状态机）、安全鉴权或大型重构（含不可逆 Schema 迁移）用 `modes.plan_critique_high_risk`。将实际方案作者（自拟时为实际主会话）与生效目标（含兜底）核对模型家族。同家族时改派跨家族的 `global_reviewer`（常规默认，核心并发/安全/大型重构用 `modes.deep`），例如使用默认配置时由 Codex 主会话自拟方案。若覆写或兜底后的实际目标仍无法覆盖另一家族，向用户报告缺口。
 
-若工作树已有本地改动或前序 Wave 合入，主会话派发前先跑一次 `ensure-codegraph.ps1 -Sync` 或 `ensure-codegraph.sh --sync`。将方案草案、已核实证据和核心文件清单放入简报，工具调用预算为 6–10 次。CodeGraph 就绪时按需附关键符号的 `codegraph callers / impact` 摘要，不可用时以已核实的源码 `file:line` 证据替代。方案前置审查严格上限 **1 轮**，主会话按源码证据逐条仲裁并原地修订简报，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。
+若工作树已有本地改动或前序 Wave 合入，主会话派发前按预检规则运行 `ensure-codegraph.ps1 -Sync` 或 `ensure-codegraph.sh --sync`（用户禁写盘时改用只读检测）。将方案草案、已核实证据和核心文件清单放入简报，工具调用预算为 6–10 次。CodeGraph 就绪时按需附关键符号的 `codegraph callers / impact` 摘要，不可用时以已核实的源码 `file:line` 证据替代。方案前置审查严格上限 **1 轮**，主会话按源码证据逐条仲裁并原地修订简报，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。
 
 ```text
 任务
@@ -71,6 +83,8 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先用 co
 
 该角色只按已厘清且无歧义的简报写代码、定向修复并运行确定性门禁。开放式仓库探索和架构研判由调研任务处理。用已解析的 `builder` 默认档位处理常规切片。复杂并发、分布式竞态、复杂底层算法等疑难编码用 `modes.hard_coding`。
 
+**派发前基线核验**。`worktree` 仅包含提交基线。先核对依赖、工具链版本及门禁所需的未跟踪构建产物是否在隔离环境可用或能从该提交重建。缺失时先补齐基线，或改用 `shared` 串行实施。
+
 ```text
 任务简报
 目标：[一个可验收的改动，以及必要的业务背景]
@@ -83,6 +97,7 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 可修改文件：[精确路径，与其他并行实施者互不重叠]
 硬约束：[仓库规范、外部契约、兼容性或禁止改动的路径]
 验证命令：[项目适用的 build、typecheck、lint、test 及执行目录]
+收敛预算：[按切片指定调用上限，预留验证次数]。只读写限定文件，聚焦验收与门禁，禁止发散扫仓。预算耗尽立即停手，分项回报已完成项与证据、未完成项、阻塞原因及最小下一步。
 简报前提冲突：源码语义、接口契约、改动范围或编译/类型检查报错与简报前提冲突时，立即停手并回报冲突前提与具体源码行号或诊断（禁止猜测或绕过）。仅行号或空行偏移且同一文件内可唯一按内容定位目标时，按实际位置继续并在回报中注明真实行号。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
 
@@ -96,7 +111,7 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 委派使用已解析的 `logic_reviewer`。M 级与常规 L 级用默认档位，L 级高风险核心并发或安全审查用 `modes.code_review_max`。派发前，主会话列出核心源码、测试和配置，明确排除无关生成物、大体积快照或样本、锁文件和 `node_modules`，并为每位审查者设定 10–15 次工具调用的预算。
 
-派发审查前，主会话在保持工作树代码不变的前提下先执行 `ensure-codegraph.ps1 -Sync`（或 `ensure-codegraph.sh --sync`）刷新索引，并可将核心改动符号的 `codegraph callers / impact` 摘要附入输入区。
+派发审查前，主会话在保持工作树代码不变的前提下按预检规则执行 `ensure-codegraph.ps1 -Sync`（或 `ensure-codegraph.sh --sync`）刷新索引（用户禁写盘时仅作零写入检测），并可将核心改动符号的 `codegraph callers / impact` 摘要附入输入区。
 
 ```text
 任务
@@ -116,7 +131,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 
 ## 5. 全局规格与架构审查 · Antigravity gemini-4-neon（默认 High / 深度 XHigh）
 
-委派使用已解析的 `global_reviewer`。常规 M/L 级用默认档位，高风险核心架构/并发/安全或复杂重构用 `modes.deep`。Codex 单线 M 级与 L 级双盲审按实际主会话和实际生效目标（含兜底）核对跨家族覆盖，无法满足时向用户报告缺口。双盲审查使用与第 4 节相同的规格、diff、核心文件与排除清单、调用预算及 `ensure-codegraph -Sync` 结果。
+委派使用已解析的 `global_reviewer`。常规 M/L 级用默认档位，高风险核心架构/并发/安全或复杂重构用 `modes.deep`。常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。实际实施者（主会话或 `builder`）、`logic_reviewer` 和主会话三者同家族时并行补 `global_reviewer` 盲审。M/L 双盲审按生效目标（含兜底）核对跨家族覆盖，无法满足时向用户报告缺口。双盲审查使用与第 4 节相同的规格、diff、核心文件与排除清单、调用预算及 CodeGraph 预检结果。
 
 ```text
 任务
@@ -176,6 +191,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 改动范围：[精确可修改文件]
 CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explore 或只读 CLI 定位调用方，无需探测 .codegraph，不自行 init/sync）」或「不可用（原因：...）」；`worktree` 填「不可用（worktree 隔离基线，依赖上述已核实定位）」]
 验证命令：[能证明修复的命令及适用门禁]
+收敛预算：[按修复范围指定调用上限，预留验证次数]。预算耗尽立即停手，分项回报已完成项与证据、未完成项、阻塞原因及最小下一步。
 简报前提冲突：源码语义、接口契约、改动范围或编译/类型检查报错与简报前提冲突时，立即停手并回报冲突前提与具体源码行号或诊断（禁止猜测或绕过）。仅行号或空行偏移且同一文件内可唯一按内容定位目标时，按实际位置继续并在回报中注明真实行号。
 所有命令须非交互且有退出边界。同一命令或同类门禁连续失败 2 次，或陷入 A-B 来回修改时，立即停手并回报「已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项」。
 

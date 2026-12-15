@@ -57,6 +57,46 @@ export function delegateFields(raw) {
   return fields;
 }
 
+// Decode only the argument envelope. A JSON string in target is still a string.
+function rawDelegateArgs(raw, partialField = 'target') {
+  const args = unwrapJsonString(raw);
+  if (typeof args !== 'string') return args ?? {};
+
+  // Compact logs may cut off the final field. Keep only complete top-level
+  // arguments, ignoring commas inside task text, nested objects and arrays.
+  const text = decodeTextArg(args).trimStart();
+  if (!text.startsWith('{')) return {};
+  let depth = 0, quoted = false, lastComma = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted && ch === '\\') i++;
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted) {
+      if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') depth--;
+      else if (ch === ',' && depth === 1) lastComma = i;
+    }
+  }
+  try {
+    return JSON.parse(text + '}');
+  } catch {
+    // Only the last top-level member can still be open.
+  }
+  let complete = {};
+  if (lastComma) {
+    try { complete = JSON.parse(text.slice(0, lastComma) + '}'); }
+    catch { return {}; }
+  }
+  const tail = /^\s*"(arguments|target)"\s*:\s*([\s\S]*)$/.exec(text.slice(lastComma + 1));
+  if (tail && tail[1] === partialField) {
+    // Preserve the argument prefix for the delegate decoder. Inside an open
+    // target, recover direct fields once without descending into options.
+    if (partialField === 'arguments') complete.arguments = tail[2];
+    else if (tail[2].startsWith('{')) complete.target = rawDelegateArgs(tail[2], null);
+  }
+  return complete;
+}
+
 function delegateTitle(raw) {
   const args = unwrapJsonString(raw);
   if (typeof args !== 'string') {
@@ -338,10 +378,11 @@ function tracker() {
   const pendingResultReads = new Map();
   const delegations = {
     total: 0, byRole: Object.create(null), byIsolation: Object.create(null), byModel: Object.create(null),
-    runs: [],
+    byResearchModel: Object.create(null), runs: [],
   };
   const stallSignals = {
     taskCancelCount: 0, threadReadCount: 0,
+    malformedDelegateTargetCalls: 0, waitModeDelegations: 0,
     forbiddenSubagentOrSwarmCalls: 0, forbiddenTaskStatusPollingCalls: 0,
     resultReadTaskStatusCalls: 0,
   };
@@ -485,15 +526,11 @@ function tracker() {
       : String(tool).replace(/^(?:mcp_{1,2}t3[-_]code(?:_direct)?_{1,2}|t3-code[./:])/i, '');
     let payload = args?.Arguments ?? args;
     if (!isUnrelatedServer && name === 'tool_call') {
-      const deferred = unwrapJsonString(payload);
-      const inner = typeof deferred === 'string'
-        ? unwrapJsonString('"' + (/(?:^|[{,])\s*"name"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(compactArgs(deferred))?.[1] ?? '') + '"')
-        : unwrapJsonString(deferred?.name);
+      const deferred = rawDelegateArgs(payload, 'arguments');
+      const inner = unwrapJsonString(deferred.name);
       if (typeof inner === 'string' && inner) {
         name = inner;
-        if (typeof deferred !== 'string' && deferred?.arguments !== undefined) {
-          payload = deferred.arguments;
-        }
+        if (deferred.arguments !== undefined) payload = deferred.arguments;
       }
     }
     increment(tools, name);
@@ -548,7 +585,13 @@ function tracker() {
           discipline.codegraphBeforeFirstDelegate = discipline.ensureCodegraphRuns > 0;
           discipline.resolveModelsBeforeFirstDelegate = discipline.resolveModelsRuns > 0;
         }
-        const { clientRequestId, role, isolation, model } = delegateFields(payload);
+        const recovered = rawDelegateArgs(payload);
+        const { target, mode } = recovered;
+        const { clientRequestId, role, isolation, model } = delegateFields(recovered);
+        if (target !== undefined && (target === null || typeof target !== 'object' || Array.isArray(target))) {
+          stallSignals.malformedDelegateTargetCalls++;
+        }
+        if (mode === 'wait') stallSignals.waitModeDelegations++;
         const title = delegateTitle(payload);
         const run = {
           clientRequestId: clientRequestId ?? null, role: role ?? 'unknown',
@@ -566,6 +609,7 @@ function tracker() {
         increment(delegations.byRole, run.role);
         increment(delegations.byIsolation, run.isolation);
         increment(delegations.byModel, run.model);
+        if (run.role === 'research') increment(delegations.byResearchModel, run.model);
         break;
       }
       case 'task_cancel': stallSignals.taskCancelCount++; break;

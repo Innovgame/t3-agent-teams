@@ -15,7 +15,7 @@ description: >-
 ## 主会话铁律（红线）
 
 1. **全局写边界**：Neon / Claude 直改所有仓库文件（源码、文档、SVG、评测、配置与脚本）仅限 ≤3 行定点修复，超出必派 `builder`，禁止自免。Codex 顶层可直接单线实施，并行仍派 `builder`。
-2. **委派前预检**：首次委派前必跑 `orchestrator_capabilities`、`resolve-models`、`ensure-codegraph`，只读/脏仓不免；M/L 审前冻结工作树跑 `--sync`。
+2. **委派前预检**：首次委派前必跑 `orchestrator_capabilities`、`resolve-models`、`ensure-codegraph`，只读/脏仓不免；M/L 审前冻结工作树跑 `--sync`。用户明确禁写盘时改用下述只读预检。
 3. **只用 T3**：每次委派、审查、复查或修复都新建 `delegate_task`；禁用 `invoke_subagent`、`swarm`、`t3_thread_send` 续接旧线程或替代委派。
 4. **异步派发即收手**：并行任务一次发完，立即结束当前回合等系统唤醒。禁止主动轮询 `task_status` 或用 `sleep`、定时器监控；仅当唤醒通知明确要求读取结果时才调用对应 `task_status`。
 5. **防 Context Rot**：每完成一个可独立提交的里程碑，或单线程上下文逼近 ~200K tokens，主动建议用户执行 `/compact` 或带结构化摘要（已完成项、未决问题、关键路径、下一委派边界）开新线程。
@@ -41,18 +41,21 @@ description: >-
 
 - 每线程按[运行时解析与容错细则](./references/task-templates.md#运行时解析与容错细则)预检。用户当轮指定优先，配置非法即停；需批准的覆写先确认，仅按 `trustedFallbacks` 兜底。
 - 按下表设置 `delegate_task.role`。子 Agent 不继承对话；按[任务与审查模板](./references/task-templates.md)写自包含 `task`，附证据或精确引用和必填 `CodeGraph:` 结果。
+- `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。下表非瞬时任务统一 `mode: "async"`，禁用 `mode: "wait"`（仅等 45 秒）。
+- 普通只读调研照常执行 `ensure-codegraph`。用户明确禁止任何磁盘写入时传 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `--sync` 互斥。
 
 | 解析角色 | `role` | 权限 |
 | --- | --- | --- |
 | `builder` | `implementation` | 只写简报限定文件 |
-| `researcher` | `research` | 只读 |
+| `researcher` | `research` | 只读探索、广度调研、长日志、联网 |
+| `logic_reviewer` | `research` | 只读深审源码、协议与边界 |
 | `logic_reviewer` / `global_reviewer` | `review` | 只读 |
 | `designer` / `visual_reviewer` | `design` | 只读；仅原型模式的 `designer` 可在限定路径写样板与 Token CSS |
 
-- 读未提交改动的审查者、调研者和 UI 顾问必须用 `isolation: "shared"`，主会话全程冻结工作树。`worktree` 仅含提交基线。
+- 读未提交改动的审查者、调研者和 UI 顾问必须用 `isolation: "shared"`，主会话全程冻结工作树。`worktree` 仅含提交基线。独占外部环境按任务模板指定唯一执行者，其余角色只读快照。
 - 静态审查限定简报内本地证据，隔离全局或第三方 `code-review` 等外部技能。批量只读，按预算收口，禁冗余网搜、外部 PR 查询和重型 shell 实验。
 - Three.js / R3F / WebGL / WebGPU / TSL 项目按上述运行时细则在简报点名 `threejsresources` MCP，按当前版本核验；静态审查允许只读调用。
-- 每份简报要求命令非交互且有退出边界（如 `git --no-pager`，禁无超时的 watch/dev server）。同一命令或同类门禁连续失败 2 次，或 A-B 反复修改，立即停手回报已尝试方案、精确报错、根因假设及需主会话决策项。
+- 主会话和子任务的命令均须非交互且有退出边界。批量先验证 1 项再展开。同一工具、命令、门禁或批量操作连续同类失败 2 次，或 A-B 反复修改，立即熔断，回报尝试、精确报错、根因假设与待决项。
 - 仅用户提示卡住或明显超时才按[剪枝重启 SOP](./references/task-templates.md#卡死诊断与剪枝重启-sop)单次诊断。有进展则继续等；确认停滞或发散即 `task_cancel`，收紧范围重派，禁用 `t3_thread_interrupt`。
 
 ## 五项上下文防衰减机制
@@ -60,8 +63,8 @@ description: >-
 ### 1. 探索、思考与实施分开
 
 - **明确且局部**：直接写简报，派 `builder` 默认档，疑难用 `modes.hard_coding`。
-- **陌生大仓或长日志**：新建只读 `research` / `shared`，用 `researcher` 默认档梳理文件地图、根因或扩展点及影响半径，再写实施简报。
-- **需求未明、复杂架构权衡或跨模块深层根因**：用只读共享 `researcher.modes.deep` 厘清方案与接口边界，把相关下游调用方纳入简报。
+- 单路常规探索、广度、长日志或联网调研派只读 `researcher`（`shared`）。需求未明、复杂权衡或跨模块深层根因用 `modes.deep`，厘清接口和下游调用方。
+- 并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度/联网走 `researcher`，源码/协议/逻辑边界深审复用已解析的跨家族 `logic_reviewer`，以 `role: "research"` 派发（常规 `plan_critique`，深度 `plan_critique_high_risk`）。同质机械分片可同模型并行。推演方案仍须核对实际作者与前置审查者跨家族。
 - **CodeGraph 优先**：就绪先用 MCP `codegraph_explore`；宿主未加载时直接用只读 CLI `codegraph explore / node / callers / impact / affected`。调研或审查前可附核心符号的 callers / impact。确实不可用才定向检索读文件。
 - **代码与画面证据**：每个符号、接口和依赖引用已读 `file:line` 或已核实的 CodeGraph 输出。假设标 `待证` 并附取证位置，不作为事实传给实施者。对比画面须核对实拍版本、时间与来源。
 
@@ -97,7 +100,7 @@ description: >-
 | 级别 | 场景 | 方式 |
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话核对 diff 和验证结果，不派代码审查者。 |
-| **M** | 单包/单模块常规功能、多文件局部改动或中等缺陷修复 | `logic_reviewer` 默认档只读。主会话单线直接实施且与其同家族时，并行补 `global_reviewer` 盲审。 |
+| **M** | 单包/单模块常规功能、多文件局部改动或中等缺陷修复 | `logic_reviewer` 默认档只读单审，跨家族主会话核验 diff。实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族时，并行补 `global_reviewer` 盲审。 |
 | **L** | 上述任一强制场景 | `logic_reviewer` 与 `global_reviewer` 并行双盲审。前者高风险核心并发/安全用 `modes.code_review_max`，后者高风险核心架构/并发/安全或复杂重构用 `modes.deep`，其余默认。 |
 
 - M/L 按实际主会话、实际生效目标和兜底核对。双盲审查者须跨家族，覆盖主会话以外的家族；做不到则向用户报告缺口。先发完两份独立任务，按唤醒收集。

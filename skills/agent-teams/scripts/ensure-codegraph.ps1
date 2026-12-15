@@ -1,14 +1,39 @@
 #Requires -Version 5.1
 
+<#
+.SYNOPSIS
+Prepare or check a CodeGraph index.
+.PARAMETER ReadOnly
+Check an existing index without updating Git excludes, initializing or syncing.
+.PARAMETER TimeoutSec
+Positive seconds per invocation. Defaults to 120 for init/sync and 30 for status.
+#>
 [CmdletBinding()]
 param(
     [string]$RepoPath = '.',
     [switch]$Sync,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$ReadOnly,
+    # Validate before conversion. PowerShell rounds fractions for [int] parameters
+    # and exits 1 on binding errors before the script can report usage errors.
+    $TimeoutSec = 0
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($ReadOnly -and $Sync) {
+    [Console]::Error.WriteLine('ensure-codegraph.ps1: -ReadOnly and -Sync are mutually exclusive.')
+    exit 2
+}
+[int]$TimeoutSec = 0
+if ($PSBoundParameters.ContainsKey('TimeoutSec')) {
+    $value = [string]$PSBoundParameters['TimeoutSec']
+    if ($value -notmatch '^[1-9][0-9]*\z' -or -not [int]::TryParse($value, [ref]$TimeoutSec)) {
+        [Console]::Error.WriteLine('ensure-codegraph.ps1: -TimeoutSec requires a positive integer.')
+        exit 2
+    }
+}
 
 function Find-ToolPath([string]$Name) {
     $command = Get-Command -Name $Name -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
@@ -54,11 +79,121 @@ function Format-CmdArg([string]$Arg) {
     return Format-Win32Arg $Arg
 }
 
+$captureJobsAvailable = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+
+function New-CaptureJob {
+    if (-not $script:captureJobsAvailable) { return }
+    try {
+        if (-not ('CodeGraphCaptureJob' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+public sealed class CodeGraphCaptureJob : IDisposable {
+    [StructLayout(LayoutKind.Sequential)]
+    struct BasicLimits {
+        public long ProcessTime, JobTime;
+        public uint LimitFlags;
+        public UIntPtr MinWorkingSet, MaxWorkingSet;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ExtendedLimits {
+        public BasicLimits Basic;
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
+    [DllImport("kernel32.dll")]
+    static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
+    [DllImport("kernel32.dll")]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")]
+    static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    IntPtr job;
+
+    public CodeGraphCaptureJob() {
+        const int JobObjectExtendedLimitInformation = 9;
+        const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+        var limits = new ExtendedLimits();
+        limits.Basic.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        if (job != IntPtr.Zero && !SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                ref limits, Marshal.SizeOf(limits))) Dispose();
+    }
+
+    // Keep Start and assignment together, without a PowerShell pipeline in between.
+    public void Start(Process process) {
+        process.Start();
+        if (job == IntPtr.Zero) return;
+        try {
+            if (AssignProcessToJobObject(job, process.Handle)) return;
+        } catch (InvalidOperationException) { } // Already gone.
+        Dispose(); // A host job may forbid nested jobs.
+    }
+
+    public void Terminate() {
+        if (job != IntPtr.Zero) TerminateJobObject(job, 1);
+        Dispose();
+    }
+
+    public void Dispose() {
+        if (job != IntPtr.Zero) CloseHandle(job);
+        job = IntPtr.Zero;
+    }
+}
+'@
+        }
+        return [CodeGraphCaptureJob]::new()
+    }
+    catch {
+        # Constrained hosts can disable Add-Type. Keep the existing tree fallback.
+        $script:captureJobsAvailable = $false
+    }
+}
+
+function Stop-ProcessTree([Diagnostics.Process]$Process) {
+    try {
+        $Process.Kill($true)
+        return
+    }
+    catch {
+        # Windows PowerShell 5.1 lacks Kill(entireProcessTree).
+        if ($Process.HasExited) { return }
+    }
+    $killer = [Diagnostics.Process]::new()
+    try {
+        $killer.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'
+        $killer.StartInfo.Arguments = "/T /F /PID $($Process.Id)"
+        $killer.StartInfo.UseShellExecute = $false
+        $killer.StartInfo.CreateNoWindow = $true
+        $killer.StartInfo.RedirectStandardOutput = $true
+        $killer.StartInfo.RedirectStandardError = $true
+        [void]$killer.Start()
+        if (-not $killer.WaitForExit(2000)) { $killer.Kill() }
+    }
+    catch { } # Fall back to terminating the direct child.
+    finally { $killer.Dispose() }
+    if (-not $Process.HasExited) {
+        try { $Process.Kill() } catch [InvalidOperationException] { }
+    }
+}
+
 function Invoke-ProcessCapture(
     [string]$FilePath,
     [string[]]$Arguments,
     [string]$WorkingDirectory = $null,
-    [hashtable]$EnvOverrides = $null
+    [hashtable]$EnvOverrides = $null,
+    [int]$TimeoutSec = 120
 ) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $ext = [IO.Path]::GetExtension($FilePath).ToLowerInvariant()
@@ -101,28 +236,58 @@ function Invoke-ProcessCapture(
 
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
+    $timedOut = $false
+    $job = New-CaptureJob
     try {
-        [void]$proc.Start()
+        if ($null -ne $job) { $job.Start($proc) }
+        else { [void]$proc.Start() }
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
         $stderrTask = $proc.StandardError.ReadToEndAsync()
-        $stdout = $proc.StandardOutput.ReadToEnd()
-        $proc.WaitForExit()
-        $stderr = $stderrTask.GetAwaiter().GetResult()
+        # WaitForExit takes signed 32-bit milliseconds.
+        $remaining = [long]$TimeoutSec * 1000
+        do {
+            $wait = [int][Math]::Min($remaining, [long][int]::MaxValue)
+            $exited = $proc.WaitForExit($wait)
+            $remaining -= $wait
+        } while (-not $exited -and $remaining -gt 0)
+        # A descendant may still hold an inherited pipe after its parent exits.
+        $tasks = [Threading.Tasks.Task[]]@($stdoutTask, $stderrTask)
+        $drained = $exited -and [Threading.Tasks.Task]::WaitAll($tasks, 2000)
+        if (-not $drained) {
+            $timedOut = $true
+            if ($null -ne $job) { $job.Terminate() }
+            Stop-ProcessTree $proc
+            return [pscustomobject]@{ TimedOut = $true; ExitCode = -1; StdOut = ''; StdErr = '' }
+        }
         return [pscustomobject]@{
+            TimedOut = $false
             ExitCode = $proc.ExitCode
-            StdOut   = $stdout.Trim()
-            StdErr   = $stderr.Trim()
+            StdOut   = $stdoutTask.Result.Trim()
+            StdErr   = $stderrTask.Result.Trim()
         }
     }
     catch {
         return [pscustomobject]@{
+            TimedOut = $timedOut
             ExitCode = -1
             StdOut   = ''
             StdErr   = $_.Exception.Message
         }
     }
     finally {
+        if ($null -ne $job) { $job.Dispose() }
         $proc.Dispose()
     }
+}
+
+function Invoke-CodeGraph([string[]]$Arguments, [hashtable]$EnvOverrides = $null) {
+    $stage = $Arguments[0]
+    $seconds = if ($TimeoutSec) { $TimeoutSec } elseif ($stage -eq 'status') { 30 } else { 120 }
+    $result = Invoke-ProcessCapture -FilePath $codeGraph -Arguments $Arguments -WorkingDirectory $root -EnvOverrides $EnvOverrides -TimeoutSec $seconds
+    if ($result.TimedOut) {
+        throw [TimeoutException]::new("CODEGRAPH=unavailable reason=timeout stage=$stage timeout=$seconds dir=$dataDirName root=$safeRoot exclude=$excludeState")
+    }
+    return $result
 }
 
 function Test-HasAncestorGit([string]$Directory) {
@@ -224,7 +389,7 @@ if ($resolvedInput.Length -gt $pathRoot.Length) {
 $root = $resolvedInput
 $excludePath = $null
 $git = Find-ToolPath 'git'
-$hasAncestorGit = Test-HasAncestorGit $resolvedInput
+$hasAncestorGit = -not $ReadOnly -and (Test-HasAncestorGit $resolvedInput)
 
 if ($git) {
     $insideCheck = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $resolvedInput, '-c', 'core.quotepath=false', 'rev-parse', '--is-inside-work-tree')
@@ -233,19 +398,21 @@ if ($git) {
         if ($topResult.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($topResult.StdOut)) {
             $root = [IO.Path]::GetFullPath($topResult.StdOut)
         }
-        $excludeResult = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $root, '-c', 'core.quotepath=false', 'rev-parse', '--git-path', 'info/exclude')
-        if ($excludeResult.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($excludeResult.StdOut)) {
-            $rawExclude = $excludeResult.StdOut
-            $excludePath = if ([IO.Path]::IsPathRooted($rawExclude)) {
-                [IO.Path]::GetFullPath($rawExclude)
+        if (-not $ReadOnly) {
+            $excludeResult = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $root, '-c', 'core.quotepath=false', 'rev-parse', '--git-path', 'info/exclude')
+            if ($excludeResult.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($excludeResult.StdOut)) {
+                $rawExclude = $excludeResult.StdOut
+                $excludePath = if ([IO.Path]::IsPathRooted($rawExclude)) {
+                    [IO.Path]::GetFullPath($rawExclude)
+                }
+                else {
+                    [IO.Path]::GetFullPath([IO.Path]::Combine($root, $rawExclude))
+                }
             }
             else {
-                [IO.Path]::GetFullPath([IO.Path]::Combine($root, $rawExclude))
+                "CODEGRAPH=unavailable reason=git_exclude_unresolved root=$(Format-SingleLine $root)"
+                exit 0
             }
-        }
-        else {
-            "CODEGRAPH=unavailable reason=git_exclude_unresolved root=$(Format-SingleLine $root)"
-            exit 0
         }
     }
     elseif ($hasAncestorGit) {
@@ -258,15 +425,27 @@ elseif ($hasAncestorGit) {
     exit 0
 }
 
+$dataDirName = Resolve-CodeGraphDirName $root
+$hasIndex = Test-IndexInitialized -ProjectRoot $root -DataDirName $dataDirName
+$safeRoot = Format-SingleLine $root
+
+if ($ReadOnly) {
+    if ($DryRun) {
+        $plannedAction = if ($hasIndex) { 'readonly' } else { 'missing_index_readonly' }
+        "CODEGRAPH=dry-run action=$plannedAction dir=$dataDirName root=$safeRoot exclude=skipped"
+        exit 0
+    }
+    if (-not $hasIndex) {
+        "CODEGRAPH=unavailable reason=missing_index_readonly dir=$dataDirName root=$safeRoot exclude=skipped"
+        exit 0
+    }
+}
+
 $codeGraph = Find-ToolPath 'codegraph'
 if (-not $codeGraph) {
     "CODEGRAPH=unavailable reason=cli_not_found root=$(Format-SingleLine $root)"
     exit 0
 }
-
-$dataDirName = Resolve-CodeGraphDirName $root
-$hasIndex = Test-IndexInitialized -ProjectRoot $root -DataDirName $dataDirName
-$safeRoot = Format-SingleLine $root
 
 if ($excludePath -and (Test-IndexTrackedInGit -GitPath $git -ProjectRoot $root -DataDirName $dataDirName)) {
     "CODEGRAPH=unavailable reason=index_tracked_in_git dir=$dataDirName root=$safeRoot"
@@ -297,33 +476,42 @@ $initEnv = @{
     CODEGRAPH_FORCE_WATCH = '1'
 }
 
-$action = 'existing'
-if (-not $hasIndex) {
-    $initResult = Invoke-ProcessCapture -FilePath $codeGraph -Arguments @('init', '--yes', '--local-only') -WorkingDirectory $root -EnvOverrides $initEnv
-    $combined = ($initResult.StdOut + "`n" + $initResult.StdErr)
-    if ($initResult.ExitCode -ne 0 -and $combined -match "(?m)unknown option\s+'?--local-only'?(?:\s|$)") {
-        $initResult = Invoke-ProcessCapture -FilePath $codeGraph -Arguments @('init', '--yes') -WorkingDirectory $root -EnvOverrides $initEnv
+try {
+    $action = 'existing'
+    if ($ReadOnly) {
+        $action = 'readonly'
     }
-    if ($initResult.ExitCode -ne 0 -or -not (Test-IndexInitialized -ProjectRoot $root -DataDirName $dataDirName)) {
-        "CODEGRAPH=unavailable reason=init_failed exit=$($initResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
-        exit 0
+    elseif (-not $hasIndex) {
+        $initResult = Invoke-CodeGraph -Arguments @('init', '--yes', '--local-only') -EnvOverrides $initEnv
+        $combined = ($initResult.StdOut + "`n" + $initResult.StdErr)
+        if ($initResult.ExitCode -ne 0 -and $combined -match "(?m)unknown option\s+'?--local-only'?(?:\s|$)") {
+            $initResult = Invoke-CodeGraph -Arguments @('init', '--yes') -EnvOverrides $initEnv
+        }
+        if ($initResult.ExitCode -ne 0 -or -not (Test-IndexInitialized -ProjectRoot $root -DataDirName $dataDirName)) {
+            "CODEGRAPH=unavailable reason=init_failed exit=$($initResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
+            exit 0
+        }
+        $action = 'init'
     }
-    $action = 'init'
-}
-elseif ($Sync) {
-    $syncResult = Invoke-ProcessCapture -FilePath $codeGraph -Arguments @('sync', '--quiet') -WorkingDirectory $root
-    $combined = ($syncResult.StdOut + "`n" + $syncResult.StdErr)
-    if ($syncResult.ExitCode -ne 0 -and $combined -match "(?m)unknown option\s+'?--quiet'?(?:\s|$)") {
-        $syncResult = Invoke-ProcessCapture -FilePath $codeGraph -Arguments @('sync') -WorkingDirectory $root
+    elseif ($Sync) {
+        $syncResult = Invoke-CodeGraph -Arguments @('sync', '--quiet')
+        $combined = ($syncResult.StdOut + "`n" + $syncResult.StdErr)
+        if ($syncResult.ExitCode -ne 0 -and $combined -match "(?m)unknown option\s+'?--quiet'?(?:\s|$)") {
+            $syncResult = Invoke-CodeGraph -Arguments @('sync')
+        }
+        if ($syncResult.ExitCode -ne 0) {
+            "CODEGRAPH=unavailable reason=sync_failed exit=$($syncResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
+            exit 0
+        }
+        $action = 'sync'
     }
-    if ($syncResult.ExitCode -ne 0) {
-        "CODEGRAPH=unavailable reason=sync_failed exit=$($syncResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
-        exit 0
-    }
-    $action = 'sync'
-}
 
-$statusResult = Invoke-ProcessCapture -FilePath $codeGraph -Arguments @('status') -WorkingDirectory $root
+    $statusResult = Invoke-CodeGraph -Arguments @('status')
+}
+catch [TimeoutException] {
+    $_.Exception.Message
+    exit 0
+}
 if ($statusResult.ExitCode -ne 0) {
     "CODEGRAPH=unavailable reason=status_failed exit=$($statusResult.ExitCode) action=$action dir=$dataDirName root=$safeRoot exclude=$excludeState"
     exit 0

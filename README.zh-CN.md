@@ -60,7 +60,7 @@ bash ./t3-agent-teams/scripts/install.sh
 
 ## 为什么用 t3-agent-teams
 
-- **思考与写码彻底分离。** Gemini 4 Neon 负责长上下文编排、大仓库只读调研和复杂方案推演；Codex `gpt-6.3-astra` 只吃零歧义的施工简报，专注写代码、定向修复和确定性门禁验证。
+- **调研与实施分开。** Gemini 4 Neon 梳理仓库并对照外部资料，独立的 Codex `gpt-6.3-astra` 任务可并行追踪本地协议。实施者按限定范围的简报写码并运行确定性门禁。
 - **消除长会话上下文衰减。** 陌生大仓探索、重型 UI 技能加载与代码审查全都在用完即弃的全新子会话中执行，主会话和编码子任务始终停留在推理最敏锐的短上下文区间。
 - **CodeGraph 证据锚定交接。** 只读调研默认使用轻量本地 Tree-sitter 知识图谱（`@colbymchenry/codegraph`，MIT），仅暴露单一 `codegraph_explore` MCP 工具零 schema 膨胀，把每个接口、调用链和影响半径锚定到真实 `file:line`。
 - **写码前后双段跨家族把关。** 复杂或高风险方案在 `builder` 动笔前先过一轮 Astra 6.3 前置对抗审查（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），拦截前提错判、边界漏项与过度设计。实施完成后 L 级改动由 Astra 6.3（默认 `xhigh`，高风险核心并发/安全最高升 `max`）与 `Neon High`（高风险核心架构/并发/安全或复杂重构升 `xhigh`）并行独立双盲审。
@@ -114,14 +114,15 @@ bash ./t3-agent-teams/scripts/install.sh
 
 1. **三档探索、思考与条件触发前置审。**
    - **明确且局部：** Neon High 主会话直接写简报交给 Astra 6.3 High，零多余跳转。
-   - **陌生大仓库或长日志：** 派发全新只读 Neon High（`role: "research"`、`isolation: "shared"`）配合 CodeGraph 产出文件地图与影响半径。
-   - **需求未明、复杂架构权衡或跨模块深层根因：** 升档 Neon XHigh 厘清方案与接口边界。
-   - **复杂/高风险方案前置对抗审（最多 1 轮）。** 经 Neon XHigh 推演的复杂/高风险实施方案，或涉及跨 ≥2 核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权安全边界、多路 `worktree` 切片契约，或用户要求审方案时，写码前派一轮全新只读 Astra（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），核伪前提、查边界、竞态和遗漏调用方，并检验能否简化方案。Codex 主会话自拟方案则改派 Neon High（核心并发/安全/大型重构升 `xhigh`）。调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件时，默认跳过。主会话逐条实证核验，在同一轮内原地修订简报。无论是否触发前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施。
+   - **并行异构调研。** 单路常规探索、广度调研、长日志和联网交给 `researcher`。并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度或联网走 `researcher`，源码、协议与边界深审复用已解析的 `logic_reviewer`（常规 `plan_critique`，深度 `plan_critique_high_risk`）。两路均用 `role: "research"`、`isolation: "shared"`。同质机械分片可同模型并行。含兜底在内，实际方案作者与前置审查者仍须跨家族。
+   - **需求未明、复杂架构权衡或跨模块深层根因：** `researcher` 升档 Neon XHigh 厘清方案与接口边界。
+   - **复杂/高风险方案前置对抗审（最多 1 轮）。** 经深度调研推演的复杂/高风险实施方案，或涉及跨 ≥2 核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权安全边界、多路 `worktree` 切片契约，或用户要求审方案时，写码前派一轮全新只读 Astra（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），核伪前提、查边界、竞态和遗漏调用方，并检验能否简化方案。方案由 Codex 拟定时改派 Neon High（核心并发/安全/大型重构升 `xhigh`）。调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件时，默认跳过。主会话逐条实证核验，在同一轮内原地修订简报。无论是否触发前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施。
 2. **代码证据锚定与前提冲突即停。**
    - 调研与方案中的每个符号、接口和依赖都必须引用实际读过的 `file:line` 或已核实的 CodeGraph 输出；未核实假设标为 `待证` 留在主会话，禁止作为既定事实传给实施者。
    - 若源码或编译/类型检查报错与简报前提冲突，`builder` 首次发现即停手并回报冲突前提与具体证据，禁止猜测或绕路硬凑。
 3. **零污染 CodeGraph 强制预检与交接。**
-   - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
+   - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：常规预检**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
+   - 用户明确禁止**任何磁盘写入**时，首次预检及审查前均改传 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `-Sync` / `--sync` 互斥。
 4. **原子切片与 `worktree` 交接契约。**
    - 互不冲突的独立模块可用 `isolation: "worktree"` 并行 2–3 路（上限 3 路）；各 `worktree` 实施者跑通门禁后在各自 worktree 生成本地原子提交并回报 `branch + commit SHA`（禁止 push），主会话按依赖顺序合回主工作区、解决冲突并验证组合门禁。
 5. **确定性门禁先于实施后代码审查，修复轮次有上限。**
@@ -135,7 +136,7 @@ bash ./t3-agent-teams/scripts/install.sh
 | 级别 | 适用场景 | 审查方式 |
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话直接核对原始 diff 与门禁结果，不派审查子任务。 |
-| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 一次全新的 Astra XHigh 只读审查，由主会话仲裁；Codex 主会话单线直接实施时，并行补一位 Neon High 跨家族盲审。 |
+| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。若实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族，并行补派跨家族 `global_reviewer` 盲审。 |
 | **L** | 命中任一即强制 L 级（禁降判为 M）：跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、核心架构、复杂重构或用户要求全面审查 | Astra（默认 XHigh，高风险核心并发/安全最高升 Max）与 Neon（默认 High，高风险核心架构/并发/安全或复杂重构升 XHigh）各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
 
 若用户明确要求串行终审，可按需启用抗锚定串行复审（Neon High，高风险升 XHigh，先读原始 diff 独立记录发现，再通过 `childThreadId` 或仓库外临时路径核验 Astra 报告）。
@@ -143,7 +144,7 @@ bash ./t3-agent-teams/scripts/install.sh
 ### 子 Agent 防呆与防卡死协议
 
 - **非交互与退出边界：** 所有命令必须非交互且自带退出边界（如 `git --no-pager`，禁止无超时启动阻塞式 watch / dev server）。
-- **同错 2 次自熔断：** 同一命令或同类门禁连续失败 2 次、或陷入 A–B 来回修改时立即停手，输出结构化阻塞报告（`已尝试方案 / 精确报错 / 根因假设 / 需主会话决策项`）。
+- **同错 2 次即熔断。** 主会话和子任务批量操作前先验证 1 项。同一工具、命令、门禁或批量操作连续同类失败 2 次，或陷入 A–B 来回修改时立即停手，回报已尝试方案、精确报错、根因假设和待决项。
 - **不轮询排障 SOP：** 平时严格遵循 T3 Code 异步唤醒，禁止轮询 `task_status` 或用 `sleep`/定时器；仅在用户提示卡住或明显超时时，主会话单次 `t3_thread_read(..., view: "activity", limit: 6)` 诊断，确认 `Provider retry` 假死或死循环后立即 `task_cancel`，收紧范围新建 `delegate_task` 重跑。
 - **深度审查收敛护栏：** Astra 在 M 级与常规 L 级默认使用 `xhigh`，仅 L 级高风险核心并发或安全审查最高可升至 `max`。主会话为每位审查者列出核心待审文件，并显式排除无关生成物、大体积快照或样本、锁文件和 `node_modules`。审查者批量执行只读命令，忽略本地全局或第三方的 `code-review` 等外部审查技能，在 10–15 次工具调用内汇报。优先将调用预算用于核实疑似 P0/P1 阻断项，已确认为低影响的 P2 顺手记录或标为「待证」，不再为其追加工具轮次。
 
@@ -171,7 +172,8 @@ bash ./scripts/install.sh
 | `-Force` / `--force` | 将已有目录或其他链接移到扫描目录外备份后再替换。 |
 | `-DryRun` / `--dry-run` | 全量冲突预检并打印计划，不写文件也不调用 npm。 |
 | `-InitConfig` / `--init-config` | 可选初始化 `~/.t3/agent-teams.json`（或 `T3_AGENT_TEAMS_CONFIG` 指定的路径）。遵守 `-DryRun` / `--dry-run`，即使传 `-Force` / `--force` 也保留已有配置。 |
-| `-SkipCodeGraph` / `--skip-codegraph` | 仅安装技能文件，跳过 `@colbymchenry/codegraph` 自动配置。 |
+| `-SkipCodeGraph` / `--skip-codegraph` | 跳过 `@colbymchenry/codegraph` 自动配置。 |
+| `-InstallRoutingRules` / `--install-routing-rules` | 可选安装全局路由规则，让宿主在顶层复杂任务中调用 `$agent-teams`。仅对有明确映射的宿主（`codex`、`claude`、`gemini`、`t3-antigravity`）生效，跳过 `agents` 和单独指定的 `-Destination` / `--dest` 路径。默认关闭，独立于 `-SkipCodeGraph` / `--skip-codegraph`。 |
 
 ### 目标路径与 Windows Antigravity 说明
 
@@ -179,8 +181,8 @@ bash ./scripts/install.sh
 | --- | --- | --- |
 | `gemini` | `~/.gemini/config/skills/agent-teams` | `Copy`（真实目录） |
 | `t3-antigravity` | `~/.t3/userdata/providers/antigravity/<id>/config/skills/agent-teams` | `Copy`（真实目录） |
-| `claude` | `~/.claude/skills/agent-teams` | `Link`（目录联接） |
-| `codex` | `~/.codex/skills/agent-teams` | `Link`（目录联接） |
+| `claude` | `~/.claude/skills/agent-teams`（设置 `CLAUDE_CONFIG_DIR` 后替换 `~/.claude`） | `Link`（目录联接） |
+| `codex` | `~/.codex/skills/agent-teams`（设置 `CODEX_HOME` 后替换 `~/.codex`） | `Link`（目录联接） |
 | `agents` | `~/.agents/skills/agent-teams` | `Link`（目录联接） |
 
 - **为什么 Windows `Auto` 对 Antigravity 目标使用 Copy：** Windows 上 Antigravity 的技能扫描器会静默跳过 `config/skills/` 下的目录联接（`ReparsePoint`）。macOS / Linux 上 `--mode auto` 默认使用符号链接。
