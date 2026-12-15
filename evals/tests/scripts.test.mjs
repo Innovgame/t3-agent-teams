@@ -358,11 +358,36 @@ for (const shell of windows ? ['pwsh', 'powershell.exe'] : ['bash']) {
     if (windows) {
       // The checkout's HEAD can itself use a different spelling on NTFS.
       git(topic, 'symbolic-ref', 'HEAD', 'refs/heads/t3/topic');
-      assert.equal(invoke({ base }).find(r => join(r.path) === topic).safeToRemoveCandidate, false);
+      const topicPath = realpathSync.native(topic);
+      assert.equal(invoke({ base }).find(r => join(r.path) === topicPath).safeToRemoveCandidate, false);
     }
   });
 
   if (windows) {
+    test(shell + ' audit-worktrees matches 8.3 inputs to long registered paths', t => {
+      const { dir, add, invoke } = auditSandbox(t, shell);
+      const short = execFileSync('cmd.exe', ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'], {
+        cwd: dir, windowsVerbatimArguments: true, windowsHide: true, encoding: 'utf16le', timeout: 5000,
+      }).trim();
+      const long = realpathSync.native(dir);
+      assert.equal(realpathSync.native(short), long);
+      if (short.toLowerCase() === long.toLowerCase()) return t.skip('No 8.3 alias on this volume');
+
+      const prefix = join(short, 'managed');
+      const topic = add('topic', 't3/topic', prefix);
+      const missing = add('missing', 't3/missing', prefix);
+      const missingPath = realpathSync.native(missing);
+      renameSync(missing, join(prefix, 'moved'));
+      const rows = invoke({ repoPath: topic, prefix });
+      const clean = rows.find(r => r.branch === 'refs/heads/t3/topic');
+      assert.equal(join(clean.path), realpathSync.native(topic));
+      assert.equal(clean.physicalPath, join(clean.path));
+      assert.equal(clean.classification, 'safe_merged_candidate');
+      const moved = rows.find(r => join(r.path) === missingPath);
+      assert.equal(moved.physicalPath, null);
+      assert.equal(moved.classification, 'protected_unknown');
+    });
+
     test(shell + ' audit-worktrees protects a final sigma alias of a loose branch', t => {
       const { git, initial, add, invoke } = auditSandbox(t, shell);
       const topic = add('sigma', 't3/AΣ');
@@ -471,10 +496,11 @@ for (const shell of windows ? ['pwsh', 'powershell.exe'] : ['bash']) {
     const expected = new Map();
     function fixture(name, state, ...args) {
       const target = add(name, ...args);
-      expected.set(target, state);
+      // Capture Git's long registered path before a fixture is moved or replaced by a link.
+      expected.set(realpathSync.native(target), state);
       return target;
     }
-    expected.set(repo, 'protected_locked_or_active');
+    expected.set(realpathSync.native(repo), 'protected_locked_or_active');
     fixture('ancestor', 'safe_merged_candidate');
     const patch = fixture('patch', 'patch_equivalent_candidate');
     writeFileSync(join(patch, 'patch'), 'cherry-pick me\n');
@@ -541,6 +567,7 @@ for (const shell of windows ? ['pwsh', 'powershell.exe'] : ['bash']) {
     rmSync(join(broken, '.git')); // Git for Windows creates a hidden file.
     writeFileSync(join(broken, '.git'), 'gitdir: missing\n');
     const missing = fixture('missing', 'protected_unknown');
+    const missingPath = realpathSync.native(missing);
     renameSync(missing, join(managed, 'unregistered'));
     const linked = fixture('linked', 'protected_unknown');
     const relocated = join(managed, 'relocated');
@@ -560,7 +587,7 @@ for (const shell of windows ? ['pwsh', 'powershell.exe'] : ['bash']) {
       const target = join(item.path);
       assert.equal(item.classification, expected.get(target), JSON.stringify(item));
       assert.equal(item.baseOid, baseOid);
-      assert.equal(item.physicalPath, target === missing ? null : realpathSync.native(target));
+      assert.equal(item.physicalPath, target === missingPath ? null : realpathSync.native(target));
       expected.delete(target);
     }
     const match = branch => records.find(item => item.branch === 'refs/heads/t3/' + branch);
