@@ -27,7 +27,7 @@ const review = (...args) => cli('score-review-bench', '--bench', benchDir, ...ar
 
 function fixture(t) {
   const dir = mkdtempSync(join(root, '.test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return (name, text) => {
     const path = join(dir, name);
     if (text !== undefined) writeFileSync(path, text);

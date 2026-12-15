@@ -25,7 +25,7 @@ const read = path => readFileSync(path, 'utf8');
 
 function sandbox(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agent teams-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const bin = join(dir, 'bin');
   const source = join(dir, 'source');
   const profile = join(dir, 'profile');
