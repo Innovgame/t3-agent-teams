@@ -83,7 +83,11 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先用 co
 
 该角色只按已厘清且无歧义的简报写代码、定向修复并运行确定性门禁。开放式仓库探索和架构研判由调研任务处理。用已解析的 `builder` 默认档位处理常规切片。复杂并发、分布式竞态、复杂底层算法等疑难编码用 `modes.hard_coding`。
 
-**派发前基线核验**。`worktree` 仅包含提交基线。先核对依赖、工具链版本及门禁所需的未跟踪构建产物是否在隔离环境可用或能从该提交重建。缺失时先补齐基线，或改用 `shared` 串行实施。
+**隔离成本与基线核验**。单线、有依赖或重构建默认用 `shared` 串行。仅当 2–3 路无冲突写入确需并发、提交基线及依赖产物就绪，且节省的时间足以抵消检出、冷编译和内存开销时，才用 `worktree`。重构建最多 2 路。
+
+- `worktree` 只带提交基线。核对依赖、工具链版本及门禁需要的未跟踪构建产物能否在隔离环境中复用或从该提交重建。缺失时先补齐基线或回到 `shared`。
+- 大仓要估算每份 Rust `target/`、C++/WASM 冷编译、巨型 `node_modules` 的耗时与磁盘占用，以及多套编译器和 LSP 的峰值内存。收益不明时串行。
+- `t3_thread_launch` 或 `/compact` 的交接摘要记录依赖、基线、已写路径与剩余任务，禁止硬编码下一轮的 `worktree` 策略。接手后按当前成本重新评估。
 
 ```text
 任务简报
@@ -104,7 +108,7 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 回报
 - 改动文件与每项验收证据。
 - 实际执行的命令、退出结果、失败或阻塞。
-- 交接引用：使用 `worktree` 并行时，门禁通过后在当前 worktree 生成本地原子提交并回报 `branch` 与 `commit SHA`（禁止 push）；使用 `shared` 时保留工作树改动供主会话核对。
+- 交接引用：使用 `worktree` 时，门禁通过后生成本地原子提交并回报 `worktreePath`、`branch` 与 `commit SHA`（禁止 push）。使用 `shared` 时保留工作树改动供主会话核对。
 ```
 
 ## 4. 深度逻辑与安全审查 · Codex gpt-6.3-astra（默认 XHigh / 高风险 L 级最高 Max）
@@ -218,5 +222,11 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 并行任务一次发完后立即结束当前回合，等待 T3 异步唤醒。禁止主动轮询 `task_status` 或用 `sleep`、定时器监控；仅当唤醒通知明确要求读取结果时，才用对应任务 ID 调用 `task_status`。仅在用户提示卡住或明显超时时启动以下流程。
 
 1. **诊断。** 主会话用子线程 ID 调用一次 `t3_thread_read(..., view: "activity", limit: 6)`。仍有实际进展则如实回报并继续等唤醒。若记录显示持续停在 `Provider retry`、反复调用工具无进展或任务发散，进入下一步。
-2. **取消。** 确认卡死或发散后，立即用旧任务的 ID 调用 `task_cancel`。禁止用 `t3_thread_interrupt` 或 `t3_thread_send` 处理旧任务。
+2. **取消。** 确认卡死或发散后，立即用旧任务的 ID 调用 `task_cancel`。禁止用 `t3_thread_interrupt` 或 `t3_thread_send` 处理旧任务。取消完成后先核对并保全旧任务已写入的文件、提交与交付物，再评估降级回 `shared` 串行重派，禁止盲目叠加新 `worktree`。
 3. **剪枝重启。** 简报只保留必要证据和失败原因。优先把失败原因转成硬约束，按需补充排除目录、合并批量只读命令、收紧核心文件清单及调用预算（例如 5–10 次），再用全新的 `delegate_task` 重跑。仅在用户明确授权时才调整推理档位。方案前置审因卡死或 `Provider retry` 取消后的剪枝重跑归属同一轮，累计最多重启 1–2 次。耗尽重启次数仍失败时终止方案前置审，并向用户报告覆盖缺口。
+
+## Worktree 合回审计与安全确认回收 SOP
+
+1. 主会话按依赖顺序合回并跑通组合门禁。停止相关写入，确认可信集成分支的完整引用和当前提交。基线须使用大小写完全匹配的直接引用。单仓只读审计需要 Node.js 20+ 和 Git。运行 [audit-worktrees.ps1](../scripts/audit-worktrees.ps1)（`-RepoPath <repo> -BaseRef refs/heads/main -Json`）或 [audit-worktrees.sh](../scripts/audit-worktrees.sh)（`--repo <repo> --base-ref refs/heads/main --json`）。默认仅考虑 `~/.t3/worktrees` 下的 `t3/` 分支。可用 `-BranchPrefix` / `--branch-prefix` 指定分支前缀，用 `-PathPrefix` / `--path-prefix` 指定工作树根目录。
+2. 对照交接记录逐项核对物理路径 `physicalPath`、`branch`、`tipOid`、`baseOid`、保护状态和原因。仅 `safe_merged_candidate` 可提请确认。`patch_equivalent_candidate`（补丁等价）仅供人工复核，保留所有 `protected_*` 工作树。宽松的文件状态配置可能掩盖改动，此时即使工作树看似干净也会标为 `protected_unknown`。严禁按 `git cherry` 自动删分支，严禁盲用 `--force` 或自动全仓 `git worktree prune`。
+3. 经用户确认单个指定路径后，移除前复核路径、分支和提交未变，工作树未在使用、无改动、无被忽略的关键文件且已合入可信基线。仍满足条件才执行非强制 `git worktree remove <path>`，失败即停。默认保留分支，清理分支需单独确认。

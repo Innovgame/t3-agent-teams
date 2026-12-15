@@ -123,8 +123,10 @@ The default preset uses two models across seven specialized roles:
 3. **Zero-pollution CodeGraph preflight and handoffs.**
    - Before the first `delegate_task` in any code repository (including read-only architecture evaluations, implementation, and reviews), the lead runs the bundled [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh) preflight. The standard preflight writes an anchored root exclude pattern into the repo's local Git exclude file (`git rev-parse --git-path info/exclude`) **before** running non-interactive `codegraph init --yes --local-only` (with automatic Git hook installation disabled in watch-disabled environments), keeping `git status`, `git diff`, Git hooks, and shared `.gitignore` completely clean. Before M/L-tier reviews, the lead runs `-Sync` / `--sync` and records the status in the mandatory `CodeGraph:` template handoff field; delegates prefer `codegraph_explore` MCP and fall back directly to read-only CLI (`explore / node / callers / impact / affected`) whenever a host truncates MCP tool budgets.
    - If the user explicitly forbids **all disk writes**, pass `-ReadOnly` / `--read-only` to check only for an existing index, including before review. This performs no writes and is mutually exclusive with `-Sync` / `--sync`.
-4. **Atomic slicing with capped `worktree` handoffs.**
-   - Fan out 2–3 disjoint modules to concurrent `isolation: "worktree"` `builder` workers (hard cap: 3). Each `worktree` worker passes gates, creates a local atomic commit, and reports its branch and commit SHA without pushing; the lead integrates slices in order and verifies the combined build before post-code review.
+4. **Shared-first implementation and worktree handoffs.**
+   - Use `shared` by default for single-track, dependent or build-intensive tasks. Use `worktree` only for 2–3 independent writers that need to run concurrently, have a committed base and available dependencies, and save enough time to justify checkout, cold builds and extra memory. Limit heavy builds to two concurrent workers.
+   - Leave `shared` edits in place. After checks pass, each isolated builder commits locally and reports `worktreePath`, `branch` and `commit SHA` without pushing. The lead integrates in dependency order and runs the combined checks.
+   - Audit one repository against a trusted full branch ref with Node.js 20+ and Git. Run [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) with `-RepoPath . -BaseRef refs/heads/main -Json` or [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) with `--repo . --base-ref refs/heads/main --json`. Both scripts are read-only. By default only `t3/` branches under `~/.t3/worktrees` qualify. [Review each candidate and get confirmation](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop) before removing a worktree.
 5. **Deterministic gates before post-code review, bounded fixes after.**
    - Each implementation slice and the integrated changes pass applicable `build`, `typecheck`, `lint`, and `test` gates before post-code review begins. Pre-code plan critique runs independently with its own budget and round limit. Standalone reviews stay read-only and report pre-existing gate failures alongside findings.
    - Tiny 1–3 line fixes are applied directly by the lead. Confirmed P0/P1 fixes go to a fresh short-context `builder` worker (`high` default, `xhigh` for hard fixes). Hard convergence cap: **1 automated fix round + 1 incremental re-review**.
@@ -255,13 +257,13 @@ The skill reads the config at runtime, including with a Windows Copy install. `T
 
 ## Contribute
 
-Issues and pull requests are welcome. Before opening a PR, check PowerShell 5.1 AST parsing and `bash -n` for the installers, `ensure-codegraph.ps1` / `.sh` and `resolve-models.ps1` / `.sh` on their respective platforms. Check LF on all Bash scripts, validate `skills/agent-teams/schemas/models.schema.json` as Draft 7, run both resolvers in check mode, and verify Markdown links and anchors.
+Issues and pull requests are welcome. Before opening a PR, check PowerShell 5.1 AST parsing and `bash -n` for the installers, `ensure-codegraph.ps1` / `.sh`, `resolve-models.ps1` / `.sh`, and `audit-worktrees.ps1` / `audit-worktrees.sh` on their respective platforms. Check LF on all Bash scripts, validate `skills/agent-teams/schemas/models.schema.json` as Draft 7, run both resolvers in check mode, and verify Markdown links and anchors.
 
 | Path | Role |
 | --- | --- |
 | `skills/agent-teams/SKILL.md` | Core orchestration rules with on-demand references (≤ 120 lines and ≤ 7,500 characters) |
 | `skills/agent-teams/references/` | On-demand delegation, review, stall SOP, and UI templates |
-| `skills/agent-teams/scripts/` | Cross-platform CodeGraph preflight (`ensure-codegraph`) and runtime model resolution (`resolve-models`) |
+| `skills/agent-teams/scripts/` | Cross-platform CodeGraph preflight (`ensure-codegraph`), runtime model resolution (`resolve-models`), and read-only worktree audits (`audit-worktrees.ps1` / `audit-worktrees.sh`) |
 | `skills/agent-teams/schemas/` | JSON Schema for external model configuration |
 | `presets/` | Default T3 Code preset and custom model mapping guide |
 | `scripts/` | Cross-platform PowerShell and Bash installers with CodeGraph setup |

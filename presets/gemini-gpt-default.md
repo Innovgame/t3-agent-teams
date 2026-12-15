@@ -46,7 +46,7 @@ Run pre-code plan critique for complex or high-risk implementation plans develop
 {
   "role": "implementation",
   "mode": "async",
-  "isolation": "worktree",
+  "isolation": "shared",
   "target": {
     "providerInstanceId": "codex",
     "model": "gpt-6.3-astra",
@@ -60,9 +60,13 @@ The Atomic Builder only writes or fixes code and runs deterministic gates from a
 
 原子实施者只按已厘清且无歧义的简报编写代码、定向修复并运行确定性门禁。开放式探索和架构研判由调研承担。`reasoningEffort` 默认为 `"high"`，复杂并发、分布式竞态或底层算法等疑难编码使用 `hard_coding` 模式，档位为 `"xhigh"`。若源码或编译、类型检查报错与简报前提冲突，立即停手，向主会话回报冲突前提与具体证据。禁止猜测或绕过冲突。
 
-For a single-track delegation use `isolation: "shared"`. Worktree builders use an available committed base. For plan and code reviewers use `role: "review"` (visual reviews use `role: "design"`). Use `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. For routine M changes, `logic_reviewer` reviews once and the lead from another family verifies the diff. If the actual implementer (lead or `builder`), `logic_reviewer` and lead all share one family, add a parallel blind review by `global_reviewer` from another family. L-tier review is mandatory for any change that crosses ≥2 packages/core modules, integrates multiple parallel slices/waves, touches public APIs/protocols/config/contracts/generators or security-sensitive/auth/redaction boundaries, affects core architecture, involves a complex refactor, or is subject to a user-requested full review. Never downgrade to M. For L-tier changes, start Astra (`XHigh` by default, up to `Max` for high-risk core concurrency or security review) and Neon (`High` by default, `modes.deep` `XHigh` for high-risk core architecture/concurrency/security or complex refactors) as separate asynchronous calls for parallel blind reviews with the same raw evidence and follow the host's wakeups.
+Use `shared` by default for single-track, dependent or build-intensive tasks. Use `worktree` only for 2–3 independent writers that need to run concurrently, have a committed base and available dependencies, and save enough time to justify checkout, cold builds and extra memory. Limit heavy builds to two concurrent workers.
 
-单线委派使用 `isolation: "shared"`。worktree 实施者需要可用的提交基线。方案与代码审查使用 `role: "review"`（视觉审查使用 `role: "design"`）。使用 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。若实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族，并行补派跨家族 `global_reviewer` 盲审。跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、涉及核心架构或复杂重构、用户要求全面审查，命中任一即强制 L 级，禁止降判为 M。L 级分别异步启动 Astra（默认 `XHigh`，高风险核心并发/安全最高升 `Max`）和 Neon（默认 `High`，高风险核心架构/并发/安全或复杂重构用 `modes.deep` 升 `XHigh`），提供相同的原始证据供并行双盲审查，并按工具唤醒继续。
+For plan and code reviewers use `role: "review"` (visual reviews use `role: "design"`). Use `mode: "async"` and a read-only task with access to the intended snapshot. `role` is a routing field. Put the read-only constraint in `task`. For routine M changes, `logic_reviewer` reviews once and the lead from another family verifies the diff. If the actual implementer (lead or `builder`), `logic_reviewer` and lead all share one family, add a parallel blind review by `global_reviewer` from another family. L-tier review is mandatory for any change that crosses ≥2 packages/core modules, integrates multiple parallel slices/waves, touches public APIs/protocols/config/contracts/generators or security-sensitive/auth/redaction boundaries, affects core architecture, involves a complex refactor, or is subject to a user-requested full review. Never downgrade to M. For L-tier changes, start Astra (`XHigh` by default, up to `Max` for high-risk core concurrency or security review) and Neon (`High` by default, `modes.deep` `XHigh` for high-risk core architecture/concurrency/security or complex refactors) as separate asynchronous calls for parallel blind reviews with the same raw evidence and follow the host's wakeups.
+
+单线、有依赖或重构建默认用 `shared` 串行。仅当 2–3 路无冲突写入确需并发、提交基线及依赖产物就绪，且节省的时间足以抵消检出、冷编译和内存开销时，才用 `worktree`。重构建最多 2 路。
+
+方案与代码审查使用 `role: "review"`（视觉审查使用 `role: "design"`）。使用 `mode: "async"`，确保审查任务可读取指定快照。`role` 用于路由，须在 `task` 中明示只读约束。常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。若实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族，并行补派跨家族 `global_reviewer` 盲审。跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、涉及核心架构或复杂重构、用户要求全面审查，命中任一即强制 L 级，禁止降判为 M。L 级分别异步启动 Astra（默认 `XHigh`，高风险核心并发/安全最高升 `Max`）和 Neon（默认 `High`，高风险核心架构/并发/安全或复杂重构用 `modes.deep` 升 `XHigh`），提供相同的原始证据供并行双盲审查，并按工具唤醒继续。
 
 Use `isolation: "shared"` for every read-only `review`, `research`, or `design` delegate inspecting uncommitted changes. Keep the parent's working tree steady while delegates read it. Worktrees start from a committed baseline.
 
