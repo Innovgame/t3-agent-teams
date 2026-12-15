@@ -1,2 +1,5 @@
 * text=auto
 *.sh text eol=lf
+*.diff text eol=lf
+evals/tier-r-hard-bench/** text eol=lf
+evals/tier-r-review-bench/** text eol=lf

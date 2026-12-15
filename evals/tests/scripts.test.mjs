@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
   statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -336,6 +336,34 @@ if (windows) {
   });
 
   const legacy = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  for (const shell of ['pwsh', ...(existsSync(legacy) ? [legacy] : [])]) {
+    test(`routing detects config and destination overlaps with 8.3 paths in ${shell}`, t => {
+      const { dir, env, source, run } = sandbox(t);
+      const folder = join(dir, 'long runner temp');
+      mkdirSync(folder);
+      const short = execFileSync('cmd.exe', ['/d', '/u', '/c', 'for %I in ("long runner temp") do @echo %~fsI'], {
+        cwd: dir, windowsVerbatimArguments: true, windowsHide: true, encoding: 'utf16le', timeout: 5000,
+      }).trim();
+      const long = realpathSync.native(folder);
+      assert.equal(realpathSync.native(short), long);
+      if (short.toLowerCase() === long.toLowerCase()) return t.skip('No 8.3 alias on this volume');
+
+      const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        join(root, 'scripts/install.ps1'), '-Source', source, '-SkipCodeGraph', targets, 'codex', routing, dry];
+      const rule = join(short, 'codex', 'AGENTS.md');
+      env.T3_AGENT_TEAMS_CONFIG = rule;
+      // Windows PowerShell can wrap errors mid-word depending on the runner path length.
+      const rejection = (...options) => run(shell, [...args, ...options], 1).replace(/\r?\n/g, '');
+      // Exercise the runner's all-short input and mixed spellings with a missing parent.
+      for (const base of [short, long]) {
+        env.CODEX_HOME = join(base, 'codex');
+        assert.match(rejection(initConfig), /overlaps.*config/i);
+        assert.match(rejection('-Destination', rule), /overlaps/);
+        assert.equal(existsSync(env.CODEX_HOME), false);
+      }
+    });
+  }
+
   test('Windows PowerShell 5.1 terminates an orphan holding stdout', { skip: !existsSync(legacy) }, t => {
     const { run, repo, shim, env, bin, index, db } = project(t);
     shim();

@@ -33,6 +33,19 @@ function Get-Entry([string]$Path) {
     }
 }
 
+# Expand existing 8.3 names without replacing a link's own name with its target.
+function Resolve-LogicalPath([string]$Path) {
+    $parentPath = [IO.Path]::GetDirectoryName($Path)
+    if (-not $parentPath) { return $Path }
+
+    $parent = Resolve-LogicalPath $parentPath
+    $leaf = [IO.Path]::GetFileName($Path)
+    if (-not $leaf) { return $parent }
+    $entry = Get-Entry ([IO.Path]::Combine($parent, $leaf))
+    if ($null -ne $entry) { $leaf = $entry.Name }
+    return [IO.Path]::Combine($parent, $leaf)
+}
+
 function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0, [switch]$CheckOverlap) {
     if ($LinkDepth -ge 40) { throw "Too many directory links while resolving '$Path'." }
 
@@ -40,12 +53,15 @@ function Resolve-DirectoryPath([string]$Path, [int]$LinkDepth = 0, [switch]$Chec
     if (-not $parentPath) { return $Path }
 
     $physicalParent = Resolve-DirectoryPath $parentPath $LinkDepth -CheckOverlap:$CheckOverlap
-    $physicalPath = [IO.Path]::Combine($physicalParent, [IO.Path]::GetFileName($Path))
+    $leaf = [IO.Path]::GetFileName($Path)
+    if (-not $leaf) { return $physicalParent }
+    $physicalPath = [IO.Path]::Combine($physicalParent, $leaf)
+    $entry = Get-Entry $physicalPath
+    if ($null -ne $entry) { $physicalPath = [IO.Path]::Combine($physicalParent, $entry.Name) }
     # Check the directory entry before following a junction or symlink.
     if ($CheckOverlap -and $ruleProtectedPaths.Contains($physicalPath)) {
         throw "Routing rule directory '$physicalPath' overlaps source or install target."
     }
-    $entry = Get-Entry $physicalPath
     if ($null -eq $entry) { return $physicalPath }
     if (-not [IO.Directory]::Exists($physicalPath)) {
         throw "Expected an accessible directory at '$physicalPath'."
@@ -168,8 +184,8 @@ function Get-HostDirectory([string]$Target) {
         'codex' { $env:CODEX_HOME }
         'claude' { $env:CLAUDE_CONFIG_DIR }
     }
-    if ([string]::IsNullOrWhiteSpace($custom)) { return Join-Path $HOME ".$Target" }
-    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($custom.Trim())
+    if ([string]::IsNullOrWhiteSpace($custom)) { return Resolve-LogicalPath (Join-Path $HOME ".$Target") }
+    return Resolve-LogicalPath ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($custom.Trim()))
 }
 
 function Get-GlobalRuleFiles([string[]]$TargetNames, [switch]$Routing) {
@@ -200,7 +216,7 @@ function Assert-RulePathDisjoint([string]$Path) {
 
 function Resolve-RuleFileTarget([string]$Path, [int]$Depth = 0, [switch]$CheckOverlap) {
     if ($Depth -ge 40) { throw "Too many symlink hops while resolving '$Path'." }
-    $Path = [IO.Path]::GetFullPath($Path)
+    $Path = Resolve-LogicalPath ([IO.Path]::GetFullPath($Path))
     $parent = [IO.Path]::GetDirectoryName($Path)
     if ($CheckOverlap) {
         Assert-RulePathDisjoint $Path
@@ -457,6 +473,7 @@ foreach ($request in $requests) {
     if ($absolutePath -ieq $pathRoot.TrimEnd($separators)) {
         throw "Cannot use a filesystem root as an install target ('$requestedPath')."
     }
+    $absolutePath = Resolve-LogicalPath $absolutePath
     $parent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($absolutePath))
     $destinationPath = [IO.Path]::Combine($parent, [IO.Path]::GetFileName($absolutePath))
     if ($InstallRoutingRules) { [void]$ruleProtectedPaths.Add($absolutePath) }
@@ -493,7 +510,7 @@ if ($InitConfig) {
     if ([string]::IsNullOrWhiteSpace($configPath)) {
         $configPath = [IO.Path]::Combine($HOME, '.t3', 'agent-teams.json')
     }
-    $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath)
+    $configPath = Resolve-LogicalPath ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath))
     $configParent = Resolve-DirectoryPath ([IO.Path]::GetDirectoryName($configPath))
     $physicalConfigPath = [IO.Path]::Combine($configParent, [IO.Path]::GetFileName($configPath))
     foreach ($protectedPath in @($sourcePath) + $destinations.ToArray()) {
@@ -521,7 +538,7 @@ foreach ($plan in $plans) {
 
 # Validate every selected rule file before making any changes.
 if ($InstallRoutingRules) {
-    [void]$ruleProtectedPaths.Add($sourceItem.FullName)
+    [void]$ruleProtectedPaths.Add((Resolve-LogicalPath $sourceItem.FullName))
     [void]$ruleProtectedPaths.Add($sourcePath)
     foreach ($destination in $destinations) {
         # Protect both the replaceable entry and its current directory.
