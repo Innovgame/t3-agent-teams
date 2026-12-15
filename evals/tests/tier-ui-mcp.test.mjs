@@ -254,6 +254,29 @@ test('visual evidence gates cover research, current UI/3D evaluation and A2 with
   assert.match(review, /缺少来源.*早于待审版本.*STALE.*拒收.*视觉审查未完成（画面证据陈旧或来源不明）/);
 });
 
+test('shared-first builders bound heavy builds and hand off each worktree for read-only review', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+  const skill = read('skills/agent-teams/SKILL.md');
+  const tasks = read('skills/agent-teams/references/task-templates.md');
+  const ui = read('skills/agent-teams/references/ui-playbook.md');
+  const preset = read('presets/gemini-gpt-default.md').split('### Layer 0 Atomic Builder')[1];
+  const example = JSON.parse(preset.split('```json')[1].split('```')[0]);
+  assert.equal(example.isolation, 'shared');
+  assert.match(skill, /默认 `shared` 串行.*单路或有依赖禁开 `worktree`/);
+  for (const doc of [skill, tasks, ui, preset]) {
+    assert.match(doc, /2–3 路.*并发.*(?:重建|冷编译).*内存.*`worktree`.*重构建.*最多 2 路/);
+  }
+  for (const brief of [tasks, ui.split('### 模板 B')[1]]) {
+    assert.match(brief, /交接引用.*worktreePath.*branch.*commit SHA.*禁止 push.*shared.*保留工作树改动/);
+  }
+  assert.match(tasks, /取消完成后.*核对.*交付物.*shared.*禁止盲目叠加/);
+  assert.match(tasks, /t3_thread_launch.*\/compact.*禁止硬编码.*worktree/);
+  const audit = tasks.split('## Worktree 合回审计与安全确认回收 SOP')[1];
+  assert.match(audit, /只读.*audit-worktrees\.ps1.*refs\/heads\/main.*audit-worktrees\.sh/);
+  assert.match(audit, /physicalPath.*branch.*tipOid.*baseOid.*safe_merged_candidate.*严禁按.*git cherry.*--force.*git worktree prune/);
+  assert.match(audit, /用户确认.*git worktree remove <path>.*失败即停.*默认保留分支/);
+});
+
 test('parallel research reuses the resolved logic reviewer across model families', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
   const skill = read('SKILL.md');

@@ -27,6 +27,7 @@ jobs:
           $psScripts = @(
             'scripts/install.ps1',
             'skills/agent-teams/scripts/ensure-codegraph.ps1',
+            'skills/agent-teams/scripts/audit-worktrees.ps1',
             'skills/agent-teams/scripts/resolve-models.ps1'
           )
           foreach ($s in $psScripts) {
@@ -110,7 +111,7 @@ jobs:
       - name: Check Bash syntax and LF line endings
         run: |
           set -euo pipefail
-          for f in scripts/install.sh skills/agent-teams/scripts/ensure-codegraph.sh skills/agent-teams/scripts/resolve-models.sh; do
+          for f in scripts/install.sh skills/agent-teams/scripts/ensure-codegraph.sh skills/agent-teams/scripts/resolve-models.sh skills/agent-teams/scripts/audit-worktrees.sh; do
             bash -n "$f"
             if grep -q $'\r' "$f"; then
               echo "CRLF found in $f" >&2

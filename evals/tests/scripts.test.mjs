@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
-  statSync, symlinkSync, utimesSync, writeFileSync,
+  renameSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -34,9 +35,10 @@ function sandbox(t) {
   writeFileSync(join(source, 'SKILL.md'), 'test skill');
   // Avoid duplicate case-insensitive Path/PATH keys and inherited Git worktree settings.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(PATH$|HOME$|USERPROFILE$|CODEX_HOME$|CLAUDE_CONFIG_DIR$|GIT_|BASH_ENV$)/i.test(key)));
+    !/^(PATH$|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$|GIT_|BASH_ENV$)/i.test(key)));
   Object.assign(env, {
     HOME: profile, USERPROFILE: profile, CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude,
+    XDG_CONFIG_HOME: join(dir, 'xdg-config'),
     CODEGRAPH_DIR: '.codegraph', PATH: bin + delimiter + process.env.PATH,
     GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
@@ -256,6 +258,369 @@ if (!windows) {
     install([targets, 'codex', routing]);
     assert.ok(lstatSync(file).isSymbolicLink());
     assert.ok(read(real).startsWith('keep\n\n' + start));
+  });
+}
+
+function auditSandbox(t, shell) {
+  const { dir, bin, env, profile, run } = sandbox(t);
+  const repo = join(dir, 'main repo');
+  const managed = join(profile, '.t3', 'worktrees');
+  const git = (cwd, ...args) => run('git', ['-C', cwd, ...args]).trim();
+  run('git', ['init', '-q', '-b', 'main', repo]);
+  git(repo, 'config', 'user.name', 'Audit fixture');
+  git(repo, 'config', 'user.email', 'audit@example.invalid');
+  git(repo, 'config', 'core.autocrlf', 'false');
+  writeFileSync(join(repo, '.gitignore'), '.env\ntarget/\n');
+  writeFileSync(join(repo, 'tracked'), 'base\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'base');
+  const initial = git(repo, 'rev-parse', 'HEAD');
+  function add(name, branch = 't3/' + name, parent = managed, start = 'main') {
+    const target = join(parent, name);
+    const checkout = branch ? ['-b', branch] : ['--detach'];
+    git(repo, 'worktree', 'add', '-q', ...checkout, target, start);
+    return target;
+  }
+
+  const cli = windows ? ['-RepoPath', '-BaseRef', '-BranchPrefix', '-PathPrefix', '-Json']
+    : ['--repo', '--base-ref', '--branch-prefix', '--path-prefix', '--json'];
+  const [repoFlag, baseFlag, branchFlag, pathFlag, json] = cli;
+  const file = join(root, 'skills/agent-teams/scripts/audit-worktrees' + (windows ? '.ps1' : '.sh'));
+  const launcher = windows ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file] : [file];
+  function invoke({ cwd = dir, repoPath = repo, base = 'refs/heads/main', prefix = managed, branch,
+    expected = 0, extra = {} } = {}) {
+    const args = [...launcher, repoFlag, repoPath, json];
+    if (base !== null) args.push(baseFlag);
+    if (base) args.push(base);
+    if (prefix !== null) args.push(pathFlag, prefix);
+    if (branch) args.push(branchFlag, branch);
+    const result = spawnSync(shell, args, {
+      cwd, env: { ...env, ...extra }, encoding: 'utf8', windowsHide: true, timeout: 60000, killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    if (expected) {
+      assert.equal(result.stdout, '');
+      assert.ok(result.stderr.trim());
+      return result.stderr;
+    }
+    const records = JSON.parse(result.stdout);
+    assert.ok(Array.isArray(records));
+    for (const item of records) {
+      assert.equal(item.baseRef, base);
+      assert.equal(item.safeToRemoveCandidate, item.classification === 'safe_merged_candidate');
+      assert.ok(item.reasons.length > 0);
+    }
+    return records;
+  }
+  function snapshot() {
+    const files = new Map();
+    function visit(directory) {
+      for (const name of readdirSync(directory)) {
+        const entry = join(directory, name);
+        // pwsh writes its own startup cache under the isolated USERPROFILE.
+        if (windows && entry === join(profile, 'AppData')) continue;
+        const info = lstatSync(entry, { bigint: true });
+        if (info.isDirectory()) visit(entry);
+        else files.set(entry, [info.mtimeNs, info.mode, info.isSymbolicLink()
+          ? realpathSync(entry) : createHash('sha256').update(readFileSync(entry)).digest('hex')]);
+      }
+    }
+    visit(dir);
+    return { files, refs: git(repo, 'show-ref'), registrations: git(repo, 'worktree', 'list', '--porcelain', '-z') };
+  }
+  return { dir, bin, profile, repo, managed, git, initial, add, invoke, snapshot };
+}
+
+for (const shell of windows ? ['pwsh', 'powershell.exe'] : ['bash']) {
+  test(shell + ' audit-worktrees requires an exact, existing branch ref and keeps diagnostics off stdout', t => {
+    const { invoke, snapshot } = auditSandbox(t, shell);
+    const before = snapshot();
+    for (const base of [null, '', 'HEAD', 'main', 'refs/heads/absent', 'refs/heads/main~0', 'refs/tags/main']) {
+      invoke({ base, prefix: null, expected: 2 });
+    }
+    assert.deepEqual(snapshot(), before);
+  });
+
+  test(shell + ' audit-worktrees rejects symbolic and case aliases without excluding same-commit branches', t => {
+    const { repo, git, add, invoke } = auditSandbox(t, shell);
+    const topic = add('topic', 't3/Topic');
+    add('peer');
+    const base = 'refs/heads/t3/Topic';
+    git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', base);
+    invoke({ base: 'refs/remotes/origin/HEAD', expected: 2 });
+    invoke({ base: 'refs/heads/t3/topic', expected: 2 });
+    invoke({ base: 'refs/heads/T3/Topic', expected: 2 });
+    invoke({ base: 'refs/heads/t3', expected: 2 });
+    const rows = invoke({ base });
+    assert.equal(rows.find(r => r.branch === base).classification, 'protected_unmanaged');
+    assert.equal(rows.find(r => r.branch === 'refs/heads/t3/peer').classification, 'safe_merged_candidate');
+    if (windows) {
+      // The checkout's HEAD can itself use a different spelling on NTFS.
+      git(topic, 'symbolic-ref', 'HEAD', 'refs/heads/t3/topic');
+      assert.equal(invoke({ base }).find(r => join(r.path) === topic).safeToRemoveCandidate, false);
+    }
+  });
+
+  if (windows) {
+    test(shell + ' audit-worktrees protects a final sigma alias of a loose branch', t => {
+      const { git, initial, add, invoke } = auditSandbox(t, shell);
+      const topic = add('sigma', 't3/AΣ');
+      const alias = 'refs/heads/t3/Aσ';
+      git(topic, 'symbolic-ref', 'HEAD', alias);
+      assert.equal(git(topic, 'rev-parse', 'HEAD'), initial);
+      const row = invoke({ base: 'refs/heads/t3/AΣ' }).find(r => r.branch === alias);
+      assert.equal(row.classification, 'protected_unknown');
+      assert.equal(row.safeToRemoveCandidate, false);
+    });
+
+    test(shell + ' audit-worktrees recognizes mixed-case admin locks', t => {
+      const { git, add, invoke } = auditSandbox(t, shell);
+      const locks = [['head.lock', 'HEAD.lock'], ['index.LOCK', 'index.lock']];
+      for (const [name] of locks) {
+        const dir = add(name.replace('.', '-'));
+        writeFileSync(join(git(dir, 'rev-parse', '--absolute-git-dir'), name), '');
+      }
+      const rows = invoke();
+      for (const [name, marker] of locks) {
+        const row = rows.find(r => r.branch === 'refs/heads/t3/' + name.replace('.', '-'));
+        assert.equal(row.classification, 'protected_locked_or_active', name);
+        assert.ok(row.reasons.includes(marker), name);
+      }
+    });
+  }
+
+  test(shell + ' audit-worktrees suppresses global Trace2 file and directory targets', t => {
+    const { dir, profile, repo, git, add, invoke } = auditSandbox(t, shell);
+    add('clean');
+    const traces = join(dir, 'traces');
+    mkdirSync(traces);
+    for (const [target, name] of [['normal', 'normal.log'], ['perf', 'perf.log'], ['event', '']]) {
+      git(repo, 'config', '--file', join(profile, '.gitconfig'), 'trace2.' + target + 'Target',
+        join(traces, name).replaceAll('\\', '/'));
+    }
+    git(repo, 'rev-parse', 'HEAD');
+    const traceFiles = () => readdirSync(traces).sort().map(file => [file, read(join(traces, file))]);
+    const before = traceFiles();
+    assert.ok(before.length >= 3, 'control Git command must write all three traces');
+    assert.ok(invoke().some(row => row.safeToRemoveCandidate));
+    assert.deepEqual(traceFiles(), before);
+  });
+
+  test(shell + ' audit-worktrees protects clean worktrees with in-progress operations or locks', t => {
+    const { git, initial, add, invoke, snapshot } = auditSandbox(t, shell);
+    const markers = ['MERGE_HEAD', 'MERGE_AUTOSTASH', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG',
+      'sequencer', 'rebase-apply', 'rebase-merge', 'index.lock', 'HEAD.lock'];
+    for (const marker of markers) {
+      const dir = add(marker.replace('.', '-'));
+      const target = join(git(dir, 'rev-parse', '--absolute-git-dir'), marker);
+      if (['sequencer', 'rebase-apply', 'rebase-merge'].includes(marker)) mkdirSync(target);
+      else writeFileSync(target, initial + '\n');
+      if (marker === 'MERGE_HEAD') assert.equal(git(dir, 'status', '--porcelain'), '');
+    }
+    const before = snapshot();
+    const rows = invoke();
+    for (const marker of markers) {
+      const row = rows.find(r => r.branch === 'refs/heads/t3/' + marker.replace('.', '-'));
+      assert.equal(row.classification, 'protected_locked_or_active', marker);
+      assert.ok(row.reasons.join(' ').includes(marker), marker);
+    }
+    assert.deepEqual(snapshot(), before);
+  });
+
+  test(shell + ' audit-worktrees protects same-size edits with restored whole-second mtime under relaxed stat settings', t => {
+    const { repo, git, add, invoke, snapshot } = auditSandbox(t, shell);
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    git(add('minimal'), 'config', '--worktree', 'core.checkStat', 'minimal');
+    git(add('ctime'), 'config', '--worktree', 'core.trustctime', 'false');
+    add('strict');
+    const dir = add('stale');
+    const file = join(dir, 'tracked');
+    git(dir, 'config', '--worktree', 'core.checkStat', 'minimal');
+    git(dir, 'config', '--worktree', 'core.trustctime', 'false');
+    utimesSync(file, 10000, 10000);
+    git(dir, 'update-index', '--refresh');
+    writeFileSync(file, 'edit\n');
+    utimesSync(file, 10000, 10000);
+    assert.equal(git(dir, 'status', '--porcelain'), '', 'control Git status must miss the edit');
+    const before = snapshot();
+    const rows = invoke();
+    const match = name => rows.find(r => r.branch === 'refs/heads/t3/' + name);
+    assert.equal(match('minimal').classification, 'protected_unknown');
+    assert.equal(match('ctime').classification, 'protected_unknown');
+    assert.equal(match('strict').classification, 'safe_merged_candidate');
+    const row = match('stale');
+    assert.ok(['protected_dirty', 'protected_unknown'].includes(row.classification), JSON.stringify(row));
+    assert.deepEqual(snapshot(), before);
+  });
+
+  if (windows) {
+    test(shell + ' audit-worktrees preserves embedded quotes and trailing backslashes in spaced paths', t => {
+      const { add, invoke, managed } = auditSandbox(t, shell);
+      add('topic');
+      const paths = { repoPath: '.\\main repo\\', prefix: managed + '\\' };
+      assert.ok(invoke(paths).some(row => row.safeToRemoveCandidate));
+      const rows = invoke({ ...paths, branch: 't3/"topic"' });
+      assert.equal(rows.find(r => r.branch === 'refs/heads/t3/topic').classification, 'protected_unmanaged');
+      assert.match(invoke({ ...paths, base: 'refs/heads/"main"', expected: 2 }), /-BaseRef|--base-ref/);
+    });
+  }
+
+  test(shell + ' audit-worktrees protects local state and checks ancestry against the trusted ref without writes', t => {
+    const { repo, managed, git, initial, add, invoke, snapshot } = auditSandbox(t, shell);
+    const expected = new Map();
+    function fixture(name, state, ...args) {
+      const target = add(name, ...args);
+      expected.set(target, state);
+      return target;
+    }
+    expected.set(repo, 'protected_locked_or_active');
+    fixture('ancestor', 'safe_merged_candidate');
+    const patch = fixture('patch', 'patch_equivalent_candidate');
+    writeFileSync(join(patch, 'patch'), 'cherry-pick me\n');
+    git(patch, 'add', 'patch');
+    git(patch, 'commit', '-qm', 'patch');
+    git(repo, 'commit', '--allow-empty', '-qm', 'different parent');
+    git(repo, 'cherry-pick', 't3/patch');
+    const baseOid = git(repo, 'rev-parse', 'main');
+    const merge = git(repo, 'commit-tree', 'main^{tree}', '-p', baseOid, '-p', initial, '-m', 'merge only');
+    assert.equal(git(repo, 'cherry', baseOid, merge), '');
+    fixture('merge-only', 'protected_unmerged', 't3/merge-only', managed, merge);
+    git(repo, 'update-ref', 'refs/remotes/origin/main', baseOid);
+    fixture('clean space', 'safe_merged_candidate', 't3/empty');
+    const foreign = fixture('pending', 'protected_unmerged');
+    writeFileSync(join(foreign, 'tracked'), 'pending\n');
+    git(foreign, 'commit', '-qam', 'pending');
+    git(repo, 'switch', '-qc', 'temporary', 't3/pending');
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), git(foreign, 'rev-parse', 'HEAD'));
+    const ignored = fixture('ignored', 'protected_ignored');
+    writeFileSync(join(ignored, '.env'), 'keep me\n');
+    const ignoredFolder = fixture('generated', 'protected_ignored');
+    mkdirSync(join(ignoredFolder, 'target'));
+    writeFileSync(join(ignoredFolder, 'target', 'generated'), 'local build\n');
+    for (const kind of ['staged', 'unstaged', 'untracked']) {
+      const dirty = fixture(kind, 'protected_dirty');
+      writeFileSync(join(dirty, kind === 'untracked' ? 'new' : 'tracked'), 'edit\n');
+      if (kind === 'staged') git(dirty, 'add', 'tracked');
+    }
+    for (const flag of ['assume-unchanged', 'skip-worktree']) {
+      const hidden = fixture(flag, 'protected_index_flags');
+      git(hidden, 'update-index', '--' + flag, 'tracked');
+      writeFileSync(join(hidden, 'tracked'), 'hidden\n');
+    }
+    const locked = fixture('locked', 'protected_locked_or_active');
+    const split = fixture('split', 'protected_unknown');
+    git(split, 'update-index', '--split-index');
+    const sharedIndex = git(split, 'rev-parse', '--path-format=absolute', '--shared-index-path');
+    utimesSync(sharedIndex, 10000, 10000);
+    git(repo, 'worktree', 'lock', locked);
+    const busy = fixture('busy', 'protected_locked_or_active');
+    git(repo, 'worktree', 'lock', '--reason', 'in use', busy);
+    const active = fixture('active', 'protected_locked_or_active');
+    const cwd = join(active, 'inside');
+    mkdirSync(cwd);
+    fixture('human', 'protected_unmanaged', 'human/topic');
+    fixture('detached', 'protected_unmanaged', null);
+    fixture('boundary', 'protected_unmanaged', 't3/boundary', managed + '-extra');
+    const modules = fixture('modules', 'protected_submodule');
+    writeFileSync(join(modules, '.gitmodules'), '');
+    git(modules, 'add', '.gitmodules');
+    git(modules, 'commit', '-qm', 'modules');
+    const link = fixture('gitlink', 'protected_submodule');
+    mkdirSync(join(link, 'nested'));
+    git(link, 'update-index', '--add', '--cacheinfo', '160000,' + initial + ',nested');
+    git(link, 'commit', '-qm', 'gitlink');
+    const initialized = fixture('initialized', 'protected_submodule');
+    const nested = join(initialized, 'nested');
+    git(initialized, 'clone', '-q', '--no-local', repo, nested);
+    git(initialized, 'add', 'nested');
+    git(initialized, 'commit', '-qm', 'nested repository');
+    git(nested, 'update-index', '--split-index');
+    utimesSync(git(nested, 'rev-parse', '--path-format=absolute', '--shared-index-path'), 10000, 10000);
+    const broken = fixture('broken', 'protected_unknown');
+    rmSync(join(broken, '.git')); // Git for Windows creates a hidden file.
+    writeFileSync(join(broken, '.git'), 'gitdir: missing\n');
+    const missing = fixture('missing', 'protected_unknown');
+    renameSync(missing, join(managed, 'unregistered'));
+    const linked = fixture('linked', 'protected_unknown');
+    const relocated = join(managed, 'relocated');
+    renameSync(linked, relocated);
+    symlinkSync(relocated, linked, windows ? 'junction' : 'dir');
+    const extra = {};
+    for (const name of ['DIR', 'WORK_TREE', 'INDEX_FILE', 'OBJECT_DIRECTORY',
+      'ALTERNATE_OBJECT_DIRECTORIES', 'COMMON_DIR', 'NAMESPACE', 'SUPER_PREFIX']) {
+      extra['GIT_' + name] = join(repo, 'bogus');
+    }
+    const before = snapshot();
+    const records = invoke({ cwd, extra });
+    assert.deepEqual(snapshot(), before);
+    assert.equal(read(join(ignored, '.env')), 'keep me\n');
+    assert.equal(records.length, expected.size);
+    for (const item of records) {
+      const target = join(item.path);
+      assert.equal(item.classification, expected.get(target), JSON.stringify(item));
+      assert.equal(item.baseOid, baseOid);
+      assert.equal(item.physicalPath, target === missing ? null : realpathSync.native(target));
+      expected.delete(target);
+    }
+    const match = branch => records.find(item => item.branch === 'refs/heads/t3/' + branch);
+    assert.equal(match('empty').tipOid, baseOid);
+    assert.equal(match('ancestor').tipOid, initial);
+    assert.match(match('split').reasons.join(' '), /split index/);
+    assert.match(match('patch').reasons.join(' '), /whitespace.*line numbers.*manually/i);
+  });
+
+  test(shell + ' audit-worktrees supports remote refs, physical path boundaries and custom branch prefixes', t => {
+    const { dir, repo, git, add, invoke, snapshot } = auditSandbox(t, shell);
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const team = add('team', 'team/topic');
+    add('topic', 't3/topic');
+    const custom = join(dir, 'custom root');
+    add('other', 'team/other', custom);
+    const alias = join(dir, 'alias');
+    symlinkSync(team, alias, windows ? 'junction' : 'dir');
+    const before = snapshot();
+    const defaults = invoke({ prefix: null, base: 'refs/remotes/origin/main' });
+    assert.equal(defaults.find(r => r.branch === 'refs/heads/t3/topic').classification, 'safe_merged_candidate');
+    const scoped = invoke({ branch: 'team/', prefix: custom });
+    assert.equal(scoped.find(r => r.branch === 'refs/heads/team/topic').classification, 'protected_unmanaged');
+    assert.equal(scoped.find(r => r.branch === 'refs/heads/team/other').classification, 'safe_merged_candidate');
+    const active = invoke({ branch: 'team/', cwd: alias });
+    assert.equal(active.find(r => r.branch === 'refs/heads/team/topic').classification, 'protected_locked_or_active');
+    const base = invoke({ base: 'refs/heads/t3/topic' });
+    assert.equal(base.find(r => r.branch === r.baseRef).classification, 'protected_unmanaged');
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
+if (!windows) {
+  test('audit-worktrees fails closed on failed Git checks and truncated output', t => {
+    const { bin, git, add, invoke, snapshot } = auditSandbox(t, 'bash');
+    add('candidate');
+    const pending = add('pending');
+    git(pending, 'commit', '--allow-empty', '-qm', 'unmerged');
+    // Wrapping Git only inside this sandbox lets us simulate incomplete reads.
+    writeFileSync(join(bin, 'git'), [
+      '#!/usr/bin/env bash',
+      'export PATH="${PATH#*:}"',
+      'case "$AUDIT_FAULT:$*" in',
+      '  status:*" status "*) printf "!! .env"; exit 0 ;;',
+      '  index:*" ls-files --stage "*) exit 1 ;;',
+      '  merge:*" merge-base "*) exit 128 ;;',
+      '  cherry:*" cherry "*) exit 1 ;;',
+      '  listing:*" worktree list "*) git "$@" | node -e \'process.stdout.write(require("fs").readFileSync(0).subarray(0, -1))\'; exit $? ;;',
+      'esac',
+      'exec git "$@"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const before = snapshot();
+    for (const fault of ['status', 'index', 'merge', 'cherry', 'listing']) {
+      const records = invoke({ extra: { AUDIT_FAULT: fault } });
+      const row = records.find(item => item.branch === 'refs/heads/t3/pending');
+      assert.equal(row.classification, 'protected_unknown', fault + ' ' + JSON.stringify(row));
+      if (fault !== 'cherry') assert.ok(!records.some(item => item.safeToRemoveCandidate), fault);
+    }
+    assert.deepEqual(snapshot(), before);
   });
 }
 

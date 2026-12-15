@@ -123,8 +123,10 @@ bash ./t3-agent-teams/scripts/install.sh
 3. **零污染 CodeGraph 强制预检与交接。**
    - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：常规预检**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
    - 用户明确禁止**任何磁盘写入**时，首次预检及审查前均改传 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `-Sync` / `--sync` 互斥。
-4. **原子切片与 `worktree` 交接契约。**
-   - 互不冲突的独立模块可用 `isolation: "worktree"` 并行 2–3 路（上限 3 路）；各 `worktree` 实施者跑通门禁后在各自 worktree 生成本地原子提交并回报 `branch + commit SHA`（禁止 push），主会话按依赖顺序合回主工作区、解决冲突并验证组合门禁。
+4. **优先共享工作树与隔离交接。**
+   - 单线、有依赖或重构建默认用 `shared` 串行。仅当 2–3 路无冲突写入确需并发、提交基线及依赖产物就绪，且节省的时间足以抵消检出、冷编译和内存开销时，才用 `worktree`。重构建最多 2 路。
+   - `shared` 保留工作树改动。隔离实施者跑通门禁后在本地原子提交，回报 `worktreePath`、`branch` 与 `commit SHA`（禁止 push）。主会话按依赖顺序合回并验证组合门禁。
+   - 使用 Node.js 20+ 和 Git 对单仓只读巡检，指定可信集成分支的完整引用。运行 [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) 并传入 `-RepoPath . -BaseRef refs/heads/main -Json`，或运行 [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) 并传入 `--repo . --base-ref refs/heads/main --json`。默认仅考虑 `~/.t3/worktrees` 下的 `t3/` 分支。移除前须[逐项核验并取得用户确认](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop)。
 5. **确定性门禁先于实施后代码审查，修复轮次有上限。**
    - 每个实施切片及集成后的改动均须通过适用的 `build`、`typecheck`、`lint`、`test` 门禁，才启动实施后代码审查。写码前方案对抗审独立执行，使用独立预算与轮次。单独的只读审查将已有门禁失败随发现一并回报。
    - 1–3 行微修由主会话直接完成。已确认的 P0/P1 交由全新短上下文 `builder` 定向修复（默认 `high`，疑难升 `xhigh`）。总上限严格锁在 **1 轮自动修复 + 1 轮增量复审**。
@@ -255,13 +257,13 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 
 ## 参与贡献
 
-欢迎提交 Issue 和 Pull Request。提交前按平台对安装器、`ensure-codegraph.ps1` / `.sh` 和 `resolve-models.ps1` / `.sh` 执行 PowerShell 5.1 AST 校验与 `bash -n`，确认所有 Bash 脚本保持 LF。按 Draft 7 校验 `skills/agent-teams/schemas/models.schema.json`，运行两版解析器的检查模式，并核对全仓 Markdown 链接及锚点。
+欢迎提交 Issue 和 Pull Request。提交前按平台对安装器、`ensure-codegraph.ps1` / `.sh`、`resolve-models.ps1` / `.sh` 和 `audit-worktrees.ps1` / `audit-worktrees.sh` 执行 PowerShell 5.1 AST 校验与 `bash -n`，确认所有 Bash 脚本保持 LF。按 Draft 7 校验 `skills/agent-teams/schemas/models.schema.json`，运行两版解析器的检查模式，并核对全仓 Markdown 链接及锚点。
 
 | 路径 | 职责 |
 | --- | --- |
 | `skills/agent-teams/SKILL.md` | 核心编排规则与按需加载的细则入口（≤ 120 行且 ≤ 7,500 字符） |
 | `skills/agent-teams/references/` | 按需加载的任务、审查、排障 SOP 与 UI 手册 |
-| `skills/agent-teams/scripts/` | 跨平台 CodeGraph 预检（`ensure-codegraph`）与运行时模型解析（`resolve-models`） |
+| `skills/agent-teams/scripts/` | 跨平台 CodeGraph 预检（`ensure-codegraph`）、运行时模型解析（`resolve-models`）与工作树只读审计（`audit-worktrees.ps1` / `audit-worktrees.sh`） |
 | `skills/agent-teams/schemas/` | 外部模型配置的 JSON Schema |
 | `presets/` | 默认 T3 Code 预设与自定义模型替换指南 |
 | `scripts/` | 支持自动配置 CodeGraph 的跨平台安装器 |
