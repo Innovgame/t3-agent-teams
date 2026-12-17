@@ -194,6 +194,8 @@ bash ./scripts/install.sh
 
 ## Recover long tasks
 
+CLI 0.4 adds [role-specific guidance, project knowledge and metrics](skills/agent-teams/references/insights.md). Try `agent-teams guide --role designer --category frontend` and `agent-teams metrics`. Only explicitly recorded notes are shared across linked worktrees. Reviewers must not receive project notes.
+
 With CLI 0.3+, add `--runtime` at initialization to share model cooldowns and concurrency limits across worktrees. See the [runtime guide](skills/agent-teams/references/runtime.md) for dispatch reservations, retries and resource limits. Inspect current usage with `agent-teams runtime`.
 
 For implementation runs, [freeze the delivery contract](skills/agent-teams/references/delivery.md) with `agent-teams init --contract` before editing. Version 0.2 adds `verify` for explicitly supplied commands and `check` for current evidence, file scope and outstanding findings. Legacy checkpoints remain resumable.

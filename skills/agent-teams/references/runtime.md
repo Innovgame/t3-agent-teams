@@ -4,6 +4,8 @@ CLI 0.3+ 的新多波次任务使用 `agent-teams init --runtime`。实施任务
 
 ## 整波登记
 
+CLI 0.4+ 支持可选的 route.category。按[分类与知识手册](insights.md)选择类别，将适用的 guidance 带入本路简报。不得为审查者加载项目笔记。
+
 1. 主会话核实用户要求、宿主能力、模型选择和授权。CLI 内嵌发布时的 resolve-models 脚本，每波读取当前用户与仓库配置。Windows 使用 Windows PowerShell，其他系统用 Bash 和 Node.js 或 Python 3。更新脚本后重新安装 CLI。
 2. 在每条 dispatch 增加 route。一次 checkpoint 保存整波，单路不满足预算、冷却或审批时整批失败，不会部分占用。双盲保持同批，不得为绕过限额拆分。不得将 finish 与 dispatch 合在同一批。
 3. 按成功输出的 `tasks[task]` 最后一次尝试的 `allocation.target` 派发。核对 providerInstanceId、model 和 options，报告 fallback。只使用已批准主目标及有序 trustedFallbacks。冷却时跳过该目标，容量不足时等待名额。检查宿主可用性后才实际派发。禁止传入自造候选或依赖旧 target。

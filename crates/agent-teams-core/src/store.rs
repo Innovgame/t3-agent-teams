@@ -11,9 +11,12 @@ use std::{
 use tempfile::NamedTempFile;
 use wait_timeout::ChildExt;
 
-fn state_dir(repo: &Repo, home: &Path) -> Result<PathBuf> {
+pub(crate) fn data_dir(repo: &Repo, home: &Path, parts: &[&str]) -> Result<PathBuf> {
     let mut dir = fs::canonicalize(home).context("invalid home directory")?;
-    for part in [".t3", "agent-teams", "runs", &repo.key()] {
+    for part in [".t3", "agent-teams"]
+        .into_iter()
+        .chain(parts.iter().copied())
+    {
         dir.push(part);
         if dir.try_exists()? {
             dir = fs::canonicalize(dir)?;
@@ -24,6 +27,10 @@ fn state_dir(repo: &Repo, home: &Path) -> Result<PathBuf> {
         );
     }
     Ok(dir)
+}
+
+pub(crate) fn state_dir(repo: &Repo, home: &Path) -> Result<PathBuf> {
+    data_dir(repo, home, &["runs", &repo.key()])
 }
 
 pub struct Store<'a> {
@@ -123,6 +130,11 @@ impl<'a> Store<'a> {
             run.version = 3;
             self.path = self.base.with_extension("runtime.json");
         }
+        // Keep v1-v3 JSON readable by old CLIs. Publish identity before the run.
+        save(
+            &self.base.with_extension("instance"),
+            &self.repo.instance()?,
+        )?;
         save(&self.path, &run)?;
         Ok(run)
     }
@@ -255,7 +267,7 @@ impl<'a> Store<'a> {
     }
 }
 
-fn lock_file(path: &Path) -> Result<File> {
+pub(crate) fn lock_file(path: &Path) -> Result<File> {
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -281,14 +293,14 @@ fn execute(root: &Path, argv: &[String], timeout: Duration) -> Result<Option<i32
     }
 }
 
-fn read_state(path: &Path) -> Result<Run> {
+pub(crate) fn read_state(path: &Path) -> Result<Run> {
     let run: Run = serde_json::from_reader(File::open(path).context("cannot open run")?)
         .context("invalid run JSON")?;
     run.validate()?;
     Ok(run)
 }
 
-fn save(path: &Path, state: &Run) -> Result<()> {
+pub(crate) fn save(path: &Path, state: &impl serde::Serialize) -> Result<()> {
     let dir = path.parent().unwrap();
     let mut file = NamedTempFile::new_in(dir)?;
     serde_json::to_writer_pretty(&mut file, state)?;

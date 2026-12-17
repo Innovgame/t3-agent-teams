@@ -194,6 +194,8 @@ bash ./scripts/install.sh
 
 ## 长任务断点恢复
 
+CLI 0.4 支持[任务分类、项目知识与运行评测](skills/agent-teams/references/insights.md)。用 `agent-teams guide --role designer --category frontend` 预览技能建议，运行 `agent-teams metrics` 查看当前工作树统计。仅显式录入的项目知识在关联工作树间共享，盲审不读取笔记。
+
 CLI 0.3+ 初始化时增加 `--runtime` 即可跨工作树共享模型冷却和并发预算。按[运行时手册](skills/agent-teams/references/runtime.md)登记整波派发、故障与独占资源。用 `agent-teams runtime` 查看当前占用。
 
 实施前使用 CLI 0.2 的 `agent-teams init --contract` 冻结[交付契约](skills/agent-teams/references/delivery.md)。用 `verify` 实际运行约定的门禁，最后用 `check` 核对改动范围、有效证据和未仲裁发现。旧版断点仍可恢复。

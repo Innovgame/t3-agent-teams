@@ -58,7 +58,10 @@ impl Fixture {
     }
     fn invoke(&self, args: &[&str], input: Value, code: i32) -> Result<Value, String> {
         let mut cmd = self.command(env!("CARGO_BIN_EXE_agent-teams"));
-        if !matches!(args[0], "snapshot" | "runtime") {
+        if !matches!(
+            args[0],
+            "snapshot" | "runtime" | "guide" | "knowledge" | "metrics"
+        ) {
             cmd.arg(args[0])
                 .args(["--thread", "mcp:launch:/../thread", "--run", "run-1"])
                 .args(&args[1..]);
@@ -109,6 +112,8 @@ impl Fixture {
 
 #[path = "cases/delivery.rs"]
 mod delivery;
+#[path = "cases/insights.rs"]
+mod insights;
 #[path = "cases/runtime.rs"]
 mod runtime;
 

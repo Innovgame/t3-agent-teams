@@ -16,6 +16,8 @@ fn now() -> Result<u64> {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
+    #[serde(skip_serializing)]
+    category: Option<crate::Category>,
     pub(super) role: String,
     eligible: Option<Vec<Eligible>>,
     mode: Option<String>,
@@ -51,9 +53,9 @@ fn stored_route<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct Target {
-    provider_instance_id: String,
-    model: String,
+pub(super) struct Target {
+    pub(super) provider_instance_id: String,
+    pub(super) model: String,
     options: serde_json::Value,
 }
 
@@ -133,7 +135,7 @@ pub(crate) fn resolve(root: &Path, astra: bool, approval: Option<&str>) -> Resul
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
-enum Reason {
+pub(super) enum Reason {
     ModelUnavailable,
     RateLimit,
     Transient,
@@ -161,18 +163,21 @@ impl Reason {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Failure {
-    kind: Reason,
+    pub(super) kind: Reason,
     retry_after_secs: Option<u64>,
     rejected: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Allocation {
+    // Older readers tolerate optional allocation metadata, but deny unknown route keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) category: Option<crate::Category>,
     #[serde(deserialize_with = "stored_route")]
-    route: Request,
-    target: Target,
-    fallback: bool,
-    failure: Option<Failure>,
+    pub(super) route: Request,
+    pub(super) target: Target,
+    pub(super) fallback: bool,
+    pub(super) failure: Option<Failure>,
     until: Option<u64>,
 }
 
@@ -469,6 +474,9 @@ impl Admission {
         if let Some(last) = history.last() {
             ensure!(last.kind == kind, "cannot change task kind");
             if last.status != Status::Completed {
+                if route.category.is_none() {
+                    route.category = last.allocation.as_ref().and_then(|a| a.category);
+                }
                 let prior = &last
                     .allocation
                     .as_ref()
@@ -523,6 +531,7 @@ impl Admission {
                 }
             }
             let allocation = Allocation {
+                category: route.category.take(),
                 route,
                 target,
                 fallback: i > 0 || role["fallbackPromoted"] == true,

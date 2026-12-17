@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod delivery;
+pub(crate) mod metrics;
 pub(crate) mod runtime;
 use delivery::{Delivery, Report, Resolution};
 use runtime::{Admission, Allocation, Failure, Request};
@@ -156,6 +157,19 @@ pub(crate) fn check_text(s: &str) -> Result<()> {
 }
 
 impl Run {
+    pub fn guidance(&self) -> Result<BTreeMap<&str, crate::Guidance>> {
+        let mut result = BTreeMap::new();
+        for attempts in self.tasks.values() {
+            if let Some(a) = attempts.last()
+                && a.pending()
+                && let Some(allocation) = &a.allocation
+                && let Some(category) = allocation.category
+            {
+                result.insert(a.request.as_str(), category.guide(&allocation.route.role)?);
+            }
+        }
+        Ok(result)
+    }
     pub(crate) fn new(scope: Scope, baseline: Snapshot) -> Self {
         Self {
             version: 1,

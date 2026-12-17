@@ -1,5 +1,7 @@
 # Tier R、Tier R-Hard 与 Golden-PR 代码审查评测及线程遥测
 
+CLI 0.4 支持[本地运行指标与基线对照](../skills/agent-teams/references/insights.md)。在同一工作树执行 `agent-teams metrics` 和 `agent-teams metrics --baseline PATH`，可分开观察尝试、失败、重试、备用模型和门禁变化。CI 的 Rust 集成测试覆盖统计口径、内容隔离与知识失效。
+
 在仓库根目录运行，建议 Node.js 20+。脚本只使用 Node 内置模块，可在 Windows、macOS 和 Linux 上离线运行。不会启动模型、委派任务或上传日志。真机实测与消融结果见 [BENCHMARKS.md](./BENCHMARKS.md)。
 
 ## Tier R 烟雾验证

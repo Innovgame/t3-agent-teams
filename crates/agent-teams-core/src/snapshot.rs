@@ -101,6 +101,69 @@ impl Repo {
         &self.root
     }
 
+    pub(crate) fn project_key(&self) -> Result<String> {
+        let common = fs::canonicalize(line(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?)?;
+        Self::directory_key(&common)
+    }
+
+    fn directory_key(path: &Path) -> Result<String> {
+        let metadata = fs::metadata(path)?;
+        let mut hash = Hasher::new();
+        field(&mut hash, path.as_os_str().as_encoded_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            hash.update(&metadata.dev().to_le_bytes());
+            hash.update(&metadata.ino().to_le_bytes());
+            if let Ok(created) = metadata.created()
+                && let Ok(age) = created.duration_since(std::time::UNIX_EPOCH)
+            {
+                hash.update(&age.as_nanos().to_le_bytes());
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            hash.update(&metadata.creation_time().to_le_bytes());
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    pub(crate) fn instance(&self) -> Result<String> {
+        let mut hash = Hasher::new();
+        hash.update(self.project_key()?.as_bytes());
+        hash.update(Self::directory_key(&self.git_dir)?.as_bytes());
+        hash.update(Self::directory_key(&self.root)?.as_bytes());
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    pub(crate) fn tracked_files(&self) -> Result<BTreeSet<String>> {
+        let mut paths = BTreeSet::new();
+        for entry in git(&self.root, &["ls-files", "--stage", "-z"])?.split(|b| *b == 0) {
+            if let Some(tab) = entry.iter().position(|b| *b == b'\t')
+                && entry.starts_with(b"100")
+                && entry[..tab].ends_with(b" 0")
+                && let Ok(name) = std::str::from_utf8(&entry[tab + 1..])
+            {
+                paths.insert(name.to_owned());
+            }
+        }
+        Ok(paths)
+    }
+
+    pub(crate) fn evidence_hash(&self, path: &str) -> Result<String> {
+        let mut record = Vec::new();
+        self.file_record(&mut record, path.as_bytes(), false)?;
+        ensure!(
+            record.first() == Some(&b'F'),
+            "expected regular evidence file"
+        );
+        Ok(blake3::hash(&record).to_hex().to_string())
+    }
+
     fn manifest(&self) -> Result<Manifest> {
         let head = line(&self.root, &["rev-parse", "--verify", "HEAD"])?;
         let branch = line(&self.root, &["rev-parse", "--symbolic-full-name", "HEAD"])?;

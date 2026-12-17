@@ -1,4 +1,4 @@
-use agent_teams_core::{Repo, Store};
+use agent_teams_core::{Category, Knowledge, Metrics, Repo, Store};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use std::{
@@ -30,6 +30,25 @@ struct Identity {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Preview role-specific skills, MCPs and checks. Does not run tools.
+    Guide {
+        #[arg(long)]
+        role: String,
+        #[arg(long)]
+        category: Category,
+    },
+    /// Manage explicitly recorded project knowledge.
+    Knowledge {
+        #[command(subcommand)]
+        action: KnowledgeAction,
+    },
+    /// Summarize historical runs of this worktree.
+    Metrics {
+        #[arg(long)]
+        thread: Option<String>,
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+    },
     /// Print the current Git and worktree fingerprint.
     Snapshot,
     /// Show user-wide concurrency limits, active slots and cooldown deadlines.
@@ -96,6 +115,37 @@ enum Action {
         spec: String,
     },
 }
+
+#[derive(Subcommand)]
+enum KnowledgeAction {
+    /// Insert or replace a JSON entry read from stdin.
+    Put {
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Retrieve only entries whose sources still match.
+    Recall {
+        #[arg(long)]
+        role: String,
+        #[arg(long)]
+        category: Option<Category>,
+    },
+    Remove {
+        #[arg(long)]
+        revision: u64,
+        #[arg(long)]
+        id: String,
+    },
+}
+
+fn with_guidance(value: &impl serde::Serialize, run: &agent_teams_core::Run) -> Result<String> {
+    let mut json = serde_json::to_value(value)?;
+    let guidance = run.guidance()?;
+    if !guidance.is_empty() {
+        json["guidance"] = serde_json::to_value(guidance)?;
+    }
+    Ok(serde_json::to_string_pretty(&json)?)
+}
 fn main() -> Result<std::process::ExitCode> {
     let cli = Cli::parse();
     let repo = Repo::open(&cli.repo)?;
@@ -103,6 +153,33 @@ fn main() -> Result<std::process::ExitCode> {
     let store = |id: Identity| Store::open(&repo, &home()?, id.thread, id.run);
     let mut passed = true;
     let json = match cli.command {
+        Action::Guide { category, role } => serde_json::to_string_pretty(&category.guide(&role)?)?,
+        Action::Metrics { thread, baseline } => {
+            let mut report = Metrics::collect(&repo, &home()?, thread.as_deref())?;
+            if let Some(path) = baseline {
+                let baseline = std::fs::read_to_string(path)?;
+                report.compare(&serde_json::from_str(
+                    baseline.trim_start_matches('\u{feff}'),
+                )?)?;
+            }
+            serde_json::to_string_pretty(&report)?
+        }
+        Action::Knowledge { action } => {
+            let book = Knowledge::open(&repo, &home()?)?;
+            match action {
+                KnowledgeAction::Put { revision } => {
+                    ensure!(!io::stdin().is_terminal(), "pipe a JSON entry on stdin");
+                    let entry = serde_json::from_reader(io::stdin().lock())?;
+                    serde_json::json!({"revision":book.put(revision,entry)?}).to_string()
+                }
+                KnowledgeAction::Remove { revision, id } => {
+                    serde_json::json!({"revision":book.remove(revision,&id)?}).to_string()
+                }
+                KnowledgeAction::Recall { role, category } => {
+                    serde_json::to_string_pretty(&book.recall(&role, category)?)?
+                }
+            }
+        }
         Action::Snapshot => serde_json::to_string_pretty(&repo.snapshot()?)?,
         Action::List { thread } => {
             serde_json::to_string_pretty(&Store::list(&repo, &home()?, &thread)?)?
@@ -153,13 +230,12 @@ fn main() -> Result<std::process::ExitCode> {
         Action::Checkpoint { id, revision, spec } => {
             ensure!(!io::stdin().is_terminal(), "pipe a JSON update on stdin");
             let update = serde_json::from_reader(io::stdin().lock())?;
-            serde_json::to_string_pretty(
-                &store(id)?.checkpoint(revision, &spec, update)?.compact(),
-            )?
+            let run = store(id)?.checkpoint(revision, &spec, update)?.compact();
+            with_guidance(&run, &run)?
         }
         Action::Resume { id, spec } => {
             let state = store(id)?.load()?.compact();
-            serde_json::to_string_pretty(&state.resume(&spec, repo.snapshot()?)?)?
+            with_guidance(&state.resume(&spec, repo.snapshot()?)?, &state)?
         }
     };
     println!("{json}");
