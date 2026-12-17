@@ -1,10 +1,10 @@
 # 模型冷却、重试与并发预算
 
-CLI 0.3+ 的新多波次任务使用 `agent-teams init --runtime`。实施任务同时使用 `--contract`，其他字段遵循[交付手册](delivery.md)。旧版 run 按原协议恢复，不追溯占用名额。运行时按同一系统用户的状态目录共享，覆盖多个仓库、工作树和线程。Windows 与 WSL 使用各自的用户目录。
+仅在需要跨会话共享模型冷却、并发或独占名额时用 CLI 0.3+ 的 `agent-teams init --runtime`。普通任务沿用 T3 原生流程。若还需要正式签收，再加 `--contract` 并遵循[交付手册](delivery.md)。Windows 与 WSL 各用自己的用户目录。
 
 ## 整波登记
 
-CLI 0.4+ 支持可选的 route.category。按[分类与知识手册](insights.md)选择类别，将适用的 guidance 带入本路简报。不得为审查者加载项目笔记。
+Category 检查项可直接写入普通简报。已启用 runtime 时，CLI 0.4+ 另支持可选的 route.category。按[分类与知识手册](insights.md)选择类别，将适用的 guidance 带入本路简报。不得为审查者加载项目笔记。
 
 1. 主会话核实用户要求、宿主能力、模型选择和授权。CLI 内嵌发布时的 resolve-models 脚本，每波读取当前用户与仓库配置。Windows 使用 Windows PowerShell，其他系统用 Bash 和 Node.js 或 Python 3。更新脚本后重新安装 CLI。
 2. 在每条 dispatch 增加 route。一次 checkpoint 保存整波，单路不满足预算、冷却或审批时整批失败，不会部分占用。双盲保持同批，不得为绕过限额拆分。不得将 finish 与 dispatch 合在同一批。

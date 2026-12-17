@@ -5,12 +5,13 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadBench, score } from '../scripts/score-review-bench.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const script = join(root, 'scripts', 'build-golden-pr-pack.mjs');
-const temp = mkdtempSync(join(root, '.pr-'));
+const temp = mkdtempSync(join(tmpdir(), 'agent-teams-pr-'));
 const repo = join(temp, 'source repo');
 const manifest = join(temp, 'manifest.json');
 const long = 'src/' + '目录'.repeat(20) + ' 长路径.js';
@@ -79,7 +80,7 @@ before(() => {
   git('config', 'filter.fixture.required', 'true');
   writeFileSync(join(repo, long), 'local edits\n');
 });
-after(() => rmSync(temp, { recursive: true, force: true }));
+after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 test('scan skips non-code fixes, finds the overlapping ancestor and emits usable manifest JSON', () => {
   const scan = JSON.parse(success('--scan', '--json'));

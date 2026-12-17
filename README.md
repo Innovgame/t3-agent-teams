@@ -113,7 +113,7 @@ The default preset uses two models across seven specialized roles:
 ## How it prevents context rot
 
 1. **Three-tier exploration, thinking, and gated plan critique.**
-   - **Clear, localized change:** The Neon High lead writes the coding brief directly for Astra 6.3 High — zero extra hop.
+   - For a small local fix, the lead edits and verifies directly. For a routine feature, send a focused brief to the builder.
    - **Parallel research.** Use `researcher` for routine solo exploration, broad searches, long logs and web research. For two or more complementary or diagnostic investigations in parallel, or a high-risk read-only assessment, split across model families by default. Keep broad or web research with `researcher` and reuse the resolved `logic_reviewer` for source, protocol and boundary analysis (`plan_critique` for routine work, `plan_critique_high_risk` for deep analysis). Both use `role: "research"` and `isolation: "shared"`. Mechanical shards may share a model. Check that the actual plan author and pre-code critic come from different families, including after fallbacks.
    - **Unclear requirements, complex trade-offs, or deep cross-module root causes:** Use Neon XHigh for the `researcher` task to lock down the plan and interface boundaries.
    - **Gated pre-code adversarial plan critique (max 1 round).** Run critique for complex or high-risk implementation plans developed during deep research, or when a plan touches ≥2 core modules, public APIs/protocols/schemas, concurrent state machines, auth/security boundaries, or multi-lane `worktree` slice contracts, or when the user requests plan review. If research resolves to a clearly localized S-tier change, routine single-module M-tier change, or read-only findings and no other trigger applies, skip critique by default. Use a fresh read-only Astra pass (`high` by default, `xhigh` for core concurrency/security/major refactors, 6–10 tool calls) to challenge premises, catch edge cases, races, and missing callers, and test whether a simpler plan would suffice. Codex-authored plans route to Neon High (or `xhigh` for core concurrency/security/major refactors). The lead verifies each objection against code and revises the brief in place within the single round. Whether or not critique runs, the lead uses a 3–5 line summary to confirm the direction with the user before implementation for breaking changes, public API/schema changes, new heavy dependencies, or material disagreements about the implementation approach.
@@ -129,7 +129,7 @@ The default preset uses two models across seven specialized roles:
    - Audit one repository against a trusted full branch ref with Node.js 20+ and Git. Run [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) with `-RepoPath . -BaseRef refs/heads/main -Json` or [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) with `--repo . --base-ref refs/heads/main --json`. Both scripts are read-only. By default only `t3/` branches under `~/.t3/worktrees` qualify. [Review each candidate and get confirmation](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop) before removing a worktree.
 5. **Deterministic gates before post-code review, bounded fixes after.**
    - Each implementation slice and the integrated changes pass applicable `build`, `typecheck`, `lint`, and `test` gates before post-code review begins. Pre-code plan critique runs independently with its own budget and round limit. Standalone reviews stay read-only and report pre-existing gate failures alongside findings.
-   - Tiny 1–3 line fixes are applied directly by the lead. Confirmed P0/P1 fixes go to a fresh short-context `builder` worker (`high` default, `xhigh` for hard fixes). Hard convergence cap: **1 automated fix round + 1 incremental re-review**.
+   - Fix verified blockers within scope, rerun relevant checks and re-review according to risk. Stop on two consecutive failures of the same kind or an edit loop. Only formal contracts require tracking repair and review rounds.
 
 ## Review routing and safeguards
 
@@ -138,7 +138,7 @@ The default preset uses two models across seven specialized roles:
 | Tier | Scope | Review topology |
 | --- | --- | --- |
 | **S** | Single-file fix or tiny localized edit | Lead verifies raw diff and gate output directly — no review delegate. |
-| **M** | Routine feature, localized multi-file edit, or medium bugfix within a single package or module | For routine M changes, `logic_reviewer` reviews once and the lead from another family verifies the diff. If the actual implementer (lead or `builder`), `logic_reviewer` and lead all share one family, add a parallel blind review by `global_reviewer` from another family. |
+| **M** | Routine feature, localized multi-file edit, or medium bugfix within a single package or module | For routine M changes, one independent `logic_reviewer` reviews the diff and the lead verifies the findings. Authorized Astra-only work keeps that single review. Formal CLI contracts retain their stricter reviewer requirements. |
 | **L** | L is mandatory for any change that crosses ≥2 packages/core modules, integrates multiple parallel slices/waves, touches public APIs/protocols/config/contracts/generators or security-sensitive/auth/redaction boundaries, affects core architecture, involves a complex refactor, or is subject to a user-requested full review. Never downgrade to M. | **Astra** (`xhigh` by default, up to `max` only for high-risk core concurrency or security review) and **Neon** (`high` by default, `xhigh` for high-risk core architecture/concurrency/security or complex refactors) run independent parallel blind reviews on the same spec and diff. The lead deduplicates, verifies, and triages findings. |
 
 When explicitly requested, an opt-in anti-anchoring serial re-review runs Neon High (or `xhigh` for high-risk changes) after Astra (Neon records independent findings from raw diff first, then reads Astra's report out-of-band via `childThreadId` or an external scratch path).
@@ -194,13 +194,11 @@ bash ./scripts/install.sh
 
 ## Recover long tasks
 
-CLI 0.4 adds [role-specific guidance, project knowledge and metrics](skills/agent-teams/references/insights.md). Try `agent-teams guide --role designer --category frontend` and `agent-teams metrics`. Only explicitly recorded notes are shared across linked worktrees. Reviewers must not receive project notes.
+Default S/M/L workflows use T3 directly. The Rust CLI is optional. Use the [skill](skills/agent-teams/SKILL.md) to pick Category checks for a brief, even without a run. For example, combine WASM ownership checks with concurrency checks for worker cancellation.
 
-With CLI 0.3+, add `--runtime` at initialization to share model cooldowns and concurrency limits across worktrees. See the [runtime guide](skills/agent-teams/references/runtime.md) for dispatch reservations, retries and resource limits. Inspect current usage with `agent-teams runtime`.
-
-For implementation runs, [freeze the delivery contract](skills/agent-teams/references/delivery.md) with `agent-teams init --contract` before editing. Version 0.2 adds `verify` for explicitly supplied commands and `check` for current evidence, file scope and outstanding findings. Legacy checkpoints remain resumable.
-
-Install the optional Rust CLI from this repository with `cargo install --locked --path crates/agent-teams-cli` (Rust 1.89+). Run `agent-teams snapshot` in a Git worktree. The [checkpoint guide](skills/agent-teams/references/checkpoints.md) covers recording a wave before dispatch and resuming by original thread and run ID. Recovery checks Git inputs and the supplied spec version. It never launches agents.
+- Start with a short handoff. Use [checkpoints](skills/agent-teams/references/checkpoints.md) when progress needs to survive an interruption. Add [runtime controls](skills/agent-teams/references/runtime.md) to share capacity or cooldowns across sessions.
+- For explicitly requested [formal acceptance](skills/agent-teams/references/delivery.md), freeze a contract before editing. Existing contracts keep their original evidence and budget rules.
+- [Project notes and historical metrics](skills/agent-teams/references/insights.md) are opt-in. Install the CLI from this repository with `cargo install --locked --path crates/agent-teams-cli` (Rust 1.89+).
 
 ## Customize the preset
 

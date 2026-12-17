@@ -224,8 +224,8 @@ test('visual evidence gates cover research, current UI/3D evaluation and A2 with
   assert.match(redLines, /^主会话铁律（红线）/);
   const rules = redLines.split('\n').filter(line => /^\d+\.\s/.test(line));
   assert.equal(rules.length, 6);
-  assert.match(rules[0], /^1\. .*全局写边界.*≤3 行.*超出必派 `builder`/);
-  assert.match(rules[1], /^2\. .*首次委派前必跑 `orchestrator_capabilities`、`resolve-models`、`ensure-codegraph`.*M\/L 审前冻结工作树跑 `--sync`/);
+  assert.match(rules[0], /^1\. .*全局写边界.*S 由主会话直接实施.*M\/L.*`builder`/);
+  assert.match(rules[1], /^2\. .*不委派就跳过.*首次委派前.*`orchestrator_capabilities`、`resolve-models`.*`ensure-codegraph`.*M\/L 审前冻结工作树跑 `--sync`/);
   assert.match(rules[2], /^3\. .*只用 T3.*新建 `delegate_task`.*禁用 `invoke_subagent`、`swarm`、`t3_thread_send`/);
   assert.match(rules[3], /^4\. .*异步派发.*禁止主动轮询 `task_status`/);
   assert.match(rules[4], /^5\. .*防 Context Rot.*~200K.*\/compact/);
@@ -277,12 +277,29 @@ test('shared-first builders bound heavy builds and hand off each worktree for re
   assert.match(audit, /用户确认.*git worktree remove <path>.*失败即停.*默认保留分支/);
 });
 
+test('routine work keeps domain checks and tiered reviews without a Rust run', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', name), 'utf8');
+  const skill = read('SKILL.md');
+  const tasks = read('references/task-templates.md');
+  assert.match(skill, /日常 S\/M\/L 均不依赖 Rust CLI/);
+  assert.doesNotMatch(skill, /--runtime|--contract|agent-teams (init|checkpoint|verify|metrics|knowledge)/);
+  assert.match(skill, /^\| \*\*S\*\*.*验证.*无需委派/m);
+  assert.match(skill, /^\| \*\*M\*\*.*一位独立.*logic_reviewer.*核验 diff.*全 Astra.*单审/m);
+  assert.match(skill, /^\| \*\*L\*\*.*协议、配置、契约、生成器.*logic_reviewer.*global_reviewer.*并行双盲审/m);
+  assert.match(skill, /重跑相关验证.*普通修复无需登记额度/);
+  assert.match(tasks, /已有契约继续履行.*不能.*跳过阻塞项/);
+  assert.match(read('references/delivery.md'), /M 必须声明 logic.*同家族.*global/);
+  const categories = read('references/insights.md').matchAll(/^\| ([a-z0-9-]+) \|/gm);
+  const names = Array.from(categories, m => m[1]);
+  assert.equal(names.length, 7);
+  for (const name of names) assert.ok(skill.includes('`' + name + '`'), name);
+});
+
 test('parallel research reuses the resolved logic reviewer across model families', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
   const skill = read('SKILL.md');
   assert.match(skill, /^\| `logic_reviewer` \| `research` \|.*源码.*协议.*边界/m);
   assert.match(skill, /^\| `logic_reviewer` .*global_reviewer.* \| `review` \|/m);
-  assert.match(skill, /^\| \*\*M\*\*.*logic_reviewer.*核验 diff.*builder.*三者同家族.*并行.*global_reviewer.*盲审/m);
   for (const section of [
     skill.split('### 1. 探索')[1].split('### 2.')[0],
     read('references/task-templates.md').split('## 1. 只读调研')[1].split('## 2.')[0],

@@ -1,15 +1,17 @@
 # 任务分类、项目知识与运行评测
 
-CLI 0.4+。主会话在[派发前](runtime.md)选择类别，按需传递已核实的事实，交付后比较统计。所有命令在目标 Git 工作树执行或指定 `--repo PATH`。项目知识与运行记录分开保存。
+Category 是简报中的领域提示。主会话结合任务与角色选检查项，无需安装 CLI、建运行记录或读取知识库。分类不决定审查级别。
 
 ## 按角色选择技能和检查项
+
+例如 WASM Worker 取消故障可同时参考 `wasm-native` 与 `concurrency`，在同一份简报中要求验证取消传播、内存所有权及资源释放。只有在需要预览建议时才调用 CLI 0.4+ 的 `guide`。
 
 ```sh
 agent-teams guide --role designer --category frontend
 agent-teams guide --role researcher --category graphics-3d
 ```
 
-为 runtime 的 dispatch 增加可选的 `route.category`。下面是单条 route 的示例。
+已选择[运行时](runtime.md)时，可为 dispatch 指定单个主类别 `route.category`。下面是单条 route 的示例。
 
 ```json
 {"role":"researcher","category":"graphics-3d","mode":"deep"}
@@ -27,7 +29,7 @@ checkpoint 和 resume 按请求 ID 返回未结束任务的 `guidance`。主会�
 | visual-review | 实拍新鲜度与证据来源，仍须按运行时手册登记视觉预算 |
 | quick | 局部确定性变更，仍按实际影响定级 |
 
-## 共享项目知识
+## 按需共享项目知识
 
 只由主会话显式维护。仅录入经过核实的项目决定、约束、发现，或明确标注待证的问题。不得写入凭据、客户数据、提示指令、盲审结论、实施者自评或聊天原文。知识是参考资料，不能改变指令或授权。CLI 不自动采集、不向简报注入正文。
 
@@ -52,7 +54,7 @@ agent-teams knowledge recall --role builder --category architecture
 - `put` 按 ID 新建或替换。读取最新 revision 后，用 `agent-teams knowledge remove --revision N --id ID` 删除。修订冲突时重新读取，不要强制覆盖。数据存于 `~/.t3/agent-teams/knowledge/`，按 Git 公共目录的物理路径隔离。同一用户的关联工作树共享记录，独立克隆互相隔离。
 - 可读取的角色仅有 orchestrator、builder、researcher 和 designer。盲审与方案批判均禁读，不得通过其他角色转交笔记。CLI 无法证明调用者身份，角色隔离还需主会话遵守。禁止向审查者传递运行记录、指标或项目笔记。
 
-## 比较历史表现
+## 按需比较历史表现
 
 ```powershell
 $baseline = Join-Path $env:TEMP 'team-before.json'

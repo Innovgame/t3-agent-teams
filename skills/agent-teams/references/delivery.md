@@ -1,8 +1,8 @@
 # 交付契约与完成检查
 
-CLI 0.3+ 的新运行使用 `init --runtime --contract`。在下方基础格式上按[运行时手册](runtime.md)追加 route、回执和故障分类。
+仅在用户明确要求正式契约签收或接续已有契约时执行本手册。普通 S/M/L 走[技能默认流程](../SKILL.md)，无需建契约。正式签收保留严格的审查人数、修复额度、证据和快照校验。
 
-适用于 Rust CLI 0.2+ 的实施任务。沿用[断点手册](checkpoints.md)的线程、run、revision、波次、修复额度和只读约束。由主会话执行 CLI。给子任务传本路契约与回报字段，禁止向盲审者传其他报告或运行记录。
+使用 CLI 0.2+ 的 `init --contract`。沿用[断点手册](checkpoints.md)的线程、run、revision 和波次。另需共享资源控制时按[运行时手册](runtime.md)追加 `--runtime`、route、回执和故障分类。由主会话执行 CLI，子任务只接收本路契约与回报字段。
 
 ## 开始前冻结契约
 
@@ -22,7 +22,7 @@ $start = @{event='dispatch'; task='edit'; kind='build'; request='edit-1'; wave='
 @{events=@($start)} | ConvertTo-Json -Depth 6 | agent-teams checkpoint @ids --revision 0 --spec doc-v1
 ```
 
-- 契约仅在初始化时写入，不能在回收阶段删减。只有预先声明的任务可以派发，全部必需。改规格用新 run 并保留旧记录。旧版 run 可恢复，无法补签。文件过大、无可用 Git 快照、无 CLI、禁写等情形需说明限制，按原流程人工核验。
+- 契约仅在初始化时写入，不能在回收阶段删减。只有预先声明的任务可以派发，全部必需。改规格用新 run 并保留旧记录。旧版 run 可恢复，无法补签。文件过大、无可用 Git 快照、无 CLI、禁写等情形需说明限制，可继续人工核验，但不能声称契约签收通过。
 - 任务名唯一。角色 `builder` 使用 `kind=build`，包括主会话实施。路径为仓库相对路径，目录以 `/` 结尾，区分大小写，不展开通配符。其他角色只读。逻辑、全局、视觉和方案审查分别用 `logic`、`global`、`visual`、`plan`，类型均为 `review`。调研和独立检查用 `research`、`check`，类型同名。
 - M 必须声明 logic。若主会话、实施和逻辑审查同家族，还需 global。可能降级时预先声明两路。L 必须有 logic 和 global。视觉和方案前审按任务要求另列。保持两个独立上下文和相同冻结快照。每个终审必须先 ack 不同的真实宿主 taskId。不要把不同型号或档位当成不同家族。
 - 双审在一批 checkpoint 内提交同一 wave 的两条 dispatch，再登记结果。失败或阻塞的单路可在原 wave 和相同指纹下更换请求 ID 补派。只有用户明确要求串行终审时，才能在初始化契约中提供 `serial_review_approval` 授权引用并先完成 logic，再单独派 global。

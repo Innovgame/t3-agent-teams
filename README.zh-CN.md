@@ -113,7 +113,7 @@ bash ./t3-agent-teams/scripts/install.sh
 ## 五项上下文防衰减机制
 
 1. **三档探索、思考与条件触发前置审。**
-   - **明确且局部：** Neon High 主会话直接写简报交给 Astra 6.3 High，零多余跳转。
+   - 局部小修由主会话直接实施验证，常规功能用简短简报交给实施者。
    - **并行异构调研。** 单路常规探索、广度调研、长日志和联网交给 `researcher`。并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度或联网走 `researcher`，源码、协议与边界深审复用已解析的 `logic_reviewer`（常规 `plan_critique`，深度 `plan_critique_high_risk`）。两路均用 `role: "research"`、`isolation: "shared"`。同质机械分片可同模型并行。含兜底在内，实际方案作者与前置审查者仍须跨家族。
    - **需求未明、复杂架构权衡或跨模块深层根因：** `researcher` 升档 Neon XHigh 厘清方案与接口边界。
    - **复杂/高风险方案前置对抗审（最多 1 轮）。** 经深度调研推演的复杂/高风险实施方案，或涉及跨 ≥2 核心模块、公共 API 或协议变更、持久化或对外 Schema 变更、并发状态机、鉴权安全边界、多路 `worktree` 切片契约，或用户要求审方案时，写码前派一轮全新只读 Astra（默认 `high`，核心并发/安全/大型重构升 `xhigh`，6–10 次调用预算），核伪前提、查边界、竞态和遗漏调用方，并检验能否简化方案。方案由 Codex 拟定时改派 Neon High（核心并发/安全/大型重构升 `xhigh`）。调研后收敛为明确局部 S 级、常规单模块 M 级或纯只读结论且未命中其他条件时，默认跳过。主会话逐条实证核验，在同一轮内原地修订简报。无论是否触发前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施。
@@ -129,7 +129,7 @@ bash ./t3-agent-teams/scripts/install.sh
    - 使用 Node.js 20+ 和 Git 对单仓只读巡检，指定可信集成分支的完整引用。运行 [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) 并传入 `-RepoPath . -BaseRef refs/heads/main -Json`，或运行 [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) 并传入 `--repo . --base-ref refs/heads/main --json`。默认仅考虑 `~/.t3/worktrees` 下的 `t3/` 分支。移除前须[逐项核验并取得用户确认](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop)。
 5. **确定性门禁先于实施后代码审查，修复轮次有上限。**
    - 每个实施切片及集成后的改动均须通过适用的 `build`、`typecheck`、`lint`、`test` 门禁，才启动实施后代码审查。写码前方案对抗审独立执行，使用独立预算与轮次。单独的只读审查将已有门禁失败随发现一并回报。
-   - 1–3 行微修由主会话直接完成。已确认的 P0/P1 交由全新短上下文 `builder` 定向修复（默认 `high`，疑难升 `xhigh`）。总上限严格锁在 **1 轮自动修复 + 1 轮增量复审**。
+   - 范围内修复已核实的 P0/P1，重跑相关验证，按风险增量复审。同类失败连续两次或修改陷入循环时熔断。仅正式契约需要登记修复和复审额度。
 
 ## 分级审查与防卡死协议
 
@@ -138,7 +138,7 @@ bash ./t3-agent-teams/scripts/install.sh
 | 级别 | 适用场景 | 审查方式 |
 | --- | --- | --- |
 | **S** | 单文件小修、微小局部调整 | 主会话直接核对原始 diff 与门禁结果，不派审查子任务。 |
-| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。若实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族，并行补派跨家族 `global_reviewer` 盲审。 |
+| **M** | 单包/单模块内的常规功能、多文件局部改动或中等缺陷修复 | 常规 M 级由一位独立 `logic_reviewer` 审查，主会话核验 diff。已授权全 Astra 时仍单审。正式契约另按交付手册执行。 |
 | **L** | 命中任一即强制 L 级（禁降判为 M）：跨 ≥2 个包/核心模块、合并多路并行切片/Wave、改公共 API/协议/配置/契约/生成器/安全敏感/脱敏或鉴权边界、核心架构、复杂重构或用户要求全面审查 | Astra（默认 XHigh，高风险核心并发/安全最高升 Max）与 Neon（默认 High，高风险核心架构/并发/安全或复杂重构升 XHigh）各自接收相同规格和 diff，并行双盲审查。主会话去重、核实并分级。 |
 
 若用户明确要求串行终审，可按需启用抗锚定串行复审（Neon High，高风险升 XHigh，先读原始 diff 独立记录发现，再通过 `childThreadId` 或仓库外临时路径核验 Astra 报告）。
@@ -194,13 +194,11 @@ bash ./scripts/install.sh
 
 ## 长任务断点恢复
 
-CLI 0.4 支持[任务分类、项目知识与运行评测](skills/agent-teams/references/insights.md)。用 `agent-teams guide --role designer --category frontend` 预览技能建议，运行 `agent-teams metrics` 查看当前工作树统计。仅显式录入的项目知识在关联工作树间共享，盲审不读取笔记。
+日常 S/M/L 任务直接使用 T3，Rust CLI 可选。按[技能入口](skills/agent-teams/SKILL.md)里的 Category 选择领域检查项写入简报。例如处理 WASM Worker 取消时，可以同时核对内存所有权和并发清理顺序，无需建运行记录。
 
-CLI 0.3+ 初始化时增加 `--runtime` 即可跨工作树共享模型冷却和并发预算。按[运行时手册](skills/agent-teams/references/runtime.md)登记整波派发、故障与独占资源。用 `agent-teams runtime` 查看当前占用。
-
-实施前使用 CLI 0.2 的 `agent-teams init --contract` 冻结[交付契约](skills/agent-teams/references/delivery.md)。用 `verify` 实际运行约定的门禁，最后用 `check` 核对改动范围、有效证据和未仲裁发现。旧版断点仍可恢复。
-
-在本仓用 Rust 1.89+ 执行 `cargo install --locked --path crates/agent-teams-cli` 可单独安装 CLI。在目标仓运行 `agent-teams snapshot` 查看工作树指纹。按[断点手册](skills/agent-teams/references/checkpoints.md)在派发前保存任务，接手时用原线程和运行 ID 恢复。恢复只核对 Git 输入与指定的验收版本，不自动派发。
+- 长任务先做简短交接。确需持久化进度时用[断点](skills/agent-teams/references/checkpoints.md)，需要跨会话共享冷却和并发名额时再用[运行时控制](skills/agent-teams/references/runtime.md)。
+- 仅用户明确要求[正式契约签收](skills/agent-teams/references/delivery.md)时在实施前冻结契约。已有契约沿用原有证据与额度要求。
+- [项目知识与历史指标](skills/agent-teams/references/insights.md)按需使用。需要 CLI 时，在本仓用 Rust 1.89+ 运行 `cargo install --locked --path crates/agent-teams-cli`。
 
 ## 自定义模型预设
 

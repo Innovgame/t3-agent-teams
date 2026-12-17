@@ -1,24 +1,27 @@
 # T3 Code 任务与审查模板
 
-按当前阶段复制对应模板，替换占位文本。模板标签可随用户的对话语言调整。子 Agent 的 `task` 自包含，保持文件清单与验收标准可核对。审查任务固定在同一待审快照，让两位盲审者独立完成判断。流程见 [技能入口](../SKILL.md)。各节标题列的是 Layer 0 默认值，运行时 `target` 以 [resolve-models.ps1](../scripts/resolve-models.ps1) / [resolve-models.sh](../scripts/resolve-models.sh) 的实际解析结果为准，用户当轮明确指定的模型优先。`project` / `local` 覆写须经用户明确确认。仅可信 `user` 全局配置中原有的 `fallbacks` 属于预授权兜底。
+按需读取当前阶段。日常委派只写目标、范围、已核实前提、验收条件及 `CodeGraph:` 状态，模板可裁剪。子任务不继承父会话。回报改动或发现、验证结果和未决风险。型号标题仅为默认示例，遵循[技能入口](../SKILL.md)与当前解析结果。
 
 ## 运行时解析与容错细则
 
-按[任务分类与知识手册](insights.md)选择领域检查项。仅对非审查任务按需核实项目知识，隔离待证事项。长期评测用 metrics 在仓库外保存基线。
+默认直接使用 T3。S 本地修改和验证，M 实施后独立单审，L 保留方案前审触发条件和并行双盲。无需初始化 CLI、维护 revision 或提交结构化 report。没有委派就跳过以下预检。直接按 Category 选取检查项写进简报。例如核查 WASM Worker 取消时，验证取消传播、内存所有权和资源释放。
 
-CLI 0.3+ 新任务按[运行时手册](runtime.md)启用 `--runtime`，逐波预留名额并读取 allocation.target。未确认回执的请求保持占位。按实际终态记录故障，禁止绕过冷却、重试上限或独占约束。
+### 可选工具
 
-实施前按[交付手册](delivery.md)冻结必需任务、范围和门禁。给每路简报附结构化 report 要求。由主会话执行 verify、核实并记录仲裁，最后运行 check。只有证据与当前快照匹配且检查通过才能报告签收。
+- 任务可能跨会话丢失进度时再用[断点](checkpoints.md)。通常用交接摘要即可。
+- 多个会话需要共享冷却、并发或独占名额时再用[运行时](runtime.md)。已有运行须结清原占用。
+- 仅用户明确要求正式契约签收时按[交付手册](delivery.md)在实施前冻结契约，遵守严格门禁与轮次。已有契约继续履行，不能通过切换流程跳过阻塞项。CLI 不可用时可继续独立工作，如实说明未完成签收。
+- [知识与评测](insights.md)仅按需使用，不在普通任务中读写笔记或采集指标。
 
-多波次实施、双盲审和跨线程交接按[断点手册](./checkpoints.md)处理。先保存整波请求，再连续派发。收到唤醒后补记回执和结果。无 CLI 时继续使用结构化交接。
+### 委派预检
 
 1. 每个线程首次 `delegate_task` 前先调用一次 `orchestrator_capabilities`，再运行 [resolve-models.ps1](../scripts/resolve-models.ps1) `-RepoPath <目标仓> -Json` 或 macOS/Linux 的 [resolve-models.sh](../scripts/resolve-models.sh) `--repo <目标仓> --json`。
    读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
 2. 用户当轮明确指定的模型优先。`delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
-   按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；其余情况停下请用户授权。
+   按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；没有可信候选时只暂停受影响角色并请求授权。
    每波派发前重新解析。仅用户层允许 `temporary`。到期后恢复常规配置。先核对审批，再读实际目标。`fallbackPromoted=true` 时报告已启用的备用模型。`blocked=true` 时暂停该角色，保留已完成的结果，继续无依赖工作。禁用项不得再从旧上下文或项目候选中补回。
    用户限定本任务或本会话全 Astra 时，每波传 `-AstraOnly` / `--astra-only`，明确授权同家族审查时另传 `-AllowSameFamilyReview` / `--allow-same-family-review`。在交接中记录范围，结束即停传。参数只追加本次授权，保留用户层禁用列表。
-   **同家族例外优先于下文跨家族要求。** 仅在用户明确授权或有效 `temporary.allowSameFamilyReview=true` 且跨家族不可行时，同家族独立调研和前审按原分工继续。M/L 需要双审时仍须并行新建两个只读任务，同一冻结快照，分别审逻辑与规格，互不传递结论。主会话独立核验并披露同家族覆盖。视觉审查仍须实读新鲜截图。
+   方案前审、双盲和视觉审查无法跨家族时，仅在用户明确授权或有效 `temporary.allowSameFamilyReview=true` 下使用同家族并披露缺口。常规 M 仍为单审，L 保持同快照双盲。视觉审查必须能读图。正式契约另按交付手册核对角色。
    `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
    非瞬时 `research`、`implementation`、`review`、`design` 统一 `mode: "async"`。禁用 `mode: "wait"`，其等待窗口上限为 45 秒，超时不代表任务结束。
    - 执行 `/compact` 或上下文自动压缩后首次 `delegate_task` 前核对顶层字段 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 对象及对应的 `target.options`。禁止用 `id`、`prompt`、`implement`、`provider` 等猜测的别名。Antigravity 用 `thought_level`，Codex 用 `reasoningEffort`，禁用 `thinkingLevel`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，核实后再重试，禁猜键名。
@@ -149,7 +152,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已同步，优先用 codegraph_ex
 
 ## 5. 全局规格与架构审查 · Antigravity gemini-4-neon（默认 High / 深度 XHigh）
 
-委派使用已解析的 `global_reviewer`。常规 M/L 级用默认档位，高风险核心架构/并发/安全或复杂重构用 `modes.deep`。常规 M 级由 `logic_reviewer` 单审，跨家族主会话核验 diff。实际实施者（主会话或 `builder`）、`logic_reviewer` 和主会话三者同家族时并行补 `global_reviewer` 盲审。M/L 双盲审按生效目标（含兜底）核对跨家族覆盖，无法满足时向用户报告缺口。双盲审查使用与第 4 节相同的规格、diff、核心文件与排除清单、调用预算及 CodeGraph 预检结果。
+L 级由 `global_reviewer` 和 `logic_reviewer` 共用第 4 节的规格、原始 diff、文件清单和预检结果，分别在独立上下文盲审。全局审查常规用默认档，高风险核心架构、并发或复杂重构用 `modes.deep`。常规 M 级由 `logic_reviewer` 独立单审，主会话核验 diff。正式契约按[交付手册](delivery.md)执行。
 
 ```text
 任务
@@ -227,9 +230,9 @@ CodeGraph：[必填：`shared` 模式填「已就绪（按需用 codegraph_explo
 
 1. 按失效机制去重，保留可复核的证据和行号。两方独立指出同一 P0/P1 视为高置信发现。
 2. 单方指出具体触发路径时，核实后按影响分级。过滤无证据的推断和主观偏好。
-3. 仅实施任务进入 P0/P1 修复。一至三行的小修由主会话直接完成，其余已确认 P0/P1 按第 7 节交给全新的 `builder`，疑难修复用 `modes.hard_coding`。共用一轮自动修复预算。单独的审查始终只读，将已有门禁失败与审查发现一并回报。
-4. 实施修复后重跑适用门禁，根据风险发起至多一轮增量复审。复审输入包含相关验收项、增量 diff 和改动文件。已有争议仍无法收口时，向用户呈现未决问题、证据与影响。
-5. 方案前置对抗审查（第 2 节）独立于实施后代码审查，不占用第 3–4 条的修复与复审轮次。主会话按源码证据逐条仲裁，标为「采纳」「驳回（附源码依据）」或「交用户拍板」，并将采纳项原地写入方案与实施简报。严格上限 1 轮，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。无论是否触发方案前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施（或按用户要求仅交付只读方案结论）。
+3. 只读审查不修改文件。实施任务核实 P0/P1 后，范围内直接修复或按第 7 节交给 `builder`。同因问题合并处理。
+4. 重跑受影响的门禁，按回归风险决定是否增量复审。普通修复不登记轮次、不逐轮请求授权。同一问题连续两次失败或反复回退时停止相关操作，说明证据、影响和待决项。
+5. 方案前置对抗审查（第 2 节）独立于实施后代码审查，单独评估。主会话按源码证据逐条仲裁，标为「采纳」「驳回（附源码依据）」或「交用户拍板」，并将采纳项原地写入方案与实施简报。严格上限 1 轮，禁止对修订后方案发起二审。主会话直接核验常规局部异议，仅当 P0 前提被证伪或 `待证前提` 暴露出未测绘的大型陌生子系统时，允许补派至多 1 次定向只读 `research` 取证。无论是否触发方案前置审，涉及破坏性改动、公共 API 变更、持久化或对外 Schema 变更、引入重型依赖或实质路线分歧时，须先用 3–5 行核心结论向用户确认方向，再进入实施（或按用户要求仅交付只读方案结论）。
 
 ## 卡死诊断与剪枝重启 SOP
 
