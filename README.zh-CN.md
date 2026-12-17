@@ -206,6 +206,8 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --init
 bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 ```
 
+供应商暂时不可用时，可在用户配置顶层加入 `"temporary": {"disabledProviders":["antigravity"]}`。需要全员使用 Astra 时，在该对象内加 `"profile":"astra-only"`。仅在接受同家族审查时再加 `"allowSameFamilyReview":true`。删除该段即可恢复。到期时间与单任务用法见[临时路由说明](presets/custom-models.md)。
+
 配置支持全部七个角色，只需覆写要调整的角色。将 `your-codex-review-model` 替换为支持继承的 Codex 选项的可用模型。无需兜底时可省略 `fallbacks`。[JSON Schema](skills/agent-teams/schemas/models.schema.json) 可用于编辑器校验。
 
 ```json

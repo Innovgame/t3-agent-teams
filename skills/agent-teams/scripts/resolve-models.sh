@@ -2,13 +2,13 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: resolve-models.sh [--repo PATH] [--json] [--check]' \
+    printf '%s\n' 'Usage: resolve-models.sh [--repo PATH] [--json] [--check] [--astra-only] [--allow-same-family-review]' \
         '                         [--init [--scope user|project|local] [--force] [--dry-run]]'
 }
 
 repo=.
 scope=user
-json=0 check=0 init=0 force=0 dry_run=0
+astra=0 same=0 json=0 check=0 init=0 force=0 dry_run=0
 while (( $# )); do
     case $1 in
         --repo|--scope)
@@ -18,6 +18,8 @@ while (( $# )); do
             fi
             if [[ $1 == --repo ]]; then repo=$2; else scope=$2; fi
             shift 2 ;;
+        --astra-only) astra=1; shift ;;
+        --allow-same-family-review) same=1; shift ;;
         --json) json=1; shift ;;
         --check) check=1; shift ;;
         --init) init=1; shift ;;
@@ -72,7 +74,7 @@ DEFAULTS
 schema_url=https://raw.githubusercontent.com/Innovgame/t3-agent-teams/main/skills/agent-teams/schemas/models.schema.json
 export MSYS2_ARG_CONV_EXCL='*'
 if command -v node >/dev/null 2>&1; then
-    exec node - "$repo" "$scope" "$json$check$init$force$dry_run" "$user_config" "$default_config" "$schema_url" "$defaults" <<'NODE'
+    exec node - "$repo" "$scope" "$json$check$init$force$dry_run$astra$same" "$user_config" "$default_config" "$schema_url" "$defaults" <<'NODE'
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -80,7 +82,7 @@ const { randomBytes } = require('crypto');
 const { TextDecoder } = require('util');
 
 const [repo, scope, flags, userConfig, defaultConfig, schemaUrl, defaults] = process.argv.slice(2);
-const [json, check, init, force, dryRun] = Array.from(flags, flag => flag === '1');
+const [json, check, init, force, dryRun, astra, same] = Array.from(flags, flag => flag === '1');
 const roles = JSON.parse(defaults);
 const allowedModes = Object.fromEntries(Object.keys(roles).map(name => [name, Object.keys(roles[name].modes)]));
 const localName = '.t3-agent-teams.local.json';
@@ -160,6 +162,43 @@ function assertRole(value, location, modes, fallback = false) {
         if (!Array.isArray(value.fallbacks)) fail(location + '.fallbacks must be an array');
         value.fallbacks.forEach((item, index) => assertRole(item, location + '.fallbacks[' + index + ']', modes, true));
     }
+}
+
+function readTemporary(value) {
+    assertObject(value, 'temporary', ['profile', 'disabledProviders', 'allowSameFamilyReview', 'expiresAt']);
+    if (has(value, 'profile') && value.profile !== 'astra-only') fail('invalid temporary.profile');
+    if (has(value, 'allowSameFamilyReview') && typeof value.allowSameFamilyReview !== 'boolean') fail('invalid temporary.allowSameFamilyReview');
+    if (has(value, 'disabledProviders')) {
+        if (!Array.isArray(value.disabledProviders)) fail('invalid temporary.disabledProviders');
+        value.disabledProviders.forEach(id => assertString(id, 'temporary.disabledProviders[]'));
+    }
+    if (has(value, 'expiresAt')) {
+        const stamp = value.expiresAt;
+        assertString(stamp, 'temporary.expiresAt');
+        const date = new Date(stamp);
+        if (!Number.isFinite(+date) || stamp.startsWith('0000') || date.toISOString().replace('.000Z', 'Z') !== stamp ||
+            stamp.length !== 20) fail('invalid temporary.expiresAt');
+        if (+date <= Date.now()) return {};
+    }
+    return value;
+}
+
+function applyTemporary(name, role, base, policy) {
+    if (policy.profile === 'astra-only') {
+        const effort = options => ({ reasoningEffort: options.reasoningEffort ?? options.thought_level });
+        Object.assign(role, { providerInstanceId: 'codex', model: 'gpt-6.3-astra', options: name === 'global_reviewer' ? { reasoningEffort: 'xhigh' } : effort(base.options),
+            modes: Object.fromEntries(Object.entries(base.modes).map(([key, opts]) => [key, effort(opts)])),
+            source: 'temporary', fallbacksSource: 'temporary', fallbacks: [], trustedFallbacks: [] });
+    }
+    const enabled = target => !policy.disabledProviders.includes(target.providerInstanceId);
+    role.fallbacks = role.fallbacks.filter(enabled);
+    role.trustedFallbacks = role.trustedFallbacks.filter(enabled);
+    if (enabled(role)) return;
+    const next = role.trustedFallbacks.shift();
+    if (next) Object.assign(role, next, { source: 'user', fallbackPromoted: true });
+    else Object.assign(role, { blocked: true, model: null, providerInstanceId: null, options: {}, modes: {}, source: 'temporary' });
+    role.fallbacks = role.trustedFallbacks;
+    role.fallbacksSource = 'user';
 }
 
 function mergeRole(role, changes, source) {
@@ -332,13 +371,18 @@ function main() {
         role.trustedFallbacks = [];
         role.needsApproval = false;
     }
+    let temporary = {};
     const found = {};
     for (const [source, file] of Object.entries(files)) {
         errorFile = file;
         if (!entry(file)) continue;
         if (!fs.existsSync(file) || !fs.statSync(file).isFile()) fail('config_must_be_a_regular_file');
         const config = readJson(file);
-        assertObject(config, 'config', ['$schema', 'roles']);
+        assertObject(config, 'config', ['$schema', 'roles', 'temporary']);
+        if (has(config, 'temporary')) {
+            if (source !== 'user') fail('temporary is user-only');
+            temporary = readTemporary(config.temporary);
+        }
         if (has(config, '$schema')) assertString(config.$schema, 'config.$schema');
         if (has(config, 'roles')) {
             assertObject(config.roles, 'roles', Object.keys(roles));
@@ -350,17 +394,32 @@ function main() {
         found[source] = file;
     }
     Object.values(roles).forEach(expandModes);
+    if (astra) temporary.profile = 'astra-only';
+    if (same) temporary.allowSameFamilyReview = true;
+    const active = Object.keys(temporary).length > 0;
+    if (active) {
+        temporary.allowSameFamilyReview ??= false;
+        temporary.disabledProviders ??= [];
+        const base = JSON.parse(defaults);
+        for (const [name, role] of Object.entries(roles)) applyTemporary(name, role, base[name], temporary);
+    }
     const sources = Object.keys(found);
     const status = sources.length ? 'configured' : 'default';
     const approvalRequired = Object.values(roles).some(role => role.needsApproval);
     const approval = approvalRequired ? 'required' : 'none';
-    const summary = ' approval=' + approval + ' sources=' + (sources.join(',') || 'none');
+    let summary = ' approval=' + approval + ' sources=' + (sources.join(',') || 'none');
+    if (active) {
+        summary += ' temporary=active sameFamily=' + temporary.allowSameFamilyReview;
+        const blocked = Object.keys(roles).filter(name => roles[name].blocked);
+        if (blocked.length) summary += ' blocked=' + blocked.join(',');
+    }
     if (check) console.log('MODELS=valid' + summary);
-    else if (json) console.log(JSON.stringify({ status, approvalRequired, sources, files: found, roles }, null, 2));
+    else if (json) console.log(JSON.stringify({ status, approvalRequired, sources, files: found, roles, temporary: active ? temporary : undefined }, null, 2));
     else {
         console.log('MODELS=' + status + summary);
         for (const [name, role] of Object.entries(roles)) {
             const suffix = role.needsApproval ? ' approval=required' : '';
+            if (role.blocked) { console.log(name + ': blocked' + suffix); continue; }
             const target = (role.providerInstanceId + '/' + role.model).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
             console.log('%s: %s options=%s modes=%s fallbacks=%d source=%s%s', name, target,
                 JSON.stringify(role.options), JSON.stringify(role.modes), role.fallbacks.length, role.source, suffix);
@@ -375,7 +434,7 @@ try { main(); } catch (error) {
 }
 NODE
 elif command -v python3 >/dev/null 2>&1; then
-    PYTHONIOENCODING=utf-8 exec python3 - "$repo" "$scope" "$json$check$init$force$dry_run" "$user_config" "$default_config" "$schema_url" "$defaults" <<'PYTHON'
+    PYTHONIOENCODING=utf-8 exec python3 - "$repo" "$scope" "$json$check$init$force$dry_run$astra$same" "$user_config" "$default_config" "$schema_url" "$defaults" <<'PYTHON'
 import json
 import os
 import re
@@ -383,6 +442,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -390,7 +450,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", newline="\n")
 
 repo, scope, flags, user_config, default_config, schema_url, defaults = sys.argv[1:]
-as_json, check, init, force, dry_run = [flag == "1" for flag in flags]
+as_json, check, init, force, dry_run, astra, same = [flag == "1" for flag in flags]
 roles = json.loads(defaults)
 allowed_modes = {name: role["modes"].keys() for name, role in roles.items()}
 local_name = ".t3-agent-teams.local.json"
@@ -623,6 +683,50 @@ def initialize(target, root, in_git):
     print(f"Initialized {scope} config '{target}'.")
 
 
+def read_temporary(value):
+    assert_object(value, "temporary", ("profile", "disabledProviders", "allowSameFamilyReview", "expiresAt"))
+    if value.get("profile", "astra-only") != "astra-only":
+        raise ValueError("invalid temporary.profile")
+    if not isinstance(value.get("allowSameFamilyReview", False), bool):
+        raise ValueError("invalid temporary.allowSameFamilyReview")
+    if not isinstance(value.get("disabledProviders", []), list):
+        raise ValueError("invalid temporary.disabledProviders")
+    for provider in value.get("disabledProviders", []):
+        assert_string(provider, "temporary.disabledProviders[]")
+    if "expiresAt" in value:
+        stamp = value["expiresAt"]
+        assert_string(stamp, "temporary.expiresAt")
+        try:
+            date = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if date.isoformat().replace("+00:00", "Z") != stamp:
+                raise ValueError()
+        except ValueError:
+            raise ValueError("invalid temporary.expiresAt")
+        if date <= datetime.now(timezone.utc):
+            return {}
+    return value
+
+
+def apply_temporary(name, role, base, policy):
+    if policy.get("profile") == "astra-only":
+        def effort(opts):
+            return {"reasoningEffort": opts.get("reasoningEffort", opts.get("thought_level"))}
+        role.update(providerInstanceId="codex", model="gpt-6.3-astra",
+                    options={"reasoningEffort": "xhigh"} if name == "global_reviewer" else effort(base["options"]),
+                    modes={k: effort(v) for k, v in base["modes"].items()}, source="temporary",
+                    fallbacksSource="temporary", fallbacks=[], trustedFallbacks=[])
+    disabled = policy["disabledProviders"]
+    for key in ("fallbacks", "trustedFallbacks"):
+        role[key] = [item for item in role[key] if item["providerInstanceId"] not in disabled]
+    if role["providerInstanceId"] not in disabled:
+        return
+    if role["trustedFallbacks"]:
+        role.update(role["trustedFallbacks"].pop(0), source="user", fallbackPromoted=True)
+    else:
+        role.update(blocked=True, model=None, providerInstanceId=None, options={}, modes={}, source="temporary")
+    role.update(fallbacks=role["trustedFallbacks"], fallbacksSource="user")
+
+
 def main():
     global error_file
     root = None
@@ -663,6 +767,7 @@ def main():
         role["fallbacksSource"] = "default"
         role["trustedFallbacks"] = []
         role["needsApproval"] = False
+    temporary = {}
     found = {}
     for source, file in files.items():
         error_file = file
@@ -671,7 +776,11 @@ def main():
         if not os.path.isfile(file):
             raise ValueError("config_must_be_a_regular_file")
         config = read_json(file)
-        assert_object(config, "config", ("$schema", "roles"))
+        assert_object(config, "config", ("$schema", "roles", "temporary"))
+        if "temporary" in config:
+            if source != "user":
+                raise ValueError("temporary is user-only")
+            temporary = read_temporary(config["temporary"])
         if "$schema" in config:
             assert_string(config["$schema"], "config.$schema")
         if "roles" in config:
@@ -683,22 +792,42 @@ def main():
     for role in roles.values():
         expand_modes(role)
 
+    if astra:
+        temporary["profile"] = "astra-only"
+    if same:
+        temporary["allowSameFamilyReview"] = True
+    if temporary:
+        temporary.setdefault("disabledProviders", [])
+        temporary.setdefault("allowSameFamilyReview", False)
+        base = json.loads(defaults)
+        for name, role in roles.items():
+            apply_temporary(name, role, base[name], temporary)
     sources = list(found)
     status = "configured" if sources else "default"
     approval_required = any(role["needsApproval"] for role in roles.values())
     approval = "required" if approval_required else "none"
     summary = f" approval={approval} sources={','.join(sources) or 'none'}"
+    if temporary:
+        summary += " temporary=active sameFamily=" + str(temporary["allowSameFamilyReview"]).lower()
+        blocked = [name for name, role in roles.items() if role.get("blocked")]
+        if blocked:
+            summary += " blocked=" + ",".join(blocked)
     if check:
         print("MODELS=valid" + summary)
     elif as_json:
-        print(json.dumps(dict(status=status, approvalRequired=approval_required, sources=sources, files=found, roles=roles),
-                         indent=2, ensure_ascii=False))
+        result = dict(status=status, approvalRequired=approval_required, sources=sources, files=found, roles=roles)
+        if temporary:
+            result["temporary"] = temporary
+        print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print("MODELS=" + status + summary)
         for name, role in roles.items():
             options = json.dumps(role["options"], separators=(",", ":"), ensure_ascii=False)
             modes = json.dumps(role["modes"], separators=(",", ":"), ensure_ascii=False)
             suffix = " approval=required" if role["needsApproval"] else ""
+            if role.get("blocked"):
+                print(f"{name}: blocked{suffix}")
+                continue
             target = (role["providerInstanceId"] + "/" + role["model"]).replace("\r", "\\r").replace("\n", "\\n")
             print(f"{name}: {target} options={options} modes={modes} "
                   f"fallbacks={len(role['fallbacks'])} source={role['source']}{suffix}")

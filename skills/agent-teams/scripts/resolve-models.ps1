@@ -3,6 +3,8 @@
 [CmdletBinding()]
 param(
     [string]$RepoPath = '.',
+    [switch]$AstraOnly,
+    [switch]$AllowSameFamilyReview,
     [switch]$Json,
     [switch]$Check,
     [switch]$Init,
@@ -201,6 +203,73 @@ function Expand-Modes($Target) {
     }
 }
 
+function Read-TemporaryPolicy($Value) {
+    Assert-Object $Value 'temporary' @('profile','disabledProviders','expiresAt','allowSameFamilyReview')
+    if ($Value.Contains('profile') -and ($Value['profile'] -isnot [string] -or -not [StringComparer]::Ordinal.Equals($Value['profile'], 'astra-only'))) {
+        throw 'invalid temporary.profile'
+    }
+    if ($Value.Contains('allowSameFamilyReview') -and $Value['allowSameFamilyReview'] -isnot [bool]) {
+        throw 'invalid temporary.allowSameFamilyReview'
+    }
+    if ($Value.Contains('disabledProviders')) {
+        if ($Value['disabledProviders'] -isnot [array]) { throw 'invalid temporary.disabledProviders' }
+        foreach ($id in $Value['disabledProviders']) { Assert-String $id 'temporary.disabledProviders[]' }
+    }
+    if ($Value.Contains('expiresAt')) {
+        $stamp = $Value['expiresAt']
+        Assert-String $stamp 'temporary.expiresAt'
+        $date = [DateTimeOffset]::MinValue
+        if (-not [DateTimeOffset]::TryParseExact($stamp, "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$date)) {
+            throw 'invalid temporary.expiresAt'
+        }
+        if ($date -le [DateTimeOffset]::UtcNow) { return (New-Map) }
+    }
+    return $Value
+}
+
+function Get-AstraEffort($Options) {
+    if ($Options.Contains('reasoningEffort')) { return $Options['reasoningEffort'] }
+    return $Options['thought_level']
+}
+
+function Set-TemporaryTarget($Name, $Role, $Default, $Policy) {
+    if ([StringComparer]::Ordinal.Equals($Policy['profile'], 'astra-only')) {
+        $Role['providerInstanceId'] = 'codex'
+        $Role['model'] = 'gpt-6.3-astra'
+        $Role['options'] = @{reasoningEffort = (Get-AstraEffort $Default['options'])}
+        if ($Name -eq 'global_reviewer') { $Role['options']['reasoningEffort'] = 'xhigh' }
+        $Role['modes'] = New-Map
+        foreach ($mode in $Default.modes.Keys) {
+            $Role['modes'][$mode] = @{reasoningEffort = (Get-AstraEffort $Default['modes'][$mode])}
+        }
+        $Role['source'] = 'temporary'
+        $Role['fallbacksSource'] = 'temporary'
+        $Role['fallbacks'] = @()
+        $Role['trustedFallbacks'] = @()
+    }
+    $disabled = $Policy['disabledProviders']
+    foreach ($key in 'fallbacks','trustedFallbacks') {
+        $Role[$key] = @($Role[$key] | Where-Object { [Array]::IndexOf($disabled, $_['providerInstanceId']) -lt 0 })
+    }
+    if ([Array]::IndexOf($disabled, $Role['providerInstanceId']) -lt 0) { return }
+    if ($Role['trustedFallbacks'].Length) {
+        $target = $Role['trustedFallbacks'][0]
+        $Role['trustedFallbacks'] = @($Role['trustedFallbacks'] | Select-Object -Skip 1)
+        foreach ($key in 'providerInstanceId','model','options','modes') { $Role[$key] = $target[$key] }
+        $Role['source'] = 'user'
+        $Role['fallbackPromoted'] = $true
+    } else {
+        $Role['blocked'] = $true
+        $Role['model'] = $Role['providerInstanceId'] = $null
+        $Role['options'] = New-Map
+        $Role['modes'] = New-Map
+        $Role['source'] = 'temporary'
+    }
+    $Role['fallbacks'] = $Role['trustedFallbacks']
+    $Role['fallbacksSource'] = 'user'
+}
+
 function Resolve-AbsolutePath([string]$Path) {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
@@ -374,7 +443,7 @@ try {
         Test-TrackedLocal $repoRoot
     }
 
-    $roles = Read-ModelJson @'
+    $defaults = @'
 {
   "orchestrator": {"providerInstanceId":"antigravity","model":"gemini-4-neon","options":{"thought_level":"high"},"modes":{},"fallbacks":[]},
   "builder": {"providerInstanceId":"codex","model":"gpt-6.3-astra","options":{"reasoningEffort":"high"},"modes":{"hard_coding":{"reasoningEffort":"xhigh"}},"fallbacks":[]},
@@ -385,6 +454,9 @@ try {
   "visual_reviewer": {"providerInstanceId":"codex","model":"gpt-6.3-astra","options":{"reasoningEffort":"high"},"modes":{"deep":{"reasoningEffort":"xhigh"}},"fallbacks":[]}
 }
 '@
+    $roles = Read-ModelJson $defaults
+    $base = Read-ModelJson $defaults
+    $temporary = New-Map
     $roleNames = @($roles.get_Keys())
     $allowedModes = @{}
     foreach ($name in $roleNames) {
@@ -400,7 +472,11 @@ try {
         if ($null -eq (Get-PathAttributes $errorFile)) { continue }
         if (-not [IO.File]::Exists($errorFile)) { throw 'config_must_be_a_regular_file' }
         $config = Read-ModelJson (Read-Utf8 $errorFile)
-        Assert-Object $config 'config' @('$schema', 'roles')
+        Assert-Object $config 'config' @('$schema', 'roles', 'temporary')
+        if ($config.Contains('temporary')) {
+            if ($layer -ne 'user') { throw 'temporary is user-only' }
+            $temporary = Read-TemporaryPolicy $config['temporary']
+        }
         if ($config.Contains('$schema')) { Assert-String $config['$schema'] 'config.$schema' }
         if ($config.Contains('roles')) {
             $changes = $config['roles']
@@ -413,10 +489,19 @@ try {
         $found[$layer] = $errorFile
     }
 
+    if ($AstraOnly) { $temporary['profile'] = 'astra-only' }
+    if ($AllowSameFamilyReview) { $temporary['allowSameFamilyReview'] = $true }
+    if ($temporary.Count) {
+        if (!$temporary.Contains('allowSameFamilyReview')) { $temporary['allowSameFamilyReview'] = $false }
+        if (!$temporary.Contains('disabledProviders')) { $temporary['disabledProviders'] = @() }
+    }
+    $blocked = @()
     $approvalRequired = $false
     foreach ($name in $roleNames) {
         $role = $roles[$name]
         Expand-Modes $role
+        if ($temporary.Count) { Set-TemporaryTarget $name $role $base[$name] $temporary }
+        if ($role['blocked']) { $blocked += $name }
         if ($role['needsApproval']) { $approvalRequired = $true }
     }
     $status = if ($found.Count) { 'configured' } else { 'default' }
@@ -424,15 +509,29 @@ try {
     $sources = @($found.Keys)
     $sourceSummary = if ($sources.Length) { $sources -join ',' } else { 'none' }
 
+    if ($temporary.Count) {
+        $sourceSummary += " temporary=active sameFamily=$($temporary['allowSameFamilyReview'].ToString().ToLowerInvariant())"
+        if ($blocked.Count) { $sourceSummary += " blocked=$($blocked -join ',')" }
+    }
     if ($Check) { "MODELS=valid approval=$approval sources=$sourceSummary" }
     elseif ($Json) {
-        ConvertTo-Json -Depth 16 -InputObject ([ordered]@{
+        $result = [ordered]@{
             status = $status
             approvalRequired = $approvalRequired
             sources = $sources
             files = $found
             roles = $roles
-        })
+        }
+        if ($temporary.Count) { $result['temporary'] = $temporary }
+        # Preserve provider IDs when a Windows caller reads JSON from a pipe.
+        $encoding = [Console]::OutputEncoding
+        try {
+            if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = $utf8 }
+            ConvertTo-Json -Depth 16 -InputObject $result
+        }
+        finally {
+            if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = $encoding }
+        }
     }
     else {
         "MODELS=$status approval=$approval sources=$sourceSummary"
@@ -441,6 +540,7 @@ try {
             $optionsSummary = ConvertTo-Json -Compress -Depth 16 -InputObject $role['options']
             $modesSummary = ConvertTo-Json -Compress -Depth 16 -InputObject $role['modes']
             $suffix = if ($role['needsApproval']) { ' approval=required' } else { '' }
+            if ($role['blocked']) { "${name}: blocked$suffix"; continue }
             $targetSummary = ($role['providerInstanceId'] + '/' + $role['model']).Replace([string][char]13, '\r').Replace([string][char]10, '\n')
             "${name}: $targetSummary options=$optionsSummary modes=$modesSummary fallbacks=$($role['fallbacks'].Length) source=$($role['source'])$suffix"
         }

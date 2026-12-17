@@ -23,21 +23,18 @@ description: >-
 
 | 角色 | `target.providerInstanceId` | `target.model` | `target.options` | 职责 |
 | --- | --- | --- | --- | --- |
-| `orchestrator` · 主编排、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` | 汇总对话、探索结论和参考图，提炼验收标准和任务简报，集成改动并核实审查发现。 |
+| `orchestrator` · 主编排、UI 定调与仲裁 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}` | 提炼验收标准与简报，集成改动并核实发现。 |
 | `builder` · 原子实施者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"high"}`（默认），`hard_coding` 为 `xhigh` | 按已厘清的简报写代码、定向修复并运行确定性门禁。 |
 | `researcher` · 只读调研与方案思考者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}`（默认），`deep` 为 `xhigh` | 全新上下文、只读。用 CodeGraph 厘清问题和接口边界，为符号、接口及依赖提供代码证据。 |
 | `logic_reviewer` · 深度逻辑与方案审查者 | `codex` | `gpt-6.3-astra` | `{"reasoningEffort":"xhigh"}`（默认），`plan_critique` 为 `high`，`plan_critique_high_risk` 为 `xhigh`，`code_review_max` 为 `max` | 全新上下文、只读。核查方案前提、调用方及代码中的逻辑、边界、竞态、安全、性能与测试缺口。 |
 | `global_reviewer` · 全局审查者 | `antigravity` | `gemini-4-neon` | `{"thought_level":"high"}`（默认），`deep` 为 `xhigh` | 全新上下文、只读。核查规格偏移、跨模块契约、架构一致性及 UI 和文档同步。 |
 
-Layer 0 另含两个视觉角色：
-
-- `designer`：`antigravity` / `gemini-4-neon`，`thought_level` 为 `high`，`deep` 为 `xhigh`。
-- `visual_reviewer`：`codex` / `gpt-6.3-astra`，`reasoningEffort` 为 `high`，`deep` 为 `xhigh`。
-- 复杂并发、分布式竞态、复杂底层算法等疑难编码用 `builder` 的 `modes.hard_coding`。
+- 默认 `designer` 同 `researcher`，`visual_reviewer` 同 `builder` 基础档，均支持 `deep`（`xhigh`）。
+- 疑难编码用 `builder` 的 `modes.hard_coding`。
 
 ## T3 Code 委派协议
 
-- 每线程按[运行时解析与容错细则](./references/task-templates.md#运行时解析与容错细则)预检。用户当轮指定优先，配置非法即停；需批准的覆写先确认，仅按 `trustedFallbacks` 兜底。
+- 每波重跑 `resolve-models`，暂停 `blocked` 角色。无法跨家族时，仅用户授权或 `temporary.allowSameFamilyReview=true` 可同家族独立审查，披露缺口，保留双盲与读图门禁。按[运行时解析与容错细则](./references/task-templates.md#运行时解析与容错细则)预检。用户当轮指定优先，配置非法即停；需批准的覆写先确认，仅按 `trustedFallbacks` 兜底。
 - 压缩后首次 `delegate_task` 前核对 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 及各 provider 的 `target.options`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，禁猜键名。
 - 按表选 `role`。子 Agent 不继承对话，按[模板](./references/task-templates.md)写自包含 `task`，附证据或精确引用，必填 `CodeGraph:`。
 - `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。非瞬时任务用 `mode: "async"`，禁用 `mode: "wait"`（仅等 45 秒）。
@@ -102,7 +99,7 @@ Layer 0 另含两个视觉角色：
 | **M** | 单包/单模块常规功能、多文件局部改动或中等缺陷修复 | `logic_reviewer` 默认档只读单审，跨家族主会话核验 diff。实际实施者（主会话或 `builder`）、`logic_reviewer` 与主会话三者同家族时，并行补 `global_reviewer` 盲审。 |
 | **L** | 上述任一强制场景 | `logic_reviewer` 与 `global_reviewer` 并行双盲审。前者高风险核心并发/安全用 `modes.code_review_max`，后者高风险核心架构/并发/安全或复杂重构用 `modes.deep`，其余默认。 |
 
-- M/L 按实际主会话、实际生效目标和兜底核对。双盲审查者须跨家族，覆盖主会话以外的家族；做不到则向用户报告缺口。先发完两份独立任务，按唤醒收集。
+- M/L 按实际主会话、实际生效目标和兜底核对。双盲审查者默认跨家族，覆盖主会话以外的家族；做不到则向用户报告缺口。先发完两份独立任务，按唤醒收集。
 - 主会话按[仲裁细则](./references/task-templates.md#主会话仲裁细则--默认-gemini-4-neon-high)去重分级，优先核实双方独立指出的同一 P0/P1，独立核验单方证据，过滤主观偏好。
 - 仅用户明确要求串行终审时，在 `logic_reviewer` 后新建 `global_reviewer` 复审（高风险同上）。先读原始规格与 diff 并独立记录，再读首审意见，分别输出逐条核验和独立遗漏。
 
@@ -113,5 +110,5 @@ Layer 0 另含两个视觉角色：
 - **阶段 A**：新视觉方向、重型 UI 技能或重大改版派 `designer`（`design` / `shared`），仅其按需加载 `design-taste-frontend` / `ui-ux-pro-max`。常规改版只读输出风格锚点、每屏主体、量化排版与反 AI 模板禁令。
 - **Golden Page First**：从零建站、Golden Page 或核心视觉页优先在限定路径做可渲染原型和 Token CSS，桌面 `1440px`、手机 `390px` 截图定稿后交工程化。多页先串行落地并验收样板页与 Token，扩展页沿用冻结成果，不重跑 `designer`。
 - **阶段 B**：从零建站、Golden Page、重大改版及重要 3D/光追成片打光与材质验收，实施且门禁通过后默认派独立只读 `visual_reviewer`（`design` / `shared`）；常规改版按需。两阶段多页系统或深度改版用 `modes.deep`。
-- 实读对应版本新鲜实拍：UI 至少双端，3D 覆盖全机位。不能读图、来源缺失或陈旧（`STALE`）立即拒收并报告未完成，禁止源码推断。核对实际定调与审图跨家族，优先三家族错开；不合格按序核对可信兜底，用尽报告缺口请用户授权。审图与实施同家族时主会话对照定稿图复核。
+- 实读对应版本新鲜实拍：UI 至少双端，3D 覆盖全机位。不能读图、来源缺失或陈旧（`STALE`）立即拒收并报告未完成，禁止源码推断。核对实际定调与审图跨家族，优先三家族错开；不合格按序核对可信兜底，用尽按同家族例外处理，未获授权时报告缺口请用户授权。审图与实施同家族时主会话对照定稿图复核。
 - 按[交付清单](./references/ui-playbook.md#3-ui-交付验收清单)检查原型还原、首屏锚点、双端布局、长文案、真实交互态和 `prefers-reduced-motion`。明显模板感、层级失衡、光影材质走形或偏离定稿可判 P1，独立 1 轮视觉精修与复截复核，不占代码修复额度。

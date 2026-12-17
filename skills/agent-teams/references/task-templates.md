@@ -8,6 +8,9 @@
    读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
 2. 用户当轮明确指定的模型优先。`delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
    按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；其余情况停下请用户授权。
+   每波派发前重新解析。仅用户层允许 `temporary`。到期后恢复常规配置。先核对审批，再读实际目标。`fallbackPromoted=true` 时报告已启用的备用模型。`blocked=true` 时暂停该角色，保留已完成的结果，继续无依赖工作。禁用项不得再从旧上下文或项目候选中补回。
+   用户限定本任务或本会话全 Astra 时，每波传 `-AstraOnly` / `--astra-only`，明确授权同家族审查时另传 `-AllowSameFamilyReview` / `--allow-same-family-review`。在交接中记录范围，结束即停传。参数只追加本次授权，保留用户层禁用列表。
+   **同家族例外优先于下文跨家族要求。** 仅在用户明确授权或有效 `temporary.allowSameFamilyReview=true` 且跨家族不可行时，同家族独立调研和前审按原分工继续。M/L 需要双审时仍须并行新建两个只读任务，同一冻结快照，分别审逻辑与规格，互不传递结论。主会话独立核验并披露同家族覆盖。视觉审查仍须实读新鲜截图。
    `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
    非瞬时 `research`、`implementation`、`review`、`design` 统一 `mode: "async"`。禁用 `mode: "wait"`，其等待窗口上限为 45 秒，超时不代表任务结束。
    - 执行 `/compact` 或上下文自动压缩后首次 `delegate_task` 前核对顶层字段 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 对象及对应的 `target.options`。禁止用 `id`、`prompt`、`implement`、`provider` 等猜测的别名。Antigravity 用 `thought_level`，Codex 用 `reasoningEffort`，禁用 `thinkingLevel`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，核实后再重试，禁猜键名。

@@ -1,6 +1,8 @@
 # UI / 建站多智能体编排参考手册（按需加载）
 
 > 处理建站、页面设计、界面改版或需要 UI 委派模板与参考资源时，按需读取本手册。
+> 已授权的[同家族例外](./task-templates.md#运行时解析与容错细则)适用于下文全部跨家族要求。仍须独立审图、核验真实截图并由主会话对照定稿复核，不能读图时不得放行。
+>
 > 运行时 `target` 以解析结果为准。阶段 A 用 `designer`（默认 `antigravity` / `gemini-4-neon`，`thought_level` 为 `high`，`modes.deep` 为 `xhigh`），按任务体量分为**模板 A-Proto（视觉原型优先，推荐用于从零建站 / Golden Page / 核心视觉页）**与**模板 A1（只读设计规范，用于常规新视觉方向或局部大改）**；阶段 B 用 `visual_reviewer` 做跨家族视觉审美审查（Layer 0 默认 `codex` / `gpt-6.3-astra`，`reasoningEffort` 为 `high`，`modes.deep` 为 `xhigh`；**推荐在 `~/.t3/agent-teams.json` 配成第三家族如 Claude，实现定调、写码、审图三家族错开**）。按实际定调方（`designer` 或内联定调主会话）与实际审查目标（含兜底）核对模型家族，无法跨家族时向用户报告覆盖缺口；若审图目标与 `builder` 同家族，主会话收口前须对照定稿图复核质感还原度。两阶段在多页设计系统或深度改版时选 `modes.deep`。实施用 `builder`，疑难编码用 `modes.hard_coding`。首次委派及覆写审批见 [PowerShell 解析器](../scripts/resolve-models.ps1)、[Bash 解析器](../scripts/resolve-models.sh) 与 [技能入口](../SKILL.md)。
 
 ---

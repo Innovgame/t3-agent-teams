@@ -20,6 +20,10 @@ Edit `~/.t3/agent-teams.json` to change models and modes. The resolver reads edi
 
 Resolution applies four layers from lowest to highest priority: built-in defaults, global user config, repository `.t3-agent-teams.json`, then repository `.t3-agent-teams.local.json`. Changing only a role's `model` inherits its options and modes. Providing `providerInstanceId` requires `model` in the same entry. A changed provider ID clears inherited `options` and `modes` before applying fields in the new entry. Each resolved mode includes that role's base options. An undefined mode uses the base options. The parser checks option keys for duplicates within each `options` or `modes` object using ASCII case folding and rejects keys that collide.
 
+**Temporary routing.** Only the user config accepts `temporary`. Each wave resolves again. Use `disabledProviders` alone to promote the first enabled user fallback per affected role. The resolver marks promoted targets with `fallbackPromoted=true`. A blocked role has a null target and cannot be dispatched. Add `profile: "astra-only"` to pin all seven roles and clear alternatives. Disabling Codex blocks this profile. Existing repository approvals still apply. The lead model remains under host control.
+
+For one task or session, repeat `-AstraOnly` / `--astra-only` on each invocation. Add `-AllowSameFamilyReview` / `--allow-same-family-review` only with consent. These flags retain provider exclusions. Explicit permission allows same-family independent reviews when cross-family coverage is unavailable. Disclose coverage and retain blind review counts and visual checks. Remove the block to restore defaults or set an optional UTC `expiresAt` in `YYYY-MM-DDTHH:mm:ssZ` format.
+
 The global user config is trusted by default. It can pre-authorize an ordered `roles.<role>.fallbacks` array of targets, each with `providerInstanceId`, `model`, and optional `options` and `modes`. When a target is unavailable, the lead consumes `trustedFallbacks` directly from the resolver JSON. It contains only the validated user-layer entries. Each mode already includes that fallback's base options. The effective `fallbacks` list can be replaced by a repo layer, whose origin is reported in `fallbacksSource`. Report any fallback used and ask the user to authorize a substitute if the trusted list cannot supply a usable target. Repo overrides marked `approval=required` need explicit consent. A Git-tracked `.t3-agent-teams.local.json` is rejected.
 
 Initialize the user file with `scripts/install.ps1 -InitConfig` or `bash scripts/install.sh --init-config`. The installers honor dry runs and preserve existing config even with `-Force` / `--force`. To initialize without installing, validate the layers, or inspect the resolved targets, run these from the repository root.
@@ -76,6 +80,18 @@ Use `researcher` for routine solo exploration, broad searches, long logs and web
 | `visual_reviewer` | `deep` |
 
 四层配置从低到高依次为内置默认值、用户全局配置、仓库 `.t3-agent-teams.json`、仓库 `.t3-agent-teams.local.json`。只替换角色的 `model` 会继承原有选项和档位。填写 `providerInstanceId` 时须在同一条目提供 `model`。若提供方 ID 发生变化，先清空继承的 `options` 与 `modes`，再应用新条目。展开后的档位包含该角色的基础选项。未定义的档位使用基础选项。解析器对同一 `options` 或 `modes` 对象内的选项键按 ASCII 不区分大小写检查重复，并拒绝大小写折叠后冲突的键。
+
+**临时路由**仅接受用户层配置，每波委派前重新解析。只设 `disabledProviders` 时，主目标受阻的角色依序提升首个可用的用户兜底，并标记 `fallbackPromoted=true`。用尽时该角色为 `blocked=true`，目标为空。加上 `profile: "astra-only"` 将七个角色固定为 Astra，清空备用列表。禁用 Codex 时该模式全部受阻。项目审批照常执行。顶层会话仍由宿主控制。
+
+```json
+{
+  "temporary": {
+    "disabledProviders": ["antigravity"]
+  }
+}
+```
+
+仅接受同家族审查时才在 `temporary` 中另加 `"allowSameFamilyReview": true`。删除 `temporary` 恢复原配置，或设置 UTC 秒级 `expiresAt`，格式为 `YYYY-MM-DDTHH:mm:ssZ`。单任务或会话内每波传 `-AstraOnly` / `--astra-only`，仅在获准时追加 `-AllowSameFamilyReview` / `--allow-same-family-review`。参数保留用户禁用列表。已授权时若无法跨家族，允许同家族独立审查，保留双盲人数、审图要求并报告覆盖情况。
 
 用户全局配置默认可信，可以通过有序的 `roles.<角色>.fallbacks` 数组预授权兜底。每个目标须包含 `providerInstanceId` 和 `model`，可选填 `options` 与 `modes`。目标不可用时，主会话直接使用解析 JSON 的 `trustedFallbacks`，其中仅包含已校验的用户层条目，每个档位均已合并该兜底目标的基础选项。仓库层可替换生效的 `fallbacks`，其来源记录在 `fallbacksSource`。告知用户实际使用的兜底目标，可信列表用尽后请用户授权其他目标。仓库级覆写标记 `approval=required`，须经用户明确确认。Git 已跟踪的 `.t3-agent-teams.local.json` 会被拒绝。
 

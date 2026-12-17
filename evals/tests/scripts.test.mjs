@@ -63,6 +63,107 @@ function sandbox(t) {
   return { dir, profile, codex, claude, source, bin, env, run, script, install };
 }
 
+function modelFixture(t) {
+  const { dir, env, script } = sandbox(t);
+  const config = join(dir, 'global.json');
+  env.T3_AGENT_TEAMS_CONFIG = config;
+  const json = windows ? '-Json' : '--json';
+  const resolve = (args = [], code = 0) => script('skills/agent-teams/scripts/resolve-models', [json, ...args], code);
+  return {
+    set: (value, layer) => writeFileSync(layer ? join(dir, layer) : config, JSON.stringify(value)),
+    read: args => JSON.parse(resolve(args)),
+    invalid: () => assert.match(resolve([], 1), /MODELS=invalid/),
+  };
+}
+
+test('temporary Astra pins all targets, preserves approvals and separates review consent', t => {
+  const { set, read } = modelFixture(t);
+  const temporary = { profile: 'astra-only', disabledProviders: ['antigravity'] };
+  set({ temporary });
+  set({ roles: { builder: { model: 'other', options: { custom: true } } } }, '.t3-agent-teams.json');
+  const result = read();
+  assert.equal(result.approvalRequired, true);
+  assert.equal(result.roles.builder.needsApproval, true);
+  assert.equal(result.temporary.allowSameFamilyReview, false);
+  assert.equal(Object.keys(result.roles).length, 7);
+  for (const role of Object.values(result.roles)) {
+    assert.equal(role.model, 'gpt-6.3-astra');
+    assert.equal(role.providerInstanceId, 'codex');
+    assert.deepEqual(Object.keys(role.options), ['reasoningEffort']);
+    assert.deepEqual(role.trustedFallbacks, []);
+    assert.deepEqual(role.fallbacks, []);
+  }
+  assert.equal(result.roles.logic_reviewer.modes.code_review_max.reasoningEffort, 'max');
+  assert.equal(result.roles.global_reviewer.options.reasoningEffort, 'xhigh');
+  assert.equal(result.roles.global_reviewer.modes.deep.reasoningEffort, 'xhigh');
+  assert.equal(result.roles.builder.modes.hard_coding.reasoningEffort, 'xhigh');
+  set({ temporary: { ...temporary, disabledProviders: ['codex'] } });
+  for (const role of Object.values(read().roles)) {
+    assert.equal(role.blocked, true);
+    assert.equal(role.model, null);
+  }
+});
+
+test('temporary provider block uses only remaining user targets in order', t => {
+  const { set, read } = modelFixture(t);
+  const target = { providerInstanceId: 'codex', model: 'a', options: { test: true }, modes: { deep: { extra: true } } };
+  const denied = { providerInstanceId: 'antigravity', model: 'b' };
+  set({ temporary: { disabledProviders: ['antigravity'], allowSameFamilyReview: true },
+    roles: { researcher: { fallbacks: [denied, target, { ...target, model: 'c' }] },
+      builder: { fallbacks: [denied] } } });
+  set({ roles: { researcher: { fallbacks: [{ ...target, model: 'untrusted' }] } } }, '.t3-agent-teams.json');
+  const { roles, temporary } = read();
+  assert.equal(temporary.allowSameFamilyReview, true);
+  assert.equal(roles.researcher.model, 'a');
+  assert.equal(roles.researcher.fallbackPromoted, true);
+  assert.equal(roles.builder.fallbackPromoted, undefined);
+  assert.deepEqual(roles.researcher.modes.deep, { test: true, extra: true });
+  assert.deepEqual(roles.researcher.trustedFallbacks.map(item => item.model), ['c']);
+  assert.equal(roles.researcher.needsApproval, true);
+  assert.equal(roles.designer.blocked, true);
+  assert.deepEqual(roles.builder.trustedFallbacks, []);
+  assert.deepEqual(roles.builder.fallbacks, []);
+});
+
+test('temporary IDs match exactly and CLI consent stays independent of routing', t => {
+  const { set, read, invalid } = modelFixture(t);
+  set({ temporary: { profile: 'astra\u0000-only' } });
+  invalid();
+  set({ temporary: { disabledProviders: ['codex', 'caf\u00e9'] },
+    roles: { designer: { providerInstanceId: 'cafe\u0301', model: 'test' } } });
+  const consent = read([windows ? '-AllowSameFamilyReview' : '--allow-same-family-review']);
+  assert.equal(consent.temporary.allowSameFamilyReview, true);
+  assert.equal(consent.roles.designer.providerInstanceId, 'cafe\u0301');
+  assert.equal(consent.roles.builder.blocked, true);
+  const pinned = read([windows ? '-AstraOnly' : '--astra-only']);
+  assert.equal(pinned.temporary.allowSameFamilyReview, false);
+  assert.equal(pinned.roles.designer.blocked, true);
+});
+
+test('temporary expiry restores original routing and invocation flags do not persist', t => {
+  const { set, read, invalid } = modelFixture(t);
+  const temporary = { profile: 'astra-only', allowSameFamilyReview: true };
+  set({ temporary: { ...temporary, expiresAt: '2000-01-01T00:00:00Z' } });
+  assert.equal(read().temporary, undefined);
+  const once = read(windows ? ['-AstraOnly', '-AllowSameFamilyReview'] : ['--astra-only', '--allow-same-family-review']);
+  assert.equal(once.temporary.allowSameFamilyReview, true);
+  assert.equal(once.roles.designer.providerInstanceId, 'codex');
+  assert.equal(read().roles.designer.providerInstanceId, 'antigravity');
+  set({ temporary: { ...temporary, expiresAt: '2096-02-29T23:59:59Z' } });
+  assert.equal(read().roles.designer.providerInstanceId, 'codex');
+  for (const bad of [{ expiresAt: '2001-02-29T00:00:00Z' }, { disabledProviders: 'x' },
+    { allowSameFamilyReview: 'true' }, { profile: 'unknown' }, { other: true }]) {
+    set({ temporary: bad });
+    invalid();
+  }
+  set({});
+  for (const file of ['.t3-agent-teams.json', '.t3-agent-teams.local.json']) {
+    set({ temporary }, file);
+    invalid();
+    set({}, file);
+  }
+});
+
 test('install uses custom skill roots and leaves global rules alone by default', t => {
   const { codex, claude, install } = sandbox(t);
   mkdirSync(claude);

@@ -206,6 +206,8 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --init
 bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 ```
 
+For a temporary outage, add `"temporary": {"disabledProviders":["antigravity"]}` to the user config. Optionally add `"profile":"astra-only"` inside that block to pin every role to Astra. Set `"allowSameFamilyReview":true` separately only if you accept same-family reviews. Remove the block to restore routing. See [temporary routing](presets/custom-models.md) for expiry and per-task flags.
+
 The file supports all seven roles. Override only the roles you need. Replace `your-codex-review-model` with a supported model that accepts the inherited Codex options. Omit `fallbacks` if you do not want a fallback. The [JSON Schema](skills/agent-teams/schemas/models.schema.json) supports editor validation.
 
 ```json
