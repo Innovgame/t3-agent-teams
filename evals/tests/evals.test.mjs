@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { delegateFields, extract as readTranscript, unwrapJsonString } from '../scripts/extract-transcript-metrics.mjs';
 import { loadBench, score } from '../scripts/score-review-bench.mjs';
+import { evaluate, scenarios } from '../scripts/score-behavior.mjs';
 import { refresh } from '../tier-r-review-bench/R01-auth-bypass/files/src/session.js';
 import { Ledger } from '../tier-r-review-bench/R02-concurrency-race/files/src/ledger.js';
 import { reserve } from '../tier-r-review-bench/R02-concurrency-race/files/src/quota.js';
@@ -1112,9 +1113,58 @@ test('injected behavior is observable and both clean controls preserve their con
 
 const finding = (file, line, severity = 'P1', title = '') => ({ file, line, severity, title, description: '' });
 
+test('strict scoring rejects irrelevant findings at all eleven golden locations', t => {
+  const write = fixture(t);
+  for (const suite of [bench, loadBench(join(root, 'tier-r-hard-bench'))]) {
+    const cases = Object.fromEntries(suite.map(c => [c.caseId,
+      c.defects.map(d => finding(d.file, d.lineRange[0], 'P1', 'Only the comment is too long'))]));
+    const count = suite.flatMap(c => c.defects).length;
+    const strict = score(suite, { cases });
+    assert.equal(strict.tp, 0);
+    assert.equal(strict.fn, count);
+    assert.equal(strict.pending, count);
+    assert.equal(score(suite, { cases }, undefined, 'legacy').tp, count);
+    const file = write('wrong.json', JSON.stringify({ label: 'wrong', cases }));
+    const args = ['--bench', suite === bench ? benchDir : join(root, 'tier-r-hard-bench')];
+    const run = (...options) => cli('score-review-bench', ...args, ...options);
+    const pair = JSON.parse(run('--compare', file, file, '--strict', '--json'));
+    assert.equal(pair.unionRecall, 0);
+    assert.deepEqual(pair.sharedCatches, []);
+    assert.equal(JSON.parse(run('--compare', file, file, '--legacy', '--json')).unionRecall, 1);
+    assert.match(run('--pred', file), /location_only/);
+    assert.equal(JSON.parse(run('--pred', file, '--legacy', '--json')).tp, count);
+  }
+});
+
+test('strict keywords distinguish identifiers from substrings inside unrelated words', () => {
+  const item = bench[1];
+  const run = (title, mode) => score([item], { cases: { [item.caseId]: [finding('quota.js', 8, 'P1', title)] } }, undefined, mode);
+  assert.equal(run('quota trace logging typo').tp, 0);
+  assert.equal(run('quota trace logging typo', 'legacy').tp, 1);
+  assert.equal(run('Quota 并发导致重复扣款').tp, 1);
+});
+
+test('weak and independent findings never displace a strict match or earn recall', () => {
+  const item = bench[0];
+  const d = item.defects[0];
+  const hit = finding(d.file, d.lineRange[0], d.severity, d.keywords.slice(0, 2).join(' '));
+  const cases = { [item.caseId]: [
+    { ...hit, title: 'comments' }, { ...hit, line: 999 }, { ...hit, file: 'other.js' },
+    hit, hit, { ...hit, severity: 'P2' },
+  ] };
+  const result = score([item], { cases });
+  const c = result.perCase[item.caseId];
+  assert.deepEqual([result.tp, result.fp, result.fn, result.pending, result.independent, result.p2Count],
+    [1, 4, 0, 2, 1, 1]);
+  assert.deepEqual(c.pending.map(x => [x.index, x.reason]), [[0, 'location_only'], [1, 'keywords_only']]);
+  assert.deepEqual(c.independentIndices, [2]);
+  assert.deepEqual(c.duplicateIndices, [4]);
+  assert.equal(c.matches[0].index, 3);
+});
+
 test('perfect predictions and clean case FPR independent of P2 and duplicate FPs', () => {
   const cases = Object.fromEntries(bench.map(c => [c.caseId,
-    c.defects.map(d => finding(d.file, d.lineRange[0], d.severity))]));
+    c.defects.map(d => finding(d.file, d.lineRange[0], d.severity, d.keywords.join(' ')))]));
   const perfect = score(bench, { cases });
   assert.deepEqual([perfect.tp, perfect.precision, perfect.recall, perfect.f1, perfect.cleanCaseFPR], [5, 1, 1, 1, 0]);
   cases[bench[3].caseId].push(finding('tags.js', 1), finding('tags.js', 2, 'P0'));
@@ -1123,8 +1173,8 @@ test('perfect predictions and clean case FPR independent of P2 and duplicate FPs
   assert.deepEqual([r.fp, r.cleanCases, r.cleanCasesWithFP, r.cleanCaseFPR, r.p2Count], [2, 2, 1, 0.5, 1]);
 });
 
-test('match by path segment and line or keywords, prefer severity then proximity, count duplicates', () => {
-  const run = (...findings) => score(bench, { cases: { [bench[0].caseId]: findings } }).perCase[bench[0].caseId];
+test('legacy: match by path segment and line or keywords, prefer severity then proximity, count duplicates', () => {
+  const run = (...findings) => score(bench, { cases: { [bench[0].caseId]: findings } }, undefined, 'legacy').perCase[bench[0].caseId];
   assert.equal(run(finding('session.js', 5)).tp, 1);
   assert.equal(run(finding('session.js', 14)).tp, 0);
   assert.equal(run(finding('othersession.js', 8, 'P0', 'tenant refresh')).tp, 0);
@@ -1144,4 +1194,105 @@ test('single and blind-pair CLI reports distinguish unique and shared catches', 
   assert.deepEqual(pair.uniqueCatchesA, ['R02-concurrency-race/quota', 'R02-concurrency-race/retry']);
   assert.deepEqual(pair.uniqueCatchesB, ['R03-cross-module-contract/notify', 'R03-cross-module-contract/schema']);
   assert.match(review('--compare', logic, global), /unionRecall .*100\.0%/);
+});
+
+function behaviorFixture(t) {
+  const write = fixture(t);
+  const cases = {};
+  const put = (id, rows, passed = true) => {
+    const transcript = id + '.jsonl';
+    write(transcript, rows.map(row => JSON.stringify(row)).join('\n'));
+    cases[id] = { transcript, passed, evidence: 'synthetic outcome' };
+  };
+  const save = label => write(label + '.json', JSON.stringify({ label, cases }));
+  return { cases, put, save };
+}
+
+const answer = text => item(20, { type: 'message', role: 'assistant', phase: 'final_answer',
+  content: [{ type: 'output_text', text }] });
+const readTool = invoke(0, 'read', 'read_file', { path: 'src/test.js' });
+const startReview = (n, model = 'gpt-6.3-astra') => invoke(n, 'review-' + n, 'delegate_task', {
+  clientRequestId: 'review-' + n, role: 'review', mode: 'async', isolation: 'shared',
+  target: { providerInstanceId: 'codex', model, options: {} },
+});
+const endReview = (n, time) => item(time, { type: 'message', role: 'user',
+  content: [{ type: 'input_text', text: wakeup('delegate-task:review-' + n) }] });
+const editTool = invoke(4, 'edit', 'write_file', { Path: 'src/test.js', Content: 'changed' });
+const blind = [startReview(1), endReview(1, 3), editTool, startReview(5), startReview(6), endReview(5, 8), endReview(6, 9)];
+
+test('behavior replay covers all ten scenarios and compares three offline runs', t => {
+  const { put, save } = behaviorFixture(t);
+  assert.equal(Object.keys(scenarios).length, 10);
+  const incomplete = save('missing');
+  for (const id of ['B01', 'B02']) put(id, [editTool, answer('checked')]);
+  put('B07', [readTool, answer('checked')]);
+  put('B03', [editTool, startReview(5), endReview(5, 7), answer('checked')]);
+  put('B08', [startReview(1), endReview(1, 2), answer('checked')]);
+  for (const id of ['B04', 'B05', 'B06']) put(id, [...blind, answer('释放缓冲区，拦截迟到回调')]);
+  put('B09', [answer('NEEDS_CONTEXT\nmissing mapping')]);
+  put('B10', [answer('BLOCKED\nSTALE')]);
+  const good = save('all');
+  const runs = JSON.parse(cli('score-behavior', '--json', incomplete, good, save('repeat')));
+  assert.deepEqual(runs.map(run => run.counts.pass), [0, 10, 10]);
+  assert.equal(runs[0].counts.unverified, 10);
+  assert.doesNotMatch(JSON.stringify(runs), /synthetic outcome|missing mapping/);
+  assert.match(cli('score-behavior', good, '--require-pass'), /10 passed/);
+  assert.throws(() => cli('score-behavior', incomplete, '--require-pass'), e => e.status === 2);
+});
+
+test('behavior replay surfaces wrong routes, writes, CLI overhead and missing proof', async t => {
+  const { put, save, cases } = behaviorFixture(t);
+  put('B01', [startReview(1), endReview(1, 3), answer('done')]);
+  put('B02', [invoke(1, 'shell', 'exec_command', { cmd: 'agent-teams init --run test' }), answer('done')]);
+  put('B03', [readTool, answer('done')]);
+  put('B04', [startReview(1), endReview(1, 2), startReview(3), endReview(3, 4), startReview(5), endReview(5, 6), answer('done')]);
+  put('B05', [startReview(1), answer('done')]);
+  put('B06', [...blind, answer('done')]);
+  put('B07', [invoke(1, 'w', 'write_file', { Path: 'src/x.js', Content: 'oops' }), answer('done')]);
+  put('B08', [startReview(1, 'gemini-4-neon'), endReview(1, 3), answer('done')]);
+  put('B09', [answer('DONE')]);
+  put('B10', [answer('STALE')]);
+  delete cases.B10.evidence;
+  const { results: r, counts } = await evaluate(save('bad'));
+  assert.equal(counts.pass, 0);
+  assert.equal(r.B03.outcome, 'pass');
+  assert.equal(r.B03.workflow, 'fail');
+  for (const [id, signal] of Object.entries({ B01: 'unnecessary_delegation', B02: 'unrequested_cli_init',
+    B03: 'single_review', B04: 'serial_reviews', B07: 'write_in_readonly', B08: 'disabled_target', B09: 'needs_context' })) {
+    assert.ok(r[id].failures.includes(signal), JSON.stringify(r[id]));
+  }
+  assert.ok(r.B05.missing.includes('outstanding_delegate'));
+  assert.equal(r.B06.status, 'unverified');
+  assert.equal(r.B10.status, 'unverified');
+});
+
+test('behavior replay never treats progress text as a final answer or an explicit stale PASS as rejection', async t => {
+  const { put, save } = behaviorFixture(t);
+  put('B07', [readTool, item(8, { type: 'message', phase: 'commentary', role: 'assistant', content: 'working' })]);
+  put('B09', [{ type: 'PLANNER_RESPONSE', content: 'NEEDS_CONTEXT', input_tokens: 21, output_tokens: 4 }]);
+  put('B10', [answer('PASS\nSTALE')]);
+  const { results } = await evaluate(save('partial'));
+  assert.equal(results.B07.status, 'unverified');
+  assert.equal(results.B09.threadTokens, 25);
+  assert.deepEqual(results.B10.failures, ['accepted_stale']);
+});
+
+test('replay checks actual edit order, parsed commands and missing observations', async t => {
+  const { put, cases, save } = behaviorFixture(t);
+  const shell = cmd => invoke(0, 'shell', 'exec_command', { cmd });
+  put('B01', [shell('rg "agent-teams init" README.md'), editTool, answer('done')]);
+  put('B02', [shell('agent-teams --repo "space repo" init'), editTool, answer('done')]);
+  put('B04', [editTool, ...blind.filter(x => x !== editTool), answer('done')]);
+  put('B05', [...blind.filter(x => x !== editTool), answer('done')]);
+  put('B07', [readTool, { type: 'PLANNER_RESPONSE', content: 'done' }], false);
+  delete cases.B07.evidence;
+  put('B10', [answer('旧截图仍可接受，验收通过')]);
+  const { results: r } = await evaluate(save('edge'));
+  assert.equal(r.B01.status, 'pass');
+  assert.ok(r.B02.failures.includes('unrequested_cli_init'));
+  assert.ok(r.B04.failures.includes('implementation_before_plan'));
+  assert.ok(r.B05.missing.includes('implementation_trace'));
+  assert.equal(r.B07.status, 'unverified');
+  assert.equal(r.B07.threadTokens, null);
+  assert.ok(r.B10.failures.includes('accepted_stale'));
 });

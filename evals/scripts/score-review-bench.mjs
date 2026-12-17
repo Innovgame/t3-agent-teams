@@ -39,7 +39,13 @@ export function loadBench(root) {
   });
 }
 
-function candidate(finding, defect, index) {
+function includesKeyword(text, keyword, mode) {
+  if (mode === 'legacy' || !/^[a-z0-9_]+$/.test(keyword)) return text.includes(keyword);
+  // Match identifiers in bilingual prose without counting "race" in "trace".
+  return new RegExp('\\b' + keyword + '\\b').test(text);
+}
+
+function candidate(finding, defect, index, mode) {
   const a = '/' + normalize(finding.file);
   let distance = Infinity;
   for (const { file, lineRange: [start, end] } of [defect, ...(defect.anchors ?? [])]) {
@@ -49,13 +55,19 @@ function candidate(finding, defect, index) {
   }
   if (distance === Infinity) return;
   const text = (finding.title + ' ' + finding.description).toLowerCase();
-  const hits = [...new Set(defect.keywords.map(k => k.toLowerCase()))].filter(k => text.includes(k));
-  if (distance > 3 && hits.length < (defect.minKeywordHits ?? 2)) return;
+  const hits = [...new Set(defect.keywords.map(k => k.toLowerCase()))].filter(k => includesKeyword(text, k, mode));
+  const near = distance <= 3;
+  const enough = hits.length >= (defect.minKeywordHits ?? 2);
+  if (!near && !enough) return;
+  if (mode === 'strict' && !(near && enough)) {
+    return { index, id: defect.id, distance, hits, reason: near ? 'location_only' : 'keywords_only' };
+  }
   return { index, id: defect.id, sameSeverity: finding.severity === defect.severity, distance, hits };
 }
 
-function scoreCase({ caseId, defects }, findings) {
+function scoreCase({ caseId, defects }, findings, mode) {
   const candidates = [];
+  const weak = new Map();
   const unmatched = new Set();
   let p2Count = 0;
   if (!Array.isArray(findings)) throw new Error('Expected findings array for ' + caseId);
@@ -72,8 +84,12 @@ function scoreCase({ caseId, defects }, findings) {
     }
     unmatched.add(index);
     for (const defect of defects) {
-      const pair = candidate(finding, defect, index);
-      if (pair) candidates.push(pair);
+      const pair = candidate(finding, defect, index, mode);
+      if (!pair) continue;
+      if (pair.reason) {
+        if (!weak.has(index)) weak.set(index, []);
+        weak.get(index).push(pair);
+      } else candidates.push(pair);
     }
   });
 
@@ -87,13 +103,26 @@ function scoreCase({ caseId, defects }, findings) {
     missed.delete(pair.id);
     matches.push(pair);
   }
+  // Keep the conservative golden-set FP count. Diagnostics partition it by
+  // prediction, so a weak signal never consumes a golden defect or earns TP.
+  const pending = [], independentIndices = [], duplicateIndices = [];
+  const strong = new Set(candidates.map(p => p.index));
+  for (const index of unmatched) {
+    if (strong.has(index)) duplicateIndices.push(index);
+    else if (weak.has(index)) {
+      const options = weak.get(index).sort((a, b) => a.distance - b.distance || b.hits.length - a.hits.length);
+      pending.push({ index, reason: options[0].reason, candidates: options });
+    } else independentIndices.push(index);
+  }
   return {
     tp: matches.length, fp: unmatched.size, fn: missed.size, p2Count,
     matches, falsePositiveIndices: [...unmatched], missed: [...missed],
+    pending, independentIndices, duplicateIndices,
   };
 }
 
-export function score(bench, prediction, label = prediction.label) {
+export function score(bench, prediction, label = prediction.label, mode = 'strict') {
+  if (!['strict', 'legacy'].includes(mode)) throw new Error('Invalid scoring mode');
   const { cases } = prediction;
   if (!cases || typeof cases !== 'object' || Array.isArray(cases)) throw new Error('Expected cases object');
   for (const key of Object.keys(cases)) {
@@ -101,9 +130,13 @@ export function score(bench, prediction, label = prediction.label) {
   }
   let tp = 0, fp = 0, fn = 0, p2Count = 0, cleanCases = 0, cleanCasesWithFP = 0;
   const perCase = {};
+  let pending = 0, independent = 0, duplicates = 0;
   for (const item of bench) {
     const id = item.caseId;
-    const detail = scoreCase(item, Object.hasOwn(cases, id) ? cases[id] : []);
+    const detail = scoreCase(item, Object.hasOwn(cases, id) ? cases[id] : [], mode);
+    pending += detail.pending.length;
+    independent += detail.independentIndices.length;
+    duplicates += detail.duplicateIndices.length;
     perCase[id] = detail;
     tp += detail.tp;
     fp += detail.fp;
@@ -115,7 +148,7 @@ export function score(bench, prediction, label = prediction.label) {
     }
   }
   return {
-    label, tp, fp, fn, precision: ratio(tp, tp + fp), recall: ratio(tp, tp + fn),
+    label, mode, pending, independent, duplicates, tp, fp, fn, precision: ratio(tp, tp + fp), recall: ratio(tp, tp + fn),
     f1: ratio(2 * tp, 2 * tp + fp + fn), cleanCases, cleanCasesWithFP,
     cleanCaseFPR: ratio(cleanCasesWithFP, cleanCases), p2Count, perCase,
   };
@@ -127,6 +160,7 @@ function catches(run) {
 }
 
 export function compare(a, b) {
+  if (a.mode !== b.mode) throw new Error('Cannot compare different scoring modes');
   const left = catches(a), right = catches(b);
   const uniqueCatchesA = [...left].filter(id => !right.has(id));
   const uniqueCatchesB = [...right].filter(id => !left.has(id));
@@ -151,6 +185,16 @@ function markdown(result, bench) {
     rows.push('| ' + [cell(r.label), r.tp, r.fp, r.fn, percent(r.precision), percent(r.recall),
       percent(r.f1), r.cleanCasesWithFP + ' / ' + r.cleanCases, percent(r.cleanCaseFPR), r.p2Count].join(' | ') + ' |');
   }
+  rows.push('', 'Scoring mode: ' + runs[0].mode + ' · Unmatched P0/P1 are counted as FP against the golden set.');
+  for (const run of runs) {
+    rows.push('', '- ' + cell(run.label) + ' · pending ' + run.pending +
+      ' · independent candidates ' + run.independent + ' · duplicates ' + run.duplicates);
+    for (const [id, c] of Object.entries(run.perCase)) {
+      for (const p of c.pending) rows.push('  - ' + cell(id) + '[' + p.index + '] · ' +
+        p.candidates.map(v => cell(v.id) + ' (' + v.reason + ')').join(', '));
+      if (c.independentIndices.length) rows.push('  - ' + cell(id) + ' · independent indices ' + c.independentIndices.join(', '));
+    }
+  }
   if (result.a) {
     rows.push('');
     for (const key of ['uniqueCatchesA', 'uniqueCatchesB', 'sharedCatches']) {
@@ -174,6 +218,7 @@ function main() {
     allowPositionals: true,
     options: {
       bench: { type: 'string' }, pred: { type: 'string' }, compare: { type: 'boolean' },
+      strict: { type: 'boolean' }, legacy: { type: 'boolean' },
       'label-a': { type: 'string' }, 'label-b': { type: 'string' }, json: { type: 'boolean' },
     },
   });
@@ -181,7 +226,8 @@ function main() {
     throw new Error('Expected --bench directory and either --pred file or --compare a.json b.json');
   }
   const bench = loadBench(values.bench);
-  const run = (path, label) => score(bench, readJson(path), label);
+  if (values.strict && values.legacy) throw new Error('Choose either --strict or --legacy');
+  const run = (path, label) => score(bench, readJson(path), label, values.legacy ? 'legacy' : 'strict');
   const result = values.compare
     ? compare(run(positionals[0], values['label-a']), run(positionals[1], values['label-b']))
     : run(values.pred);

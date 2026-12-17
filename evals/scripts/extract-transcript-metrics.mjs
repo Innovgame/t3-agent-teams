@@ -507,7 +507,7 @@ function toolName(value) {
   return String(value).replace(/^(?:mcp_{1,2}t3[-_]code(?:_direct)?_{1,2}|t3-code[./:])/i, '');
 }
 
-function tracker() {
+function tracker(observer) {
   const tools = Object.create(null);
   const pendingRuns = new Map();
   const acceptedRuns = new Map();
@@ -581,6 +581,7 @@ function tracker() {
       startedAt: Number.isFinite(time) ? time : null, status: 'pending', wallSec: null,
     };
     delegations.runs.push(run);
+    observer?.delegate?.(recovered, run);
     if (clientRequestId) {
       if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
       pendingRuns.get(clientRequestId).push(run);
@@ -698,6 +699,7 @@ function tracker() {
       if (!run) continue;
       if (!run.taskId) run.taskId = taskId;
       run.status = status;
+      observer?.settled?.(run);
       if (Number.isFinite(run.startedAt) && Number.isFinite(time)) {
         run.wallSec = round(Math.max(0, time - run.startedAt) / 1000);
       }
@@ -775,6 +777,7 @@ function tracker() {
     discipline.toolCallTotal++;
     function recordEdit(blocks) {
       if (blocks.length) {
+        observer?.edit?.();
         orchestratorEdits.directRepoEditCalls++;
         for (const { file } of blocks) editedFiles.add(file);
         if (blocks.reduce((sum, block) => sum + block.lines, 0) > 3) {
@@ -817,6 +820,9 @@ function tracker() {
         const params = unwrapJsonString(payload);
         const source = decodeTextArg(params?.CommandLine ?? params?.command ?? params?.cmd ?? params);
         const cmd = name === 'exec' ? extractExecPatches(source, recordEdit) : source;
+        if (observer?.command) {
+          for (const { words } of shellSegments(cmd)) observer.command(words);
+        }
         let resolved = false;
         for (const script of preflightScripts(cmd, name === 'exec')) {
           if (script.name === 'resolve-models') {
@@ -912,10 +918,10 @@ function tracker() {
   return { observeRow, report };
 }
 
-export async function extract(file, label = basename(file), skillPath = defaultSkill) {
+export async function extract(file, label = basename(file), skillPath = defaultSkill, observer) {
   const counts = () => ({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 });
   const tokens = { plannerTurns: 0, ...counts(), peakContextTokens: 0, models: Object.create(null) };
-  const tools = tracker();
+  const tools = tracker(observer);
   let first, last;
   let active = 0;
   let lastContextTokens = 0;
@@ -932,6 +938,7 @@ export async function extract(file, label = basename(file), skillPath = defaultS
       throw new Error(file + ':' + lineNumber + ' invalid JSONL');
     }
     const time = timestamp(row.created_at ?? row.timestamp);
+    observer?.row?.(row, time);
     if (Number.isFinite(time)) {
       first ??= time;
       if (last !== undefined) active += Math.max(0, Math.min(time - last, 600000));

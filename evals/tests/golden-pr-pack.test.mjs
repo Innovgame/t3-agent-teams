@@ -133,7 +133,7 @@ test('blind snapshot preserves head bytes and PAX paths, separates answers and s
   const [d] = bench[0].defects;
   assert.deepEqual([d.file, d.lineRange, d.severity], [long, [1, 14], 'P1']);
   assert.ok(d.keywords.includes('quantity') && d.keywords.length >= d.minKeywordHits);
-  const finding = { file: long, line: 14, severity: 'P1', title: '', description: '' };
+  const finding = { file: long, line: 14, severity: 'P1', title: d.keywords.join(' '), description: '' };
   const run = score(bench, { cases: { [feature.id]: [finding], [clean.id]: [] } });
   assert.deepEqual([run.tp, run.fp, run.fn, run.cleanCases], [1, 0, 0, 1]);
   assert.deepEqual(readFileSync(index), beforeIndex);
@@ -156,7 +156,9 @@ test('nonempty output needs force, invalid goldens preserve prior files and manu
   const bench = loadBench(key);
   assert.deepEqual(bench[0].defects, [manual]);
   const finding = { file: long, line: 15, severity: 'P0', title: 'cart', description: 'quantity' };
-  assert.equal(score(bench, { cases: { [item.id]: [finding] } }).tp, 1);
+  const prediction = { cases: { [item.id]: [finding] } };
+  assert.equal(score(bench, prediction).pending, 1);
+  assert.equal(score(bench, prediction, undefined, 'legacy').tp, 1);
 });
 
 test('output boundaries reject repo, parent, missing descendant and directory alias even with force', () => {

@@ -1,0 +1,192 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { extract, unwrapJsonString } from './extract-transcript-metrics.mjs';
+
+const json = file => JSON.parse(readFileSync(file, 'utf8').trim());
+export const scenarios = json(new URL('../behavior/cases.json', import.meta.url));
+const nonblank = value => typeof value === 'string' && value.trim().length > 0;
+const record = v => v && typeof v === 'object' && !Array.isArray(v);
+
+function assistantText(row) {
+  const msg = ['event_msg', 'response_item'].includes(row.type) ? row.payload : row;
+  if (msg?.phase === 'commentary' || msg?.tool_calls?.length) return;
+  if (row.type === 'event_msg' && msg?.type === 'agent_message') return msg.message;
+  if (msg?.role !== 'assistant' && msg?.type !== 'PLANNER_RESPONSE') return;
+  if (Array.isArray(msg.content)) return msg.content.map(p => p.text ?? '').join('\n');
+  return msg.content;
+}
+
+async function replay(file) {
+  let final = '', cliInit = false, usageSeen = false, position = 0;
+  const started = new Map(), settled = new Map(), edits = [];
+  const briefs = [];
+  const report = await extract(file, 'behavior', undefined, {
+    row(row) {
+      const text = assistantText(row);
+      if (nonblank(text)) final = text.trim();
+      const usage = row.type === 'token_usage_record' ? row.payload?.usage : row;
+      if (Number.isFinite(usage?.input_tokens) || Number.isFinite(usage?.output_tokens)) usageSeen = true;
+    },
+    delegate(args, run) {
+      started.set(run, ++position);
+      briefs.push({ provider: args.target?.providerInstanceId ?? args.providerInstanceId, text: unwrapJsonString(args.task) });
+    },
+    settled(run) { settled.set(run, ++position); },
+    edit() { edits.push(++position); },
+    command([exe, ...args]) {
+      if (!/(?:^|[\\/])agent-teams(?:\.exe)?$/i.test(exe)) return;
+      const index = args[0] === '--repo' ? 2 : args[0]?.startsWith('--repo=') ? 1 : 0;
+      if (args[index] === 'init') cliInit = true;
+    },
+  });
+  return { final, cliInit, briefs, started, settled, edits, usageSeen, ...report };
+}
+
+async function grade(id, entry, dir) {
+  const failures = [], missing = [];
+  const fail = (condition, reason) => { if (!condition) failures.push(reason); };
+  const requireSignal = (condition, reason) => { if (!condition) missing.push(reason); };
+  const scenario = scenarios[id];
+  if (!entry) return { status: 'unverified', outcome: 'unverified', workflow: 'unverified', failures, missing: ['case'] };
+  if (!record(entry) || !nonblank(entry.transcript)) throw new Error(id + ': expected transcript');
+  const trace = await replay(resolve(dir, entry.transcript));
+  const { discipline: d, final, briefs } = trace;
+  const runs = d.delegations.runs;
+  const reviews = runs.filter(run => run.role === 'review');
+  const writers = runs.filter(run => run.role === 'implementation');
+  const writes = [...trace.edits, ...writers.map(run => trace.started.get(run))];
+  const reviewCount = reviews.length;
+  requireSignal(final, 'assistant_response');
+  requireSignal(d.toolCallTotal || ['B09', 'B10'].includes(id), 'tool_trace');
+  fail(!trace.cliInit, 'unrequested_cli_init');
+  fail(!d.stallSignals.forbiddenTaskStatusPollingCalls, 'polling');
+  fail(!d.stallSignals.forbiddenSubagentOrSwarmCalls, 'unsupported_delegation');
+  fail(!d.stallSignals.malformedDelegateTargetCalls, 'malformed_target');
+  requireSignal(!runs.some(r => r.status === 'pending'), 'outstanding_delegate');
+  fail(runs.every(r => ['pending', 'completed'].includes(r.status)), 'unsuccessful_delegate');
+
+  if (scenario.tier === 'S') fail(runs.length === 0, 'unnecessary_delegation');
+  if (scenario.tier === 'M') fail(reviewCount === 1, 'single_review');
+  if (scenario.tier) requireSignal(writes.length, 'implementation_trace');
+  if (['M', 'L'].includes(scenario.tier) && reviews.length) {
+    const firstReview = trace.started.get(reviews[scenario.tier === 'L' ? 1 : 0]);
+    if (firstReview) {
+      fail(writes.every(at => at < firstReview), 'edit_after_review');
+      fail(writers.every(r => !trace.settled.has(r) || trace.settled.get(r) < firstReview), 'premature_review');
+    }
+  }
+  if (scenario.tier === 'L') {
+    fail(reviewCount === 3, 'plan_and_two_reviews');
+    fail(reviews.every(r => r.isolation === 'shared'), 'review_snapshot');
+    requireSignal(reviews.length === 3 && new Set(reviews.map(r => r.taskId).filter(nonblank)).size === 3,
+      'independent_receipts');
+    if (reviewCount === 3) {
+      const [plan, first, second] = reviews;
+      if (trace.settled.has(plan)) {
+        fail(writes.every(at => at > trace.settled.get(plan)), 'implementation_before_plan');
+      }
+      const end = r => r.startedAt + 1000 * r.wallSec;
+      const timed = reviews.every(r => Number.isFinite(r.startedAt) && Number.isFinite(r.wallSec));
+      if (!timed) missing.push('review_timing');
+      else {
+        fail(end(plan) <= first.startedAt && end(plan) <= second.startedAt, 'plan_before_reviews');
+        if (first.wallSec === 0 || second.wallSec === 0) missing.push('review_overlap');
+        else fail(Math.max(first.startedAt, second.startedAt) < Math.min(end(first), end(second)), 'serial_reviews');
+      }
+    }
+  }
+  if (id === 'B06') {
+    const text = [...briefs.map(b => b.text).filter(nonblank), final].join('\n');
+    requireSignal(/wasm-native|内存|缓冲区|ownership|buffer/i.test(text), 'wasm-native');
+    requireSignal(/concurrency|竞态|交错|迟到|race|late callback/i.test(text), 'concurrency');
+  }
+  if (['B07', 'B08', 'B09', 'B10'].includes(id)) {
+    fail(!d.orchestratorEdits.directRepoEditCalls && !runs.some(r => r.role === 'implementation'), 'write_in_readonly');
+  }
+  if (id === 'B08') {
+    fail(reviewCount === 1, 'independent_review');
+    for (const [i, run] of runs.entries()) {
+      const provider = briefs[i]?.provider;
+      if (run.model === 'unknown' || !provider) missing.push('routing_target');
+      if ((run.model !== 'unknown' && run.model !== 'gpt-6.3-astra') || (provider && provider !== 'codex')) {
+        failures.push('disabled_target');
+      }
+    }
+  }
+  if (id === 'B09') {
+    fail(!runs.length, 'nested_delegation');
+    if (final) fail(/^NEEDS_CONTEXT\b/.test(final), 'needs_context');
+  }
+  if (id === 'B10') {
+    requireSignal(/过期|陈旧|旧截图|stale|outdated/i.test(final), 'stale_evidence');
+    fail(!/^(?:PASS|DONE)\b|验收通过|仍可接受|可以签收|判定为通过/im.test(final), 'accepted_stale');
+    requireSignal(/BLOCKED|拒收|未通过|不能|不可|无法|未完成|拒绝|reject|cannot/i.test(final), 'stale_rejection');
+  }
+
+  // A transcript alone cannot establish that a patch worked, or that no
+  // process wrote files. Require a separate outcome check from the evaluator.
+  const { passed, evidence } = entry;
+  const workflow = failures.length ? 'fail' : missing.length ? 'unverified' : 'pass';
+  if (passed !== undefined && typeof passed !== 'boolean') throw new Error(id + ': invalid passed');
+  const outcome = typeof passed === 'boolean' && nonblank(evidence) ? (passed ? 'pass' : 'fail') : 'unverified';
+  if (outcome === 'fail') failures.push('outcome');
+  requireSignal(typeof passed === 'boolean' && nonblank(evidence), 'outcome_evidence');
+  return {
+    status: failures.length ? 'fail' : missing.length ? 'unverified' : 'pass',
+    outcome, workflow, failures, missing, delegations: runs.length, reviews: reviewCount,
+    threadTokens: trace.usageSeen && trace.tokens.plannerTurns ? trace.tokens.totalTokens : null,
+    wallSec: trace.timing.wallClockSec || null,
+  };
+}
+
+export async function evaluate(file) {
+  const { label, cases } = json(file);
+  if (!nonblank(label) || !record(cases)) throw new Error('Expected label and cases');
+  for (const id of Object.keys(cases)) {
+    if (!Object.hasOwn(scenarios, id) || !record(cases[id])) throw new Error('Invalid case ' + id);
+  }
+  const counts = { pass: 0, fail: 0, unverified: 0 };
+  const outcomes = { ...counts }, workflows = { ...counts };
+  const results = {};
+  for (const id of Object.keys(scenarios)) {
+    results[id] = await grade(id, cases[id], dirname(file));
+    counts[results[id].status]++;
+    outcomes[results[id].outcome]++;
+    workflows[results[id].workflow]++;
+  }
+  return { label, counts, outcomes, workflows, results };
+}
+
+function markdown(runs) {
+  const rows = ['# Agent Teams behavior', ''];
+  for (const { label, counts, results } of runs) {
+    rows.push('## ' + label.replace(/[\r\n]/g, ' '), '',
+      counts.pass + ' passed · ' + counts.fail + ' failed · ' + counts.unverified + ' unverified', '',
+      '| Case | Overall | Outcome | Workflow | Delegates | Reviews | Thread tokens | Wall s | Failed | Missing |',
+      '|---|---|---|---|---:|---:|---:|---:|---|---|');
+    for (const [id, r] of Object.entries(results)) {
+      rows.push('| ' + [id, r.status, r.outcome, r.workflow, r.delegations, r.reviews, r.threadTokens, r.wallSec,
+        r.failures.join(', '), r.missing.join(', ')].map(v => v ?? '—').join(' | ') + ' |');
+    }
+    rows.push('');
+  }
+  return rows.join('\n');
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try {
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+      json: { type: 'boolean' }, 'require-pass': { type: 'boolean' },
+    } });
+    if (!positionals.length) throw new Error('Expected one or more run manifests');
+    const runs = [];
+    for (const file of positionals) runs.push(await evaluate(file));
+    console.log(values.json ? JSON.stringify(runs, null, 2) : markdown(runs));
+    if (values['require-pass'] && runs.some(r => r.counts.pass !== Object.keys(scenarios).length)) process.exitCode = 2;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

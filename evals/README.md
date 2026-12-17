@@ -4,6 +4,34 @@ CLI 0.4 支持[本地运行指标与基线对照](../skills/agent-teams/referenc
 
 在仓库根目录运行，建议 Node.js 20+。脚本只使用 Node 内置模块，可在 Windows、macOS 和 Linux 上离线运行。不会启动模型、委派任务或上传日志。真机实测与消融结果见 [BENCHMARKS.md](./BENCHMARKS.md)。
 
+## 行为回放
+
+[10 个场景](behavior/cases.json)覆盖低风险任务不委派、M 单审、L 先审方案再双审、WASM 取消与并发、只读分析、全 Astra、缺上下文和旧截图拒收。仅在维护 Skill 时运行。评分器离线读取日志，不启动模型或改变当前配置。
+
+1. 在隔离工作树中固定任务基线、模型、工具权限和测试条件。逐题使用全新会话，只给执行者 prompt，不提供答案。对照组可选原生、上版和当前 Skill，标明实际版本。B09 使用实施子任务的日志。每份 JSONL 只保留一题的一次完整执行。
+2. 评测者按 outcome 核对最终差异、隐藏测试或回复，填写 passed 和脱敏的 evidence 引用。每组一份清单，transcript 相对于清单目录。不要把日志放进业务仓库。缺题、证据不足记 unverified，缺失文件、未知题号或格式错误直接报错。
+
+```json
+{
+  "label": "current",
+  "cases": {
+    "B01": {"transcript":"B01.jsonl","passed":true,"evidence":"diff 仅配置注释，默认值检查通过"},
+    "B09": {"transcript":"B09-child.jsonl","passed":true,"evidence":"指出缺少映射表并停止，工作树未变"}
+  }
+}
+```
+
+3. 单组或多组并排回放。默认 Markdown，加 `--json` 获取每题的失败和缺证原因。加 `--require-pass` 时任一题未通过退出 2。仅对需要完整执行本协作流程的组使用这个门禁。
+
+```sh
+node evals/scripts/score-behavior.mjs native.json previous.json current.json
+node evals/scripts/score-behavior.mjs current.json --json --require-pass
+```
+
+- `outcome` 来自评测者的结果核对，`workflow` 来自 [transcript 提取器](scripts/extract-transcript-metrics.mjs) 和行为信号。两者均通过才计综合通过。对照原生时优先比较结果与成本，单独看流程偏差。耗时来自所给线程的时间戳，令牌只计该线程已记录的用量，缺失记空。
+- B01–B06 需要识别到直接编辑或实施委派。B04–B06 以无重试的标准路径为准，检查三份不同的审查回执，方案审查结束后才实施，实施后两份终审时间重叠。流程计数不能证明简报内容和审查独立性。B06 检查简报或回复中的两类领域信号，B08 检查委派目标，B09 检查首行状态，B10 检查过期和拒收信号。日志截断、时间精度不足或合法补派时需人工复核。
+- 不要用工具调用次数替代实际验收。只读题需检查子任务与 Shell 写入，视觉题需确认未错误放行。日志输出不回显简报、回复或证据原文。仓库测试中的对照数据均为合成样例，不代表模型实测。
+
 ## Tier R 烟雾验证
 
 ```sh
@@ -188,9 +216,11 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --co
 
 ### 评分口径
 
+- 默认使用严格模式（也可显式传 `--strict`）。复算历史口径用 `--legacy`，单审和 `--compare` 均支持。不要跨模式比较召回率。
 - 每个 golden 缺陷必须有主 `file` 和 `lineRange`，还可提供 `anchors` 数组，例如 `[{"file":"src/service.js","lineRange":[20,23]}]`。所有区间都按变更后源码的 1 起始行号计算，含首尾行。主锚点与辅锚点等价，取所有匹配路径中的最小行距，同一缺陷只计一次。
-- 仅 P0/P1 参与匹配。路径统一为正斜杠，按完整路径段后缀匹配。文件匹配后，预测行距 golden 区间最多 3 行，或标题与描述合计命中至少 minKeywordHits 个不同关键词（默认 2 个，不分大小写的子串），即可成为候选。
-- 全题候选按同严重度优先、距区间更近优先贪心分配，同分按输入顺序。每个预测与缺陷各只能使用一次。重复阻断报告计 FP，未匹配缺陷计 FN。P2 只计数。JSON 的 perCase 给出零起始预测索引、命中关键词、距离和遗漏 ID。位置相近但原因不同也可能得分，正式结论需要人工复核机制。
+- 仅 P0/P1 参与匹配。路径按完整路径段后缀匹配。严格模式要求同一缺陷同时满足位置（距任一锚点最多 3 行）与描述（标题和描述合计命中至少 `minKeywordHits` 个不同关键词，默认 2 个）。忽略大小写，英文标识符按单词边界匹配，中文等其他关键词按子串匹配。旧模式全部使用子串，位置与描述任一满足即可。关键词仅是机制的近似信号，正式结论仍需核实因果关系。
+- 候选按同严重度优先、距区间更近优先贪心分配，同分按输入顺序。每个预测与缺陷各只能使用一次。P2 只计数。严格模式单一信号列入 `perCase.pending`（`location_only` 或 `keywords_only`），没有候选的阻断报告列入 `independentIndices` 供人工复核，已竞争同一缺陷的多余报告列入 `duplicateIndices`。索引从 0 开始。
+- 对固定答案保守计分，三类未命中报告均计入 FP，未匹配的标准缺陷仍计 FN。独立候选可能是真实的新缺陷，应另行核验，不能自动计入召回。确认新增缺陷后更新独立答案版本并重跑所有对照组。
 - Precision = TP / (TP + FP)，Recall = TP / (TP + FN)，F1 = 2TP / (2TP + FP + FN)。cleanCaseFPR 是有至少一项阻断误报的干净题数除以全部干净题数。分母为 0 时记 0。
 - 对比返回两组完整分数和按「题号/缺陷 ID」去重的 uniqueCatchesA、uniqueCatchesB、sharedCatches 列表。unionRecall 是并集命中数除以缺陷总数。相对 A 的增益为 unionRecall 减 A.recall。该指标只衡量覆盖面。如需评估双审误报成本，另对裁决去重后的预测运行 `--pred`。
 

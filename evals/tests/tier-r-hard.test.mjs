@@ -344,15 +344,16 @@ test('primary and alternate anchors score once, including paths outside the diff
       const run = (...findings) => score(bench, { cases: { [caseId]: findings } }).perCase[caseId];
       const anchors = [defect, ...defect.anchors];
       for (const anchor of anchors) {
-        const hit = finding(anchor, defect.severity);
+        const hit = finding(anchor, defect.severity, anchor.lineRange[0], defect.keywords.slice(0, 2).join(' '));
         assert.equal(run(hit).matches[0].id, defect.id);
         assert.equal(run({ ...hit, line: anchor.lineRange[1] + 3 }).tp, 1);
         assert.equal(run({ ...hit, line: anchor.lineRange[1] + 4 }).tp, 0);
         const distant = { ...hit, line: 999, title: defect.keywords.slice(0, 2).join(' ') };
-        assert.equal(run(distant).tp, 1);
+        assert.equal(run(distant).tp, 0);
+        assert.equal(run(distant).pending[0].reason, 'keywords_only');
         assert.equal(run({ ...distant, file: 'unrelated.js' }).tp, 0);
       }
-      const dup = run(...anchors.map(a => finding(a, defect.severity)));
+      const dup = run(...anchors.map(a => finding(a, defect.severity, a.lineRange[0], defect.keywords.join(' '))));
       assert.deepEqual([dup.tp, dup.fp], [1, anchors.length - 1]);
     }
   }
