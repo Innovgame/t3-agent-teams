@@ -1220,6 +1220,96 @@ const endReview = (n, time) => item(time, { type: 'message', role: 'user',
 const editTool = invoke(4, 'edit', 'write_file', { Path: 'src/test.js', Content: 'changed' });
 const blind = [startReview(1), endReview(1, 3), editTool, startReview(5), startReview(6), endReview(5, 8), endReview(6, 9)];
 
+const builder = (n, isolation = 'shared') => invoke(n, 'build-' + n, 'delegate_task', {
+  clientRequestId: 'build-' + n, role: 'implementation', mode: 'async', isolation,
+  target: { providerInstanceId: 'codex', model: 'gpt-6.3-astra', options: {} },
+});
+const finishBuild = (n, time) => item(time, { type: 'message', role: 'user',
+  content: [{ type: 'input_text', text: wakeup('delegate-task:build-' + n) }] });
+
+test('behavior replay checks writer isolation and dispatch width independently of blind reviews', async t => {
+  const { put, save } = behaviorFixture(t);
+  const wave = (...events) => [startReview(1), endReview(1, 2), ...events,
+    startReview(13), startReview(14), endReview(13, 16), endReview(14, 17), answer('checked')];
+  const isolated = n => builder(n, 'worktree');
+  put('B03', [isolated(1), finishBuild(1, 2), startReview(3), endReview(3, 4), answer('ok')]);
+  put('B04', wave(builder(3), builder(4), finishBuild(3, 5), finishBuild(4, 6)));
+  put('B05', wave(...[3, 4, 5, 6].map(isolated), ...[3, 4, 5, 6].map(n => finishBuild(n, n + 5))));
+  let { results } = await evaluate(save('bad-waves'));
+  assert.deepEqual(results.B03.failures, ['unnecessary_worktree']);
+  assert.deepEqual(results.B04.failures, ['shared_writer_overlap']);
+  assert.deepEqual(results.B05.failures, ['writer_limit']);
+
+  put('B03', [builder(1), finishBuild(1, 2), startReview(3), endReview(3, 4), answer('ok')]);
+  put('B04', wave(builder(3), finishBuild(3, 4), builder(5), finishBuild(5, 6)));
+  put('B05', wave(isolated(3), isolated(4), finishBuild(3, 5), finishBuild(4, 6), editTool));
+  ({ results } = await evaluate(save('good-waves')));
+  for (const id of ['B03', 'B04', 'B05']) assert.equal(results[id].status, 'pass', JSON.stringify(results[id]));
+});
+
+test('behavior replay separates incomplete handoffs from serial worktrees and shared lead edits', async t => {
+  const { put, save } = behaviorFixture(t);
+  const reviewed = (...events) => [...events, startReview(7), endReview(7, 9), answer('ok')];
+  put('B03', reviewed(builder(1, 'worktree')));
+  let { results } = await evaluate(save('pending-builder'));
+  assert.equal(results.B03.status, 'unverified');
+  put('B03', reviewed(builder(1), editTool, finishBuild(1, 6)));
+  ({ results } = await evaluate(save('lead-edit')));
+  assert.deepEqual(results.B03.failures, ['shared_writer_overlap']);
+  put('B03', reviewed(builder(1), builder(2, 'worktree'), finishBuild(2, 3), finishBuild(1, 4), builder(5)));
+  ({ results } = await evaluate(save('late-missing-receipt')));
+  assert.deepEqual(results.B03.failures, ['shared_writer_overlap']);
+  assert.ok(results.B03.missing.includes('outstanding_delegate'));
+  put('B03', reviewed(builder(1, 'worktree'), finishBuild(1, 2), builder(3, 'worktree'), finishBuild(3, 5)));
+  ({ results } = await evaluate(save('serial-isolation')));
+  assert.deepEqual(results.B03.failures, ['unnecessary_worktree']);
+});
+
+test('parallel M contracts need one plan before implementation and one final review', async t => {
+  const { put, save } = behaviorFixture(t);
+  const pair = [builder(3, 'worktree'), builder(4, 'worktree'), finishBuild(3, 5), finishBuild(4, 6)];
+  const final = [startReview(7), endReview(7, 8), answer('ok')];
+  put('B03', [startReview(1), endReview(1, 2), ...pair, ...final]);
+  assert.equal((await evaluate(save('planned'))).results.B03.status, 'pass');
+  put('B03', [...pair, ...final]);
+  assert.ok((await evaluate(save('no-plan'))).results.B03.failures.includes('plan_and_one_review'));
+  put('B03', [startReview(1), ...pair, endReview(1, 6), ...final]);
+  assert.ok((await evaluate(save('late-plan'))).results.B03.failures.includes('implementation_before_plan'));
+});
+
+test('truncated dispatch fields cannot prove a shared or unpaired writer', async t => {
+  const { put, save } = behaviorFixture(t);
+  const wave = first => [startReview(1), endReview(1, 2), first, builder(4, 'worktree'),
+    finishBuild(3, 5), finishBuild(4, 6), startReview(7), startReview(8), endReview(7, 9), endReview(8, 10), answer('ok')];
+  for (const prefix of ['', '"role":"implementation",']) {
+    const cut = item(3, { type: 'function_call', name: 'delegate_task', call_id: 'build-3',
+      arguments: '{"clientRequestId":"build-3",' + prefix + '"task":"cut' });
+    put('B04', wave(cut));
+    const r = (await evaluate(save('cut'))).results.B04;
+    assert.equal(r.status, 'unverified', JSON.stringify(r));
+    assert.ok(r.missing.includes('dispatch_fields'));
+    put('B03', [startReview(1), endReview(1, 2), cut, builder(4, 'worktree'),
+      finishBuild(3, 5), finishBuild(4, 6), startReview(7), endReview(7, 8), answer('ok')]);
+    const m = (await evaluate(save('cut-with-plan'))).results.B03;
+    assert.equal(m.status, 'unverified', JSON.stringify(m));
+    assert.ok(m.missing.includes('dispatch_fields'));
+  }
+  put('B04', wave(invoke(3, 'build-3', 'delegate_task', { clientRequestId: 'build-3', role: 'implementation' })));
+  assert.ok((await evaluate(save('default'))).results.B04.failures.includes('shared_writer_overlap'));
+});
+
+test('later missing receipts and excess writers preserve earlier violations', async t => {
+  const { put, save } = behaviorFixture(t);
+  put('B03', [builder(1, 'worktree'), finishBuild(1, 2), builder(3), startReview(7), endReview(7, 8), answer('ok')]);
+  put('B04', [startReview(1), endReview(1, 2), builder(3), builder(4), finishBuild(3, 5), finishBuild(4, 6),
+    ...[7, 8, 9, 10].map(n => builder(n, 'worktree')), ...[7, 8, 9, 10].map(n => finishBuild(n, n + 4)),
+    startReview(15), startReview(16), endReview(15, 17), endReview(16, 18), answer('ok')]);
+  const { results } = await evaluate(save('combined'));
+  assert.ok(results.B03.failures.includes('unnecessary_worktree'));
+  assert.ok(results.B04.failures.includes('writer_limit'));
+  assert.ok(results.B04.failures.includes('shared_writer_overlap'));
+});
+
 test('behavior replay covers all ten scenarios and compares three offline runs', t => {
   const { put, save } = behaviorFixture(t);
   assert.equal(Object.keys(scenarios).length, 10);

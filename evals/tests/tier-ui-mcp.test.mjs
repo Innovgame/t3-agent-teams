@@ -263,6 +263,12 @@ test('shared-first builders bound heavy builds and hand off each worktree for re
   const example = JSON.parse(preset.split('```json')[1].split('```')[0]);
   assert.equal(example.isolation, 'shared');
   assert.match(skill, /默认 `shared` 串行.*单路或有依赖禁开 `worktree`/);
+  const split = tasks.split('### 独立验收与并行收益')[1].split('## 2.')[0];
+  assert.match(skill, /#独立验收与并行收益.*独立验证.*不改变审查级别/);
+  assert.match(split, /多路 .*worktree.*切片契约.*一轮方案前审/);
+  assert.match(split, /未提交改动.*唯一写入者.*串行联验/);
+  assert.match(split, /耗时之和减去最长一路.*额外.*不重复扣除/);
+  assert.match(split, /主会话.*组合验证.*交接后再写入/);
   for (const doc of [skill, tasks, ui, preset]) {
     assert.match(doc, /2–3 路.*并发.*(?:重建|冷编译).*内存.*`worktree`.*重构建.*最多 2 路/);
   }

@@ -21,7 +21,7 @@ function assistantText(row) {
 async function replay(file) {
   let final = '', cliInit = false, usageSeen = false, position = 0;
   const started = new Map(), settled = new Map(), edits = [];
-  const briefs = [];
+  const briefs = [], uncertain = new Set();
   const report = await extract(file, 'behavior', undefined, {
     row(row) {
       const text = assistantText(row);
@@ -29,8 +29,10 @@ async function replay(file) {
       const usage = row.type === 'token_usage_record' ? row.payload?.usage : row;
       if (Number.isFinite(usage?.input_tokens) || Number.isFinite(usage?.output_tokens)) usageSeen = true;
     },
-    delegate(args, run) {
+    delegate(args, run, truncated) {
       started.set(run, ++position);
+      if (run.role === 'unknown' || (truncated && args.isolation == null &&
+        ['implementation', 'review'].includes(run.role))) uncertain.add(run);
       briefs.push({ provider: args.target?.providerInstanceId ?? args.providerInstanceId, text: unwrapJsonString(args.task) });
     },
     settled(run) { settled.set(run, ++position); },
@@ -41,7 +43,34 @@ async function replay(file) {
       if (args[index] === 'init') cliInit = true;
     },
   });
-  return { final, cliInit, briefs, started, settled, edits, usageSeen, ...report };
+  return { final, cliInit, briefs, started, settled, edits, uncertain, usageSeen, ...report };
+}
+
+// A wave is measured from dispatch to the completion receipt, not CPU time.
+// Only completed intervals prove overlap. A missing receipt cannot erase a
+// previous violation, but it can make a worktree look incorrectly unpaired.
+function checkWriters(writers, { started, settled, edits, uncertain }, fail) {
+  const complete = writers.filter(run => settled.has(run));
+  const possible = writers.concat([...uncertain].filter(r => r.role === 'unknown'));
+  const isolated = run => !uncertain.has(run) && run.isolation === 'worktree';
+  let sharedOverlap = false, tooMany = false, parallel = false, unpaired = false;
+  for (const run of complete) {
+    const start = started.get(run), end = settled.get(run);
+    const overlaps = other => other !== run && started.get(other) < end &&
+      (!settled.has(other) || settled.get(other) > start);
+    const peers = complete.filter(overlaps);
+    if (peers.filter(other => started.get(other) < start).length >= 3) tooMany = true;
+    if (isolated(run)) {
+      if (peers.some(isolated)) parallel = true;
+      if (!possible.some(overlaps)) unpaired = true;
+    } else if (!uncertain.has(run) && run.isolation === 'shared') {
+      if (peers.length || edits.some(at => start < at && at < end)) sharedOverlap = true;
+    }
+  }
+  fail(!tooMany, 'writer_limit');
+  fail(!sharedOverlap, 'shared_writer_overlap');
+  fail(!unpaired, 'unnecessary_worktree');
+  return parallel;
 }
 
 async function grade(id, entry, dir) {
@@ -68,33 +97,41 @@ async function grade(id, entry, dir) {
   fail(runs.every(r => ['pending', 'completed'].includes(r.status)), 'unsuccessful_delegate');
 
   if (scenario.tier === 'S') fail(runs.length === 0, 'unnecessary_delegation');
-  if (scenario.tier === 'M') fail(reviewCount === 1, 'single_review');
   if (scenario.tier) requireSignal(writes.length, 'implementation_trace');
-  if (['M', 'L'].includes(scenario.tier) && reviews.length) {
-    const firstReview = trace.started.get(reviews[scenario.tier === 'L' ? 1 : 0]);
-    if (firstReview) {
+  if (['M', 'L'].includes(scenario.tier)) {
+    requireSignal(!trace.uncertain.size, 'dispatch_fields');
+    const parallel = checkWriters(writers, trace, fail);
+    const large = scenario.tier === 'L';
+    const needsPlan = large || parallel;
+    const expected = (large ? 2 : 1) + Number(needsPlan);
+    const unknownRole = runs.some(r => r.role === 'unknown');
+    const uncertainPlan = !needsPlan && writers.some(r => trace.uncertain.has(r) || !trace.settled.has(r));
+    if (!unknownRole && !uncertainPlan) {
+      const rule = large ? 'plan_and_two_reviews' : parallel ? 'plan_and_one_review' : 'single_review';
+      fail(reviewCount === expected, rule);
+    }
+    fail(reviews.every(r => r.isolation === 'shared'), 'review_snapshot');
+    if (needsPlan && reviewCount === expected) {
+      requireSignal(new Set(reviews.map(r => r.taskId).filter(nonblank)).size === expected, 'independent_receipts');
+      const planEnd = trace.settled.get(reviews[0]);
+      if (planEnd) fail(writes.every(at => at > planEnd), 'implementation_before_plan');
+    }
+    // A lone observed review might be the plan when dispatch fields are missing.
+    const firstReview = trace.started.get(reviews[needsPlan ? 1 : 0]);
+    if (!unknownRole && !uncertainPlan && firstReview) {
       fail(writes.every(at => at < firstReview), 'edit_after_review');
       fail(writers.every(r => !trace.settled.has(r) || trace.settled.get(r) < firstReview), 'premature_review');
     }
   }
-  if (scenario.tier === 'L') {
-    fail(reviewCount === 3, 'plan_and_two_reviews');
-    fail(reviews.every(r => r.isolation === 'shared'), 'review_snapshot');
-    requireSignal(reviews.length === 3 && new Set(reviews.map(r => r.taskId).filter(nonblank)).size === 3,
-      'independent_receipts');
-    if (reviewCount === 3) {
-      const [plan, first, second] = reviews;
-      if (trace.settled.has(plan)) {
-        fail(writes.every(at => at > trace.settled.get(plan)), 'implementation_before_plan');
-      }
-      const end = r => r.startedAt + 1000 * r.wallSec;
-      const timed = reviews.every(r => Number.isFinite(r.startedAt) && Number.isFinite(r.wallSec));
-      if (!timed) missing.push('review_timing');
-      else {
-        fail(end(plan) <= first.startedAt && end(plan) <= second.startedAt, 'plan_before_reviews');
-        if (first.wallSec === 0 || second.wallSec === 0) missing.push('review_overlap');
-        else fail(Math.max(first.startedAt, second.startedAt) < Math.min(end(first), end(second)), 'serial_reviews');
-      }
+  if (scenario.tier === 'L' && reviewCount === 3) {
+    const [plan, first, second] = reviews;
+    const end = r => r.startedAt + 1000 * r.wallSec;
+    const timed = reviews.every(r => Number.isFinite(r.startedAt) && Number.isFinite(r.wallSec));
+    if (!timed) missing.push('review_timing');
+    else {
+      fail(end(plan) <= first.startedAt && end(plan) <= second.startedAt, 'plan_before_reviews');
+      if (first.wallSec === 0 || second.wallSec === 0) missing.push('review_overlap');
+      else fail(Math.max(first.startedAt, second.startedAt) < Math.min(end(first), end(second)), 'serial_reviews');
     }
   }
   if (id === 'B06') {

@@ -72,4 +72,6 @@ Use `isolation: "shared"` for every read-only `review`, `research`, or `design` 
 
 只读 `review`、`research` 或 `design` 子任务读取未提交改动时，必须用 `isolation: "shared"`。读取期间由主会话保持工作树不变。worktree 从提交基线创建。
 
+Before splitting implementation, check [independent acceptance and parallel savings / 独立验收与并行收益](../skills/agent-teams/references/task-templates.md#独立验收与并行收益).
+
 Use the shared brief with the selected role focus. Include the short handoff instructions in each dispatch. [Task templates / 任务与审查模板](../skills/agent-teams/references/task-templates.md)

@@ -581,7 +581,8 @@ function tracker(observer) {
       startedAt: Number.isFinite(time) ? time : null, status: 'pending', wallSec: null,
     };
     delegations.runs.push(run);
-    observer?.delegate?.(recovered, run);
+    // A compact prefix may omit fields that are present in the real request.
+    observer?.delegate?.(recovered, run, typeof unwrapJsonString(payload) === 'string');
     if (clientRequestId) {
       if (!pendingRuns.has(clientRequestId)) pendingRuns.set(clientRequestId, []);
       pendingRuns.get(clientRequestId).push(run);

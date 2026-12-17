@@ -124,6 +124,7 @@ bash ./t3-agent-teams/scripts/install.sh
    - 任意代码仓库首次派发 `delegate_task` 前（含纯只读架构评估、实施与审查），主会话先执行内置的 [ensure-codegraph.ps1](skills/agent-teams/scripts/ensure-codegraph.ps1) / [ensure-codegraph.sh](skills/agent-teams/scripts/ensure-codegraph.sh)：常规预检**先写入**本仓本地排除文件（`git rev-parse --git-path info/exclude`）再非交互执行 `codegraph init --yes --local-only`（并禁用无 watch 时的自动 Git hooks 写入），彻底不污染 `git status`、`git diff`、Git hooks 与团队 `.gitignore`。派发 M/L 级审查前执行 `-Sync` / `--sync`，并将状态填入模板必填 `CodeGraph:` 字段；子任务优先用 `codegraph_explore` MCP，宿主因工具预算截断未加载 MCP 时直接走只读 CLI（`explore / node / callers / impact / affected`）。
    - 用户明确禁止**任何磁盘写入**时，首次预检及审查前均改传 `-ReadOnly` / `--read-only`，零写入检测既有索引，与 `-Sync` / `--sync` 互斥。
 4. **优先共享工作树与隔离交接。**
+   - 拆分前核对[独立验收与并行收益](skills/agent-teams/references/task-templates.md#独立验收与并行收益)。实现和对应回归由同一人负责。用就绪切片耗时之和减去最长一路，与额外准备、资源争用和合回耗时比较。各路可独立验证时，仅串行执行需要独占资源的联验。
    - 单线、有依赖或重构建默认用 `shared` 串行。仅当 2–3 路无冲突写入确需并发、提交基线及依赖产物就绪，且节省的时间足以抵消检出、冷编译和内存开销时，才用 `worktree`。重构建最多 2 路。
    - `shared` 保留工作树改动。隔离实施者跑通门禁后在本地原子提交，回报 `worktreePath`、`branch` 与 `commit SHA`（禁止 push）。主会话按依赖顺序合回并验证组合门禁。
    - 使用 Node.js 20+ 和 Git 对单仓只读巡检，指定可信集成分支的完整引用。运行 [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) 并传入 `-RepoPath . -BaseRef refs/heads/main -Json`，或运行 [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) 并传入 `--repo . --base-ref refs/heads/main --json`。默认仅考虑 `~/.t3/worktrees` 下的 `t3/` 分支。移除前须[逐项核验并取得用户确认](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop)。
