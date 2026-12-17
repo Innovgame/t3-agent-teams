@@ -192,6 +192,10 @@ bash ./scripts/install.sh
 - **全局 CodeGraph 规则自动对齐：** 未传 `-SkipCodeGraph` / `--skip-codegraph` 时，安装器在运行 `codegraph install` 后会以原子替换方式仅更新 `~/.gemini/GEMINI.md`、`CLAUDE.md`（兼容 `CLAUDE_CONFIG_DIR`）与 `AGENTS.md`（兼容 `CODEX_HOME`）中 `<!-- CODEGRAPH_START --> ... <!-- CODEGRAPH_END -->` 块内的无条件跳过语句，保留原有符号链接、文件权限与 UTF-8 BOM，不改动用户其他规则。v1.0.0 老用户重跑一次安装器即可自动完成对齐（`Copy` 目标如默认 Windows `gemini` / `t3-antigravity` 需加 `-Force` / `--force`，旧目录会先移至扫描外备份目录）。
 - **T3 Code 注册 CodeGraph MCP：** 在 T3 Code MCP 设置或通过 `t3_mcp_server_update` 注册 `codegraph`，命令填 `codegraph`、参数填 `serve --mcp --no-telemetry`（Windows 上通过 npm 安装后也可用 `node` 直启 `npm prefix -g` 下的 `node_modules/@colbymchenry/codegraph/npm-shim.js`）。
 
+## 长任务断点恢复
+
+在本仓用 Rust 1.89+ 执行 `cargo install --locked --path crates/agent-teams-cli` 可单独安装 CLI。在目标仓运行 `agent-teams snapshot` 查看工作树指纹。按[断点手册](skills/agent-teams/references/checkpoints.md)在派发前保存任务，接手时用原线程和运行 ID 恢复。恢复只核对 Git 输入与指定的验收版本，不自动派发。
+
 ## 自定义模型预设
 
 安装时用 `-InitConfig` / `--init-config` 创建 `~/.t3/agent-teams.json`，也可在仓库根目录运行以下命令初始化并校验。

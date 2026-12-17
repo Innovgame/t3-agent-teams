@@ -4,6 +4,8 @@
 
 ## 运行时解析与容错细则
 
+多波次实施、双盲审和跨线程交接按[断点手册](./checkpoints.md)处理。先保存整波请求，再连续派发。收到唤醒后补记回执和结果。无 CLI 时继续使用结构化交接。
+
 1. 每个线程首次 `delegate_task` 前先调用一次 `orchestrator_capabilities`，再运行 [resolve-models.ps1](../scripts/resolve-models.ps1) `-RepoPath <目标仓> -Json` 或 macOS/Linux 的 [resolve-models.sh](../scripts/resolve-models.sh) `--repo <目标仓> --json`。
    读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
 2. 用户当轮明确指定的模型优先。`delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。

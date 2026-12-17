@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/agent-teams-core", "crates/agent-teams-cli"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+serde_json = "1"
+tempfile = "3"

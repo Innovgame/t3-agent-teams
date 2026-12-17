@@ -192,6 +192,10 @@ bash ./scripts/install.sh
 - **Global CodeGraph rule alignment:** Unless `-SkipCodeGraph` / `--skip-codegraph` is set, the installers run `codegraph install` and atomically update only the single skip sentence inside `<!-- CODEGRAPH_START --> ... <!-- CODEGRAPH_END -->` in `~/.gemini/GEMINI.md`, `CLAUDE.md` (respecting `CLAUDE_CONFIG_DIR`), and `AGENTS.md` (respecting `CODEX_HOME`) while preserving symlinks, file permissions, and UTF-8 BOM. Existing v1.0.0 users should rerun the installer once (passing `-Force` / `--force` for `Copy` targets such as default Windows `gemini` / `t3-antigravity`, which moves the previous copy to the out-of-scan backup directory) to pick up this alignment.
 - **T3 Code MCP registration:** Register `codegraph` in T3 Code MCP settings or via `t3_mcp_server_update` with command `codegraph` and args `serve --mcp --no-telemetry` (on Windows with npm, you can also use `node` with the absolute path to `node_modules/@colbymchenry/codegraph/npm-shim.js` under `npm prefix -g`).
 
+## Recover long tasks
+
+Install the optional Rust CLI from this repository with `cargo install --locked --path crates/agent-teams-cli` (Rust 1.89+). Run `agent-teams snapshot` in a Git worktree. The [checkpoint guide](skills/agent-teams/references/checkpoints.md) covers recording a wave before dispatch and resuming by original thread and run ID. Recovery checks Git inputs and the supplied spec version. It never launches agents.
+
 ## Customize the preset
 
 Create `~/.t3/agent-teams.json` with `-InitConfig` / `--init-config` during installation, or run these commands from the checkout to initialize and validate it.

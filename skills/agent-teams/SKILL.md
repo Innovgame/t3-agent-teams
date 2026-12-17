@@ -34,6 +34,8 @@ description: >-
 
 ## T3 Code 委派协议
 
+- 长任务派发前和恢复时按[断点手册](./references/checkpoints.md)记录及核对。
+
 - 每波重跑 `resolve-models`，暂停 `blocked` 角色。无法跨家族时，仅用户授权或 `temporary.allowSameFamilyReview=true` 可同家族独立审查，披露缺口，保留双盲与读图门禁。按[运行时解析与容错细则](./references/task-templates.md#运行时解析与容错细则)预检。用户当轮指定优先，配置非法即停；需批准的覆写先确认，仅按 `trustedFallbacks` 兜底。
 - 压缩后首次 `delegate_task` 前核对 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 及各 provider 的 `target.options`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，禁猜键名。
 - 按表选 `role`。子 Agent 不继承对话，按[模板](./references/task-templates.md)写自包含 `task`，附证据或精确引用，必填 `CodeGraph:`。

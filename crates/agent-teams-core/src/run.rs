@@ -1,0 +1,319 @@
+use crate::Snapshot;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub worktree: String,
+    pub thread: String,
+    pub run: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Budget {
+    PlanReview,
+    Repair,
+    ReReview,
+    VisualRepair,
+    Restart,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Dispatching,
+    Running,
+    Completed,
+    Blocked,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Review,
+    Build,
+    Check,
+    Research,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attempt {
+    kind: Kind,
+    wave: String,
+    request: String,
+    host: Option<String>,
+    status: Status,
+    spec: String,
+    input: String,
+    output: Option<String>,
+    note: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub version: u32,
+    pub scope: Scope,
+    pub revision: u64,
+    baseline: Snapshot,
+    phase: String,
+    next: String,
+    spent: Vec<Budget>,
+    tasks: BTreeMap<String, Vec<Attempt>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    phase: Option<String>,
+    next: Option<String>,
+    #[serde(default)]
+    spend: Vec<Budget>,
+    #[serde(default)]
+    events: Vec<Event>,
+}
+
+impl Update {
+    pub(crate) fn needs_snapshot(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, Event::Dispatch { .. }))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+enum Event {
+    Dispatch {
+        task: String,
+        request: String,
+        kind: Kind,
+        wave: String,
+        snapshot: String,
+    },
+    Ack {
+        request: String,
+        host: String,
+    },
+    Finish {
+        request: String,
+        status: Status,
+        note: String,
+        output: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Recovery<'a> {
+    pub state: &'a Run,
+    pub current: Snapshot,
+    pub actions: BTreeMap<&'a str, &'static str>,
+    pub repair_rounds_remaining: u8,
+}
+
+pub(crate) fn check_text(s: &str) -> Result<()> {
+    ensure!(
+        !s.trim().is_empty() && s.len() <= 4096,
+        "expected 1–4096 bytes of nonblank text"
+    );
+    Ok(())
+}
+
+impl Run {
+    pub(crate) fn new(scope: Scope, baseline: Snapshot) -> Self {
+        Self {
+            version: 1,
+            scope,
+            revision: 0,
+            baseline,
+            phase: "init".into(),
+            next: "plan".into(),
+            spent: Vec::new(),
+            tasks: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(self.version == 1, "unsupported state version");
+        let mut counts = BTreeMap::<Budget, usize>::new();
+        for &budget in &self.spent {
+            let count = counts.entry(budget).or_default();
+            *count += 1;
+            let limit = if budget == Budget::Restart { 2 } else { 1 };
+            ensure!(*count <= limit, "round already spent");
+        }
+        let mut requests = BTreeSet::new();
+        let mut hosts = BTreeSet::new();
+        for attempts in self.tasks.values() {
+            ensure!(!attempts.is_empty(), "empty task history");
+            for (n, a) in attempts.iter().enumerate() {
+                ensure!(requests.insert(&a.request), "duplicate request");
+                if let Some(host) = &a.host {
+                    check_text(host)?;
+                    ensure!(hosts.insert(host), "duplicate host task ID");
+                }
+                ensure!(
+                    (a.status == Status::Completed) == a.output.is_some(),
+                    "inconsistent output snapshot"
+                );
+                if let Some(output) = &a.output {
+                    blake3::Hash::from_hex(output).context("invalid output snapshot")?;
+                    ensure!(
+                        a.kind == Kind::Build || output == &a.input,
+                        "read-only snapshot mismatch"
+                    );
+                }
+                ensure!(
+                    a.status != Status::Running || a.host.is_some(),
+                    "missing host ID"
+                );
+                ensure!(
+                    n + 1 == attempts.len() || !a.pending(),
+                    "superseded pending attempt"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        update: Update,
+        spec: &str,
+        snapshot: Option<&str>,
+    ) -> Result<()> {
+        check_text(spec)?;
+        if let Some(phase) = update.phase {
+            check_text(&phase)?;
+            self.phase = phase;
+        }
+        if let Some(next) = update.next {
+            check_text(&next)?;
+            self.next = next;
+        }
+        self.spent.extend(update.spend);
+        for event in update.events {
+            match event {
+                Event::Dispatch {
+                    task,
+                    request,
+                    kind,
+                    wave,
+                    snapshot: input,
+                } => {
+                    for value in [&task, &request, &wave] {
+                        check_text(value)?;
+                    }
+                    ensure!(
+                        Some(input.as_str()) == snapshot,
+                        "dispatch snapshot changed"
+                    );
+                    let history = self.tasks.entry(task).or_default();
+                    if let Some(last) = history.last() {
+                        ensure!(
+                            !last.pending(),
+                            "reconcile existing request before redispatch"
+                        );
+                    }
+                    history.push(Attempt {
+                        kind,
+                        wave,
+                        request,
+                        host: None,
+                        status: Status::Dispatching,
+                        spec: spec.into(),
+                        input,
+                        output: None,
+                        note: None,
+                    });
+                }
+                Event::Ack { request, host } => {
+                    check_text(&host)?;
+                    let a = self.pending(&request)?;
+                    ensure!(
+                        a.status == Status::Dispatching,
+                        "request already acknowledged"
+                    );
+                    a.status = Status::Running;
+                    a.host = Some(host);
+                }
+                Event::Finish {
+                    request,
+                    status,
+                    note,
+                    output,
+                } => {
+                    check_text(&note)?;
+                    let a = self.pending(&request)?;
+                    ensure!(
+                        matches!(status, Status::Completed | Status::Failed | Status::Blocked),
+                        "expected terminal status"
+                    );
+                    if status == Status::Completed {
+                        if a.kind == Kind::Build {
+                            // A delayed receipt must keep the actual output, even after later edits.
+                            a.output = Some(output.context("build requires output snapshot")?);
+                        } else {
+                            ensure!(output.is_none(), "read-only work is bound to its input");
+                            a.output = Some(a.input.clone());
+                        }
+                    } else {
+                        ensure!(output.is_none(), "only a completed build has output");
+                    }
+                    a.note = Some(note);
+                    a.status = status;
+                }
+            }
+        }
+        self.revision = self.revision.checked_add(1).context("revision exhausted")?;
+        self.validate()
+    }
+
+    fn pending(&mut self, request: &str) -> Result<&mut Attempt> {
+        self.tasks
+            .values_mut()
+            .filter_map(|attempts| attempts.last_mut())
+            .find(|a| a.request == request && a.pending())
+            .context("unknown or settled request")
+    }
+
+    pub fn resume(&self, spec: &str, current: Snapshot) -> Result<Recovery<'_>> {
+        check_text(spec)?;
+        let mut actions = BTreeMap::new();
+        for (task, attempts) in &self.tasks {
+            let last = attempts.last().context("empty task history")?;
+            let action = match last.status {
+                Status::Dispatching | Status::Running => "reconcile_host",
+                Status::Blocked => "blocked",
+                Status::Completed
+                    if last.spec == spec && last.output.as_ref() == Some(&current.id) =>
+                {
+                    "reuse"
+                }
+                Status::Completed => "stale",
+                Status::Failed if last.kind == Kind::Build => "inspect_changes",
+                Status::Failed if last.spec == spec && last.input == current.id => {
+                    "retry_candidate"
+                }
+                Status::Failed => "replan",
+            };
+            actions.insert(task.as_str(), action);
+        }
+        Ok(Recovery {
+            state: self,
+            current,
+            actions,
+            repair_rounds_remaining: u8::from(!self.spent.contains(&Budget::Repair)),
+        })
+    }
+}
+impl Attempt {
+    fn pending(&self) -> bool {
+        matches!(self.status, Status::Running | Status::Dispatching)
+    }
+}

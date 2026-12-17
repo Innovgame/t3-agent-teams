@@ -19,3 +19,6 @@ Desktop.ini
 
 # Local model overrides
 .t3-agent-teams.local.json
+
+# Cargo workspace
+/target/

@@ -9,6 +9,19 @@ permissions:
   contents: read
 
 jobs:
+  checkpoints:
+    name: Rust checkpoints (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+
   windows:
     name: Windows (PowerShell + Node)
     runs-on: windows-latest
@@ -167,6 +180,7 @@ jobs:
               "evals/BENCHMARKS.md",
               "skills/agent-teams/SKILL.md",
               "skills/agent-teams/references/task-templates.md",
+              "skills/agent-teams/references/checkpoints.md",
               "skills/agent-teams/references/ui-playbook.md"
             ];
             let missing = 0;
