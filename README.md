@@ -204,6 +204,7 @@ Default S/M/L workflows use T3 directly. The Rust CLI is optional. Use the [skil
 - Start with a short handoff. Use [checkpoints](skills/agent-teams/references/checkpoints.md) when progress needs to survive an interruption. Add [runtime controls](skills/agent-teams/references/runtime.md) to share capacity or cooldowns across sessions.
 - For explicitly requested [formal acceptance](skills/agent-teams/references/delivery.md), freeze a contract before editing. Existing contracts keep their original evidence and budget rules.
 - [Project notes and historical metrics](skills/agent-teams/references/insights.md) are opt-in. Install the CLI from this repository with `cargo install --locked --path crates/agent-teams-cli` (Rust 1.89+).
+- For projects using notes, `agent-teams knowledge recall --role orchestrator --id-prefix verify. --source Cargo.toml` finds relevant verification commands. Repeat `--source` to match any named file. Recall checks every source of each selected note and returns only IDs for stale entries. Check and rerun applicable commands in the current environment.
 
 ## Customize the preset
 

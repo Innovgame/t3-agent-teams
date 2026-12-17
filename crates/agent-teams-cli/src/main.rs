@@ -123,12 +123,18 @@ enum KnowledgeAction {
         #[arg(long)]
         revision: u64,
     },
-    /// Retrieve only entries whose sources still match.
+    /// Return matching current entries and stale IDs.
     Recall {
         #[arg(long)]
         role: String,
         #[arg(long)]
         category: Option<Category>,
+        /// Match a literal, case-sensitive knowledge ID prefix.
+        #[arg(long)]
+        id_prefix: Option<String>,
+        /// Match any listed repo-relative source exactly. Repeat for more paths.
+        #[arg(long)]
+        source: Vec<String>,
     },
     Remove {
         #[arg(long)]
@@ -175,9 +181,17 @@ fn main() -> Result<std::process::ExitCode> {
                 KnowledgeAction::Remove { revision, id } => {
                     serde_json::json!({"revision":book.remove(revision,&id)?}).to_string()
                 }
-                KnowledgeAction::Recall { role, category } => {
-                    serde_json::to_string_pretty(&book.recall(&role, category)?)?
-                }
+                KnowledgeAction::Recall {
+                    role,
+                    category,
+                    id_prefix,
+                    source,
+                } => serde_json::to_string_pretty(&book.recall_filtered(
+                    &role,
+                    category,
+                    id_prefix.as_deref(),
+                    &source,
+                )?)?,
             }
         }
         Action::Snapshot => serde_json::to_string_pretty(&repo.snapshot()?)?,

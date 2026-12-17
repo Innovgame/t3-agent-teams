@@ -169,6 +169,117 @@ fn shared_across_linked_worktrees_but_only_for_matching_files() {
 }
 
 #[test]
+fn filtered_recall_intersects_selectors_and_rechecks_all_sources() {
+    let f = Fixture::new();
+    let put = |rev: &str, id: &str, sources: Value, category: &str| {
+        let entry = json!({"id":id, "category":category, "kind":"discovery",
+            "text":format!("private {id}"), "sources":sources});
+        f.cli(&["knowledge", "put", "--revision", rev], entry)
+            .unwrap();
+    };
+    put("0", "verify.old", json!(["sample"]), "quick");
+    f.write("sample", "current");
+    put("1", "verify.current", json!(["sample"]), "quick");
+    put("2", "verify.both", json!(["sample", ".gitignore"]), "quick");
+    put("3", "verify.other", json!(["sample"]), "architecture");
+    put("4", "decision.local", json!(["sample"]), "quick");
+    put("5", "verify.ignore", json!([".gitignore"]), "quick");
+
+    let all = f
+        .cli(&["knowledge", "recall", "--role", "builder"], Value::Null)
+        .unwrap();
+    assert_eq!(all["current"].as_array().unwrap().len(), 5);
+    assert_eq!(all["stale"], json!(["verify.old"]));
+    let recall = |paths: &[&str]| {
+        let mut args = vec![
+            "knowledge",
+            "recall",
+            "--role",
+            "orchestrator",
+            "--id-prefix",
+            "verify.",
+            "--category",
+            "quick",
+        ];
+        for path in paths {
+            args.extend(["--source", path]);
+        }
+        f.cli(&args, Value::Null).unwrap()
+    };
+    let ids = |book: Value| {
+        book["current"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    let empty = json!({"revision":6, "current":[], "stale":[]});
+    assert_eq!(recall(&[]), recall(&["sample", ".gitignore"]));
+    assert_eq!(recall(&["sample", "sample"]), recall(&["sample"]));
+    assert_eq!(recall(&["sam"]), empty);
+    assert_eq!(recall(&["Sample"]), empty);
+    assert_eq!(
+        ids(recall(&["sample"])),
+        vec!["verify.both", "verify.current"]
+    );
+    assert_eq!(
+        ids(recall(&["sample", ".gitignore"])),
+        vec!["verify.both", "verify.current", "verify.ignore"]
+    );
+    assert_eq!(recall(&[".gitignore"])["stale"], json!([]));
+    assert_eq!(recall(&["sample"])["stale"], json!(["verify.old"]));
+
+    f.write(".gitignore", "changed");
+    let stale = recall(&["sample"]);
+    assert_eq!(stale["stale"], json!(["verify.both", "verify.old"]));
+    assert!(!stale.to_string().contains("private verify.both"));
+    assert_eq!(ids(stale), vec!["verify.current"]);
+    f.write(".gitignore", "ignored\n");
+    assert_eq!(recall(&[".gitignore"])["stale"], json!([]));
+    f.git(&["rm", "--cached", "-q", ".gitignore"]);
+    assert_eq!(
+        recall(&[".gitignore"]),
+        json!({"revision":6, "current":[],
+        "stale":["verify.both","verify.ignore"]})
+    );
+    fs::remove_file(f.root.join("sample")).unwrap();
+    assert_eq!(
+        recall(&["sample"])["stale"],
+        json!(["verify.both", "verify.current", "verify.old"])
+    );
+}
+
+#[test]
+fn recall_filters_validate_before_returning_an_empty_result() {
+    let f = Fixture::new();
+    let query = |role: &str, flag: &str, arg: &str| {
+        f.cli(
+            &["knowledge", "recall", "--role", role, flag, arg],
+            Value::Null,
+        )
+    };
+    for (flag, arg) in [
+        ("--source", "../bad"),
+        ("--source", "a\\b"),
+        ("--source", ""),
+        ("--id-prefix", ""),
+        ("--id-prefix", "verify/*"),
+    ] {
+        assert!(query("builder", flag, arg).is_err(), "{flag} {arg}");
+    }
+    assert!(
+        query("logic_reviewer", "--id-prefix", "missing")
+            .unwrap_err()
+            .contains("knowledge unavailable for this role")
+    );
+    assert_eq!(
+        query("builder", "--id-prefix", "verify.").unwrap(),
+        json!({"revision":0,"current":[],"stale":[]})
+    );
+}
+
+#[test]
 fn invalid_evidence_rejected_and_private_content_absent_from_other_commands() {
     let f = Fixture::new();
     f.write("untracked", "extra");

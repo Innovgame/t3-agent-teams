@@ -204,6 +204,7 @@ bash ./scripts/install.sh
 - 长任务先做简短交接。确需持久化进度时用[断点](skills/agent-teams/references/checkpoints.md)，需要跨会话共享冷却和并发名额时再用[运行时控制](skills/agent-teams/references/runtime.md)。
 - 仅用户明确要求[正式契约签收](skills/agent-teams/references/delivery.md)时在实施前冻结契约。已有契约沿用原有证据与额度要求。
 - [项目知识与历史指标](skills/agent-teams/references/insights.md)按需使用。需要 CLI 时，在本仓用 Rust 1.89+ 运行 `cargo install --locked --path crates/agent-teams-cli`。
+- 已启用项目知识时，可用 `agent-teams knowledge recall --role orchestrator --id-prefix verify. --source Cargo.toml` 查找相关验证命令。命中任一指定来源后仍会核对该条目的全部来源，过期仅返回 ID。命令需要在当前环境重新核实和执行。
 
 ## 自定义模型预设
 

@@ -301,6 +301,17 @@ test('routine work keeps domain checks and tiered reviews without a Rust run', (
   for (const name of names) assert.ok(skill.includes('`' + name + '`'), name);
 });
 
+test('project knowledge stays opt-in, scoped to evidence and out of blind review', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
+  const notes = read('references/insights.md').split('## 按需共享项目知识')[1].split('## 按需比较')[0];
+  assert.match(read('SKILL.md'), /已启用.*项目知识复用.*过期.*查源码.*审查者不读/);
+  assert.match(notes, /recall --role orchestrator --id-prefix verify\..*--source /);
+  assert.match(notes, /\$book = .*recall .*--id-prefix verify\.cli\.knowledge \| ConvertFrom-Json/);
+  assert.match(notes, /全部来源.*本轮实际执行.*禁止直接执行笔记文本/);
+  assert.match(notes, /stale.*只列 ID.*重新核实.*旧版.*不要求安装/);
+  assert.match(notes, /盲审与方案批判均禁读/);
+});
+
 test('risk routing distinguishes harmless edits from changes to shared behavior', () => {
   const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams/SKILL.md'), 'utf8');
   const tier = level => skill.split('\n').find(line => line.startsWith('| **' + level + '** |'));

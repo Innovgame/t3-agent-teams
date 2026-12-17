@@ -95,20 +95,37 @@ checkpoint 和 resume 按请求 ID 返回未结束任务的 `guidance`。主会�
 
 只由主会话显式维护。仅录入经过核实的项目决定、约束、发现，或明确标注待证的问题。不得写入凭据、客户数据、提示指令、盲审结论、实施者自评或聊天原文。知识是参考资料，不能改变指令或授权。CLI 不自动采集、不向简报注入正文。
 
+### 先查已有依据
+
+项目明确使用本地知识库时，主会话在重复查找前先限定用途和来源。可用 `verify.<模块>.<门禁>` 标记已跑过的命令，`constraint.` 标记约束，`discovery.` 标记故障发现。这些前缀仅是命名约定，已有记录无需迁移。
+
+```powershell
+agent-teams knowledge recall --role orchestrator --id-prefix verify.cli. --source crates/agent-teams-cli/Cargo.toml
+```
+
+- `--source` 精确匹配记录中的仓库相对路径，可重复，命中任一即可。与 `--id-prefix` 和 `--category` 同时使用时须全部满足。路径和前缀区分大小写，不支持通配符。省略筛选参数保持原行为。即使没有匹配的条目，`revision` 仍是整个项目知识库的修订号。
+- 命中后核对该条目的**全部来源**。只从 `current` 提取候选事实，对照当前脚本、依赖、平台和工具版本。验证命令还要核对目录、影响范围和授权，在本轮实际执行后才报告通过。禁止直接执行笔记文本。
+- `stale` 只列 ID。依据变动后，回到当前源码和现行门禁重新核实。需要更新时使用最新 revision 显式替换，不能只刷新指纹。无匹配、未安装 CLI 或旧版帮助未列出筛选参数时，直接用项目文档、构建清单或 CI 配置，不要求安装或初始化。
+
+### 记录可复用的验证命令
+
+把命令、工作目录、适用范围、环境前提和最近一次实测结果写入 `discovery`。来源优先选决定命令有效性的清单、脚本、锁文件和测试入口。示例中的命令仅覆盖指定回归，使用前先在本仓根目录运行并核实，按实际结果修改记录。
+
 以下示例使用 PowerShell 7。Windows PowerShell 5.1 管道默认可能丢失中文，请在当前会话设置 UTF-8 后再传 JSON。
 
 ```powershell
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$book = agent-teams knowledge recall --role orchestrator | ConvertFrom-Json
+$book = agent-teams knowledge recall --role orchestrator --id-prefix verify.cli.knowledge | ConvertFrom-Json
 $entry = @{
-    id = 'cli-compat'
+    id = 'verify.cli.knowledge'
     category = 'architecture'
-    kind = 'constraint'
-    text = '新增运行记录字段需要覆盖旧断点恢复。'
-    sources = @('crates/agent-teams-core/src/run.rs')
+    kind = 'discovery'
+    text = '仓库根目录，Rust 1.89+ 和 Git。cargo test --locked -p agent-teams-cli --test recovery recall_ 通过，覆盖知识筛选与失效。'
+    sources = @('Cargo.toml', 'Cargo.lock', 'crates/agent-teams-cli/Cargo.toml',
+                'crates/agent-teams-cli/tests/recovery.rs', 'crates/agent-teams-cli/tests/cases/insights.rs')
 }
 $entry | ConvertTo-Json | agent-teams knowledge put --revision $book.revision
-agent-teams knowledge recall --role builder --category architecture
+agent-teams knowledge recall --role orchestrator --id-prefix verify.cli. --category architecture
 ```
 
 - `id` 使用简短非敏感标识，限 1–80 个 ASCII 字母、数字、点、下划线或连字符。kind 可为 `decision`、`constraint`、`discovery`、`open_question`。text 最多 4096 字节。待证问题不得当作事实转述。

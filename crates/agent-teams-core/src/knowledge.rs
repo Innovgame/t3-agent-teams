@@ -55,17 +55,26 @@ pub struct Knowledge<'a> {
     path: PathBuf,
 }
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+fn validate_source(path: &str) -> Result<()> {
+    check_text(path)?;
+    ensure!(
+        !path.contains(['\\', ':', '\0']) && path.split('/').all(|s| !matches!(s, "" | "." | "..")),
+        "invalid source"
+    );
+    Ok(())
+}
+
 impl Entry {
     fn validate(&self) -> Result<()> {
-        ensure!(
-            !self.id.is_empty()
-                && self.id.len() <= 80
-                && self
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
-            "invalid knowledge ID"
-        );
+        ensure!(valid_id(&self.id), "invalid knowledge ID");
         check_text(&self.text)?;
         ensure!(
             (1..=16).contains(&self.sources.len()),
@@ -73,13 +82,8 @@ impl Entry {
         );
         let mut seen = BTreeSet::new();
         for path in &self.sources {
-            check_text(path)?;
-            ensure!(
-                seen.insert(path)
-                    && !path.contains(['\\', ':', '\0'])
-                    && path.split('/').all(|s| !matches!(s, "" | "." | "..")),
-                "invalid or duplicate source"
-            );
+            validate_source(path)?;
+            ensure!(seen.insert(path), "invalid or duplicate source");
         }
         Ok(())
     }
@@ -95,6 +99,29 @@ impl Entry {
             })
             .collect()
     }
+}
+
+// Cache observations for one pass only. Two notes can have captured different
+// versions of the same file, so a match itself must never be cached by path.
+fn check_pass(
+    candidates: &mut Vec<Record>,
+    stale: &mut Vec<String>,
+    mut read: impl FnMut(&str) -> Option<String>,
+) {
+    let mut observed = BTreeMap::new();
+    candidates.retain(|record| {
+        let current = record.entry.sources.iter().all(|path| {
+            observed
+                .entry(path.clone())
+                .or_insert_with(|| read(path))
+                .as_ref()
+                .is_some_and(|hash| record.hashes.get(path) == Some(hash))
+        });
+        if !current {
+            stale.push(record.entry.id.clone());
+        }
+        current
+    });
 }
 
 impl<'a> Knowledge<'a> {
@@ -129,49 +156,59 @@ impl<'a> Knowledge<'a> {
     }
 
     pub fn recall(&self, role: &str, category: Option<Category>) -> Result<Recall> {
+        self.recall_filtered(role, category, None, &[])
+    }
+
+    /// Select by ID prefix and any exact recorded source, then verify every
+    /// source of each selected note against the current worktree.
+    pub fn recall_filtered(
+        &self,
+        role: &str,
+        category: Option<Category>,
+        id_prefix: Option<&str>,
+        sources: &[String],
+    ) -> Result<Recall> {
         ensure!(
             matches!(role, "orchestrator" | "builder" | "researcher" | "designer"),
             "knowledge unavailable for this role"
         );
+        if let Some(prefix) = id_prefix {
+            ensure!(valid_id(prefix), "invalid knowledge ID prefix");
+        }
+        for path in sources {
+            validate_source(path)?;
+        }
         let book = self.load()?;
-        let tracked = self.repo.tracked_files()?;
-        let mut candidates = Vec::new();
-        let mut result = Recall {
-            revision: book.revision,
-            current: vec![],
-            stale: vec![],
-        };
-        for (id, record) in book.entries {
-            if category.is_some_and(|c| c != record.entry.category) {
-                continue;
+        let mut candidates: Vec<_> = book
+            .entries
+            .into_values()
+            .filter(|record| {
+                let entry = &record.entry;
+                category.is_none_or(|c| c == entry.category)
+                    && id_prefix.is_none_or(|prefix| entry.id.starts_with(prefix))
+                    && (sources.is_empty()
+                        || entry.sources.iter().any(|path| sources.contains(path)))
+            })
+            .collect();
+        let mut stale = Vec::new();
+        for _ in 0..2 {
+            if candidates.is_empty() {
+                break;
             }
-            if record
-                .entry
-                .proof(self.repo, &tracked)
-                .is_ok_and(|proof| proof == record.hashes)
-            {
-                candidates.push(record);
-            } else {
-                result.stale.push(id);
-            }
-        }
-        // Recheck early sources after hashing later files.
-        if !candidates.is_empty() {
             let tracked = self.repo.tracked_files()?;
-            for record in candidates {
-                if record
-                    .entry
-                    .proof(self.repo, &tracked)
-                    .is_ok_and(|p| p == record.hashes)
-                {
-                    result.current.push(record.entry);
-                } else {
-                    result.stale.push(record.entry.id);
+            check_pass(&mut candidates, &mut stale, |path| {
+                if !tracked.contains(path) {
+                    return None;
                 }
-            }
-            result.stale.sort();
+                self.repo.evidence_hash(path).ok()
+            });
         }
-        Ok(result)
+        stale.sort();
+        Ok(Recall {
+            revision: book.revision,
+            current: candidates.into_iter().map(|record| record.entry).collect(),
+            stale,
+        })
     }
 
     fn update(&self, revision: u64, change: impl FnOnce(&mut Book) -> Result<()>) -> Result<u64> {
@@ -205,5 +242,39 @@ impl<'a> Knowledge<'a> {
             ensure!(book.entries.remove(id).is_some(), "unknown knowledge ID");
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_evidence_is_read_once_per_pass_but_rechecked_after_changes() {
+        let mut records: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|id| Record {
+                entry: Entry {
+                    id: id.into(),
+                    category: Category::Quick,
+                    kind: Kind::Discovery,
+                    text: "local test command".into(),
+                    sources: vec!["manifest".into()],
+                },
+                hashes: BTreeMap::from([("manifest".into(), "original".into())]),
+            })
+            .collect();
+        let mut stale = Vec::new();
+        let mut reads = 0;
+        for hash in ["original", "changed"] {
+            check_pass(&mut records, &mut stale, |path| {
+                assert_eq!(path, "manifest");
+                reads += 1;
+                Some(hash.to_owned())
+            });
+        }
+        assert_eq!(reads, 2);
+        assert!(records.is_empty());
+        assert_eq!(stale, ["a", "b"]);
     }
 }

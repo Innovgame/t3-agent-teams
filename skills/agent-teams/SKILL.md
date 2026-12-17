@@ -55,6 +55,7 @@ description: >-
 ### 1. 探索与方案
 
 - 目标清楚时直接实施。复杂权衡、陌生接口、长日志再派调研。CodeGraph 就绪时先用 `codegraph_explore` 或 CLI，未覆盖再定向读源码。关键结论附 `file:line` 或图谱证据，假设标待证。
+- 项目已启用[项目知识复用](./references/insights.md#按需共享项目知识)且需要重查验证命令或历史约束时，主会话按来源和用途定向查找。核对当前依据后再用，缺失或过期就查源码。审查者不读笔记。
 - 考虑拆分时先按[独立验收与并行收益](./references/task-templates.md#独立验收与并行收益)核对前置产物、写入归属和验证资源。只把已就绪、能独立验证且预计缩短总耗时的切片放在同一波。实施拆分不改变审查级别。
 - 并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度/联网用 `researcher`，源码与边界用 `logic_reviewer` 的 `plan_critique` 或 `plan_critique_high_risk`，均用 `role: "research"`。同质机械分片可同模型。
 - 高风险方案、跨核心模块联动、公共接口/Schema 变更、并发状态机、鉴权、多工作树契约或用户要求时，实施前只做一轮独立[方案审查](./references/task-templates.md#2-方案前置对抗审查--codex-gpt-63-astra默认-high--核心高风险-xhigh)。核对实际作者与审查者跨家族。破坏性操作、重大接口变更或实质路线分歧先确认。
