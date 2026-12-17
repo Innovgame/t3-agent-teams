@@ -285,7 +285,7 @@ test('routine work keeps domain checks and tiered reviews without a Rust run', (
   assert.doesNotMatch(skill, /--runtime|--contract|agent-teams (init|checkpoint|verify|metrics|knowledge)/);
   assert.match(skill, /^\| \*\*S\*\*.*验证.*无需委派/m);
   assert.match(skill, /^\| \*\*M\*\*.*一位独立.*logic_reviewer.*核验 diff.*全 Astra.*单审/m);
-  assert.match(skill, /^\| \*\*L\*\*.*协议、配置、契约、生成器.*logic_reviewer.*global_reviewer.*并行双盲审/m);
+  assert.match(skill, /^\| \*\*L\*\*.*logic_reviewer.*global_reviewer.*并行双盲审/m);
   assert.match(skill, /重跑相关验证.*普通修复无需登记额度/);
   assert.match(tasks, /已有契约继续履行.*不能.*跳过阻塞项/);
   assert.match(read('references/delivery.md'), /M 必须声明 logic.*同家族.*global/);
@@ -293,6 +293,40 @@ test('routine work keeps domain checks and tiered reviews without a Rust run', (
   const names = Array.from(categories, m => m[1]);
   assert.equal(names.length, 7);
   for (const name of names) assert.ok(skill.includes('`' + name + '`'), name);
+});
+
+test('risk routing distinguishes harmless edits from changes to shared behavior', () => {
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams/SKILL.md'), 'utf8');
+  const tier = level => skill.split('\n').find(line => line.startsWith('| **' + level + '** |'));
+  assert.match(tier('S'), /配置注释.*跨包.*拼写/);
+  assert.match(tier('M'), /局部行为.*回归/);
+  for (const risk of ['公共 API', '协议', '鉴权', '并发', '全面审查']) {
+    assert.ok(tier('L').includes(risk), risk);
+  }
+  assert.match(skill, /单文件.*并发.*L/);
+  assert.match(skill, /配置.*生成器.*下游/);
+});
+
+test('briefs share a short handoff and independent review template', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const skill = read('SKILL.md');
+  const tasks = read('references/task-templates.md');
+  const handoff = tasks.split('\n').find(line => line.startsWith('> 首行选 '));
+  for (const status of ['DONE', 'DONE_WITH_CONCERNS', 'NEEDS_CONTEXT', 'BLOCKED']) {
+    assert.ok(skill.includes('`' + status + '`'), status);
+    assert.ok(handoff?.includes(status + '（'), status);
+  }
+  assert.doesNotMatch(tasks, /直接输出 PASS/);
+  assert.match(tasks, /必需验证.*未通过.*BLOCKED/);
+  assert.match(tasks, /不替代.*验收/);
+  const reviews = tasks.split('## 4.')[1].split('## 7.')[0];
+  assert.match(reviews, /\(#子任务短回报\).*共用文本.*本路焦点/);
+  assert.equal(reviews.match(/10–15/g)?.length, 1);
+  assert.match(reviews, /独立只读.*不派生/);
+  assert.match(reviews, /logic_reviewer.*竞态/);
+  assert.match(reviews, /global_reviewer.*调用方/);
+  assert.match(reviews, /触发条件.*影响.*证据/);
+  assert.match(reviews, /先独立.*再.*首审/);
 });
 
 test('parallel research reuses the resolved logic reviewer across model families', () => {

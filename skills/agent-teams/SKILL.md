@@ -21,13 +21,15 @@ description: >-
 
 ## S / M / L 审查路由
 
+先判断行为变化、故障波及范围和验证难度。优先检查 L，只有能证明低风险且容易验证才选 S，其余选 M。新证据扩大影响时升级。
+
 | 级别 | 场景 | 默认流程 |
 | --- | --- | --- |
-| **S** | 低风险局部小修 | 主会话直接改、跑针对性验证、核对 diff，无需委派。 |
-| **M** | 单包或单模块常规功能、局部多文件修改 | 实施和验证后，派一位独立只读 `logic_reviewer`，主会话核验 diff。已授权全 Astra 时仍单审。 |
-| **L** | 跨 ≥2 个包或核心模块、合并并行切片、公共 API、协议、配置、契约、生成器、安全/脱敏/鉴权、核心架构、复杂重构或用户要求全面审查 | 按需调研与方案前审，实施验证后 `logic_reviewer` 与 `global_reviewer` 并行双盲审。 |
+| **S** | 低风险、可直接核对，如只改配置注释或跨包修正文案拼写 | 主会话直接改、跑针对性验证、核对 diff，无需委派。 |
+| **M** | 局部行为变化，影响边界明确，可用针对性回归覆盖，如修复表单校验 | 实施和验证后，派一位独立只读 `logic_reviewer`，主会话核验 diff。已授权全 Astra 时仍单审。 |
+| **L** | 公共 API、协议或共享契约变化，安全、鉴权、脱敏、核心并发或架构变更，跨模块联动、复杂重构、难验证的高影响故障，或用户要求全面审查 | 按需调研与方案前审，实施验证后 `logic_reviewer` 与 `global_reviewer` 并行双盲审。 |
 
-命中 L 就按 L，不能用改动行数或 Category 降级。单独审查只读，直接审原快照，注明已有门禁失败。只加载当前步骤需要的参考章节。
+文件类型、包数和行数仅作线索。配置默认值或生成器输出改变下游契约、多个切片合并后互相影响、单文件修改核心并发状态机，都按 L。独立审查只读，注明已有门禁失败。
 
 ## T3 Code 委派协议
 
@@ -37,7 +39,8 @@ description: >-
 - 压缩后首次 `delegate_task` 前核对 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 和 `target.options`。参数或选项首次报错重读工具 schema 或 `orchestrator_capabilities`，禁猜键名。
 - 普通只读调研照常预检。禁止任何磁盘写入时用 `-ReadOnly` / `--read-only` 零写入检测既有索引，与 `--sync` 互斥。
 - 主会话与子任务命令须非交互且有退出边界。批量先验证 1 项。同一问题连续同类失败 2 次或 A-B 循环时熔断相关操作，报告尝试、报错、原因和待决项。确认卡死才按[重启规则](./references/task-templates.md#卡死诊断与剪枝重启-sop)取消并收紧范围。
-- 简报只写目标、范围、已核实前提、验收要求和 `CodeGraph:` 状态。子任务无父会话上下文。用短文本回报改动或发现、验证命令与结果、剩余风险。桌面应用、硬件和共享浏览器只允许一位操作者。
+- 简报写明目标、范围、已核实前提、验收要求和 `CodeGraph:` 状态。子任务无父会话上下文，附上[短回报约定](./references/task-templates.md#子任务短回报)。桌面应用、硬件和共享浏览器只允许一位操作者。
+- 子任务首行选一项，`DONE` 已完成、`DONE_WITH_CONCERNS` 已完成但有风险、`NEEDS_CONTEXT` 缺前提、`BLOCKED` 无法继续。随后只列结果、证据和缺口。审查完成不代表交付通过。
 
 | 解析角色 | T3 role | 分工 |
 | --- | --- | --- |
@@ -53,13 +56,13 @@ description: >-
 
 - 目标清楚时直接实施。复杂权衡、陌生接口、长日志再派调研。CodeGraph 就绪时先用 `codegraph_explore` 或 CLI，未覆盖再定向读源码。关键结论附 `file:line` 或图谱证据，假设标待证。
 - 并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度/联网用 `researcher`，源码与边界用 `logic_reviewer` 的 `plan_critique` 或 `plan_critique_high_risk`，均用 `role: "research"`。同质机械分片可同模型。
-- 高风险方案、跨核心模块、公共接口/Schema、并发状态机、鉴权、多工作树契约或用户要求时，实施前只做一轮独立[方案审查](./references/task-templates.md#2-方案前置对抗审查--codex-gpt-63-astra默认-high--核心高风险-xhigh)。核对实际作者与审查者跨家族。破坏性操作、重大接口变更或实质路线分歧先确认。
+- 高风险方案、跨核心模块联动、公共接口/Schema 变更、并发状态机、鉴权、多工作树契约或用户要求时，实施前只做一轮独立[方案审查](./references/task-templates.md#2-方案前置对抗审查--codex-gpt-63-astra默认-high--核心高风险-xhigh)。核对实际作者与审查者跨家族。破坏性操作、重大接口变更或实质路线分歧先确认。
 
 ### 2. 实施与验证
 
 - 默认 `shared` 串行，单路或有依赖禁开 `worktree`。仅 2–3 路无冲突并发且收益覆盖重建与内存成本时用 `worktree`，重构建串行优先、最多 2 路。合回与回收见[任务模板](./references/task-templates.md)。
 - 按影响运行适用的 build、typecheck、lint 和测试。合并改动后验证组合结果。失败先定位，未通过的门禁如实说明。
-- 验证通过后按上表审查。读未提交改动时用 `shared`，冻结工作树。双盲两路独立读取相同规格和原始 diff，覆盖暂存、未暂存和新增文件，不传实施自评或彼此结论。仅用户明确要求时串行终审。
+- 验证通过后按上表派发[共用简报](./references/task-templates.md#4-代码审查共用简报)与本路焦点。读未提交改动时用 `shared`，冻结工作树。双盲两路独立读取相同规格和原始 diff，覆盖暂存、未暂存和新增文件，不传实施自评或彼此结论。仅用户明确要求时串行终审。
 
 ### 3. 修复与交付
 
@@ -68,12 +71,12 @@ description: >-
 
 ## Category 与领域检查
 
-Category 只补充领域检查，不改变角色或 S/M/L。按需从[检查清单](./references/insights.md#领域评审清单)摘取相关问题写进简报，可组合去重，无需创建运行记录。
+Category 只补充领域检查，不改变角色或 S/M/L。仅在需要时读下列对应小节，摘取相关问题写进简报，组合去重，无需创建运行记录。
 
-- `wasm-native` 核对编译参数、ABI、内存所有权，`concurrency` 核对交错、取消和资源释放。
-- `architecture` 核对公共契约与下游调用方，`quick` 核对影响范围和针对性回归。
-- `frontend` 看样式、双端布局和交互态，`graphics-3d` 核对版本、机位与光照，Three.js 等任务在简报点名 `threejsresources` MCP。
-- `visual-review` 核对实拍来源和时效，按下节验收。
+- [`wasm-native`](./references/insights.md#wasm-native) 与 [`concurrency`](./references/insights.md#concurrency) 可合查 ABI、取消和资源释放。
+- [`architecture`](./references/insights.md#architecture) 追踪下游调用方，[`quick`](./references/insights.md#quick) 核对范围与回归。
+- [`frontend`](./references/insights.md#frontend) 检查布局和交互，[`graphics-3d`](./references/insights.md#graphics-3d) 检查版本与机位。Three.js 等任务点名 `threejsresources` MCP。
+- [`visual-review`](./references/insights.md#visual-review) 核对实拍来源和时效，按下节验收。
 
 ## UI 定调与交付
 

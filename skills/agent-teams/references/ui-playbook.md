@@ -44,6 +44,8 @@
 
 ## 2. 结构化委派 Prompt 模板
 
+派发以下模板时附上[子任务短回报](task-templates.md#子任务短回报)约定。实拍缺失、过期或无法读图导致必需验收未完成时，回报 `BLOCKED` 并说明原因。
+
 ### 模板 A-Proto · Golden Page 可渲染视觉原型（推荐用于从零建站 / 核心视觉页）
 
 阶段 A 原型模式以 `resolve-models` 解析出的 `designer` 为 `target`。默认 `antigravity` / `gemini-4-neon` High，多页设计系统或深度改版用 `modes.deep`（默认 XHigh）。将定稿的原型源码、Token CSS、截图与实际定调模型交接给后续模板 B 与阶段 B。
