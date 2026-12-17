@@ -329,6 +329,27 @@ test('briefs share a short handoff and independent review template', () => {
   assert.match(reviews, /先独立.*再.*首审/);
 });
 
+test('routine review can stop early without skipping evidence or bounding high-risk work', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
+  const skill = read('SKILL.md');
+  const tasks = read('references/task-templates.md');
+  const brief = tasks.split('## 4.')[1].split('## 5.')[0].split('```text')[1].split('```')[0];
+  const roles = tasks.split('## 5.')[1].split('## 6.')[0];
+  assert.match(skill, /常规 M.*3 次.*证据不足/);
+  assert.match(brief, /本路总预算.*批量只读.*优先.*P0\/P1.*不逐个打开图谱/);
+  assert.match(brief, /常规 M.*3 次.*调用方.*回归/);
+  assert.match(brief, /证据不足.*继续.*风险扩大.*升级/);
+  assert.match(brief, /预算耗尽.*未验证.*不能.*无发现/);
+  assert.match(brief, /常规 M 无发现.*一句话.*证据.*缺口/);
+  assert.match(roles, /logic_reviewer.*正序与逆序.*实际状态.*缺失.*抛错/);
+  assert.match(roles, /global_reviewer.*消费.*失败.*可观察/);
+  assert.match(roles, /反例.*触发.*预期.*实际.*证据/);
+  for (const file of ['README.md', 'README.zh-CN.md']) {
+    const guide = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    assert.match(guide, /M.*3 (?:batched|次).*10–15/);
+  }
+});
+
 test('parallel research reuses the resolved logic reviewer across model families', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
   const skill = read('SKILL.md');
