@@ -32,6 +32,10 @@ impl Fixture {
         c.current_dir(&self.root)
             .env("HOME", self.dir.path())
             .env("USERPROFILE", self.dir.path())
+            .env(
+                "T3_AGENT_TEAMS_CONFIG",
+                self.dir.path().join("routing.json"),
+            )
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.dir.path().join("empty"));
         c
@@ -54,7 +58,7 @@ impl Fixture {
     }
     fn invoke(&self, args: &[&str], input: Value, code: i32) -> Result<Value, String> {
         let mut cmd = self.command(env!("CARGO_BIN_EXE_agent-teams"));
-        if args[0] != "snapshot" {
+        if !matches!(args[0], "snapshot" | "runtime") {
             cmd.arg(args[0])
                 .args(["--thread", "mcp:launch:/../thread", "--run", "run-1"])
                 .args(&args[1..]);
@@ -105,6 +109,8 @@ impl Fixture {
 
 #[path = "cases/delivery.rs"]
 mod delivery;
+#[path = "cases/runtime.rs"]
+mod runtime;
 
 fn dispatch(task: &str, request: &str, snapshot: &Value) -> Value {
     json!({"event":"dispatch","kind":"review","task":task,"request":request,"wave":"blind","snapshot":snapshot})

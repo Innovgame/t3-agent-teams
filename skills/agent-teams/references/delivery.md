@@ -1,5 +1,7 @@
 # 交付契约与完成检查
 
+CLI 0.3+ 的新运行使用 `init --runtime --contract`。在下方基础格式上按[运行时手册](runtime.md)追加 route、回执和故障分类。
+
 适用于 Rust CLI 0.2+ 的实施任务。沿用[断点手册](checkpoints.md)的线程、run、revision、波次、修复额度和只读约束。由主会话执行 CLI。给子任务传本路契约与回报字段，禁止向盲审者传其他报告或运行记录。
 
 ## 开始前冻结契约

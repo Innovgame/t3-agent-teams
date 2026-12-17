@@ -32,6 +32,8 @@ struct Identity {
 enum Action {
     /// Print the current Git and worktree fingerprint.
     Snapshot,
+    /// Show user-wide concurrency limits, active slots and cooldown deadlines.
+    Runtime,
     /// Show run IDs for one original thread and worktree.
     List {
         #[arg(long)]
@@ -44,6 +46,9 @@ enum Action {
         /// Freeze the delivery contract from JSON on stdin.
         #[arg(long)]
         contract: bool,
+        /// Reserve provider, model and resource capacity on dispatch.
+        #[arg(long)]
+        runtime: bool,
     },
     /// Execute one explicitly supplied, predeclared gate at the Git root.
     Verify {
@@ -55,6 +60,9 @@ enum Action {
         revision: u64,
         #[arg(long)]
         gate: String,
+        /// Share the heavy build limit with runtime dispatches.
+        #[arg(long)]
+        heavy: bool,
         #[arg(long,default_value="900",value_parser=clap::value_parser!(u64).range(1..=86400))]
         timeout: u64,
         #[arg(last=true,required=true,num_args=1..)]
@@ -99,20 +107,26 @@ fn main() -> Result<std::process::ExitCode> {
         Action::List { thread } => {
             serde_json::to_string_pretty(&Store::list(&repo, &home()?, &thread)?)?
         }
-        Action::Init { id, contract } => {
+        Action::Runtime => serde_json::to_string_pretty(&Store::runtime(&repo, &home()?)?)?,
+        Action::Init {
+            id,
+            contract,
+            runtime,
+        } => {
             let c = if contract {
                 ensure!(!io::stdin().is_terminal(), "pipe the contract on stdin");
                 Some(serde_json::from_reader(io::stdin().lock())?)
             } else {
                 None
             };
-            serde_json::to_string_pretty(&store(id)?.start(c)?.compact())?
+            serde_json::to_string_pretty(&store(id)?.start_with_runtime(c, runtime)?.compact())?
         }
         Action::Verify {
             id,
             spec,
             revision,
             gate,
+            heavy,
             timeout,
             argv,
         } => {
@@ -122,6 +136,7 @@ fn main() -> Result<std::process::ExitCode> {
                 gate,
                 argv,
                 std::time::Duration::from_secs(timeout),
+                heavy,
             )?;
             passed = v.passed();
             serde_json::to_string_pretty(&v)?

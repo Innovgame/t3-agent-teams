@@ -3,7 +3,9 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod delivery;
+pub(crate) mod runtime;
 use delivery::{Delivery, Report, Resolution};
+use runtime::{Admission, Allocation, Failure, Request};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +47,8 @@ pub enum Kind {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Attempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allocation: Option<Allocation>,
     kind: Kind,
     wave: String,
     request: String,
@@ -78,6 +82,9 @@ pub struct Run {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
+    #[serde(default)]
+    pub(crate) astra_only: bool,
+    pub(crate) route_approval: Option<String>,
     phase: Option<String>,
     next: Option<String>,
     #[serde(default)]
@@ -87,6 +94,16 @@ pub struct Update {
 }
 
 impl Update {
+    pub(crate) fn dispatches(&self) -> bool {
+        self.events
+            .iter()
+            .any(|e| matches!(e, Event::Dispatch { .. }))
+    }
+    pub(crate) fn settles(&self) -> bool {
+        self.events
+            .iter()
+            .any(|e| matches!(e, Event::Finish { .. }))
+    }
     pub(crate) fn needs_snapshot(&self) -> bool {
         self.events
             .iter()
@@ -103,6 +120,7 @@ enum Event {
         kind: Kind,
         wave: String,
         snapshot: String,
+        route: Option<Request>,
     },
     Ack {
         request: String,
@@ -114,6 +132,7 @@ enum Event {
         note: String,
         output: Option<String>,
         report: Option<Report>,
+        failure: Option<Failure>,
     },
     Resolve {
         decision: Resolution,
@@ -155,7 +174,7 @@ impl Run {
         ensure!(
             matches!(
                 (self.version, self.delivery.is_some()),
-                (1, false) | (2, true)
+                (1, false) | (2, true) | (3, _)
             ),
             "unsupported state version"
         );
@@ -172,6 +191,10 @@ impl Run {
         for attempts in self.tasks.values() {
             ensure!(!attempts.is_empty(), "empty task history");
             for (n, a) in attempts.iter().enumerate() {
+                ensure!(
+                    a.allocation.is_some() == (self.version == 3),
+                    "inconsistent runtime allocation"
+                );
                 ensure!(requests.insert(&a.request), "duplicate request");
                 if let Some(host) = &a.host {
                     check_text(host)?;
@@ -192,6 +215,9 @@ impl Run {
                     a.status != Status::Running || a.host.is_some(),
                     "missing host ID"
                 );
+                if let Some(allocation) = &a.allocation {
+                    allocation.validate(&a.status, a.host.is_some())?;
+                }
                 ensure!(
                     n + 1 == attempts.len() || !a.pending(),
                     "superseded pending attempt"
@@ -206,6 +232,7 @@ impl Run {
         update: Update,
         spec: &str,
         snapshot: Option<&str>,
+        mut admission: Option<&mut Admission>,
     ) -> Result<()> {
         check_text(spec)?;
         let revision = self.revision.checked_add(1).context("revision exhausted")?;
@@ -230,6 +257,7 @@ impl Run {
                     kind,
                     wave,
                     snapshot: input,
+                    route,
                 } => {
                     for value in [&task, &request, &wave] {
                         check_text(value)?;
@@ -240,6 +268,9 @@ impl Run {
                     );
                     if let Some(d) = &self.delivery {
                         d.preflight(&task, &input)?;
+                        if let Some(r) = &route {
+                            d.check_role(&task, &r.role)?;
+                        }
                     }
                     let history = self.tasks.entry(task).or_default();
                     if let Some(last) = history.last() {
@@ -248,7 +279,17 @@ impl Run {
                             "reconcile existing request before redispatch"
                         );
                     }
+                    let allocation = match (admission.as_deref_mut(), route) {
+                        (Some(pool), Some(route)) => {
+                            Some(pool.reserve(&request, route, kind, history)?)
+                        }
+                        (None, None) => None,
+                        _ => anyhow::bail!(
+                            "runtime dispatch requires --runtime at init and route at dispatch"
+                        ),
+                    };
                     history.push(Attempt {
+                        allocation,
                         kind,
                         wave,
                         request,
@@ -266,6 +307,11 @@ impl Run {
                     check_text(&host)?;
                     let a = self.pending(&request)?;
                     ensure!(
+                        a.kind != Kind::Review
+                            || !host.trim().to_ascii_lowercase().starts_with("local-"),
+                        "review requires a host receipt"
+                    );
+                    ensure!(
                         a.status == Status::Dispatching,
                         "request already acknowledged"
                     );
@@ -278,10 +324,16 @@ impl Run {
                     note,
                     output,
                     report,
+                    failure,
                 } => {
                     check_text(&note)?;
                     let finished_at = self.delivery.as_ref().map(|_| revision);
                     let a = self.pending(&request)?;
+                    if let Some(allocation) = &mut a.allocation {
+                        allocation.finish(failure, &status, a.host.is_some())?;
+                    } else {
+                        ensure!(failure.is_none(), "failure metadata requires runtime");
+                    }
                     ensure!(
                         matches!(status, Status::Completed | Status::Failed | Status::Blocked),
                         "expected terminal status"
@@ -326,6 +378,11 @@ impl Run {
             let last = attempts.last().context("empty task history")?;
             let action = match last.status {
                 Status::Dispatching | Status::Running => "reconcile_host",
+                Status::Failed | Status::Blocked
+                    if self.version == 3 && runtime::exhausted(attempts) =>
+                {
+                    "retry_exhausted"
+                }
                 Status::Blocked => "blocked",
                 Status::Completed
                     if last.spec == spec && last.output.as_ref() == Some(&current.id) =>

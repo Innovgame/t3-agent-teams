@@ -244,6 +244,24 @@ impl Requirement {
 }
 
 impl Delivery {
+    pub(super) fn check_role(&self, name: &str, role: &str) -> Result<()> {
+        let task = self
+            .contract
+            .tasks
+            .iter()
+            .find(|t| t.name == name)
+            .context("undeclared task")?;
+        let ok = match task.role {
+            Role::Builder => matches!(role, "builder" | "designer"),
+            Role::Logic => "logic_reviewer" == role,
+            Role::Global => "global_reviewer" == role,
+            Role::Visual => "visual_reviewer" == role,
+            Role::Plan => matches!(role, "logic_reviewer" | "global_reviewer"),
+            Role::Research | Role::Check => true,
+        };
+        ensure!(ok, "runtime role conflicts with contract");
+        Ok(())
+    }
     pub(crate) fn new(
         contract: Contract,
         baseline_files: BTreeMap<String, String>,
@@ -573,7 +591,12 @@ impl Run {
             {
                 issue("stale", name);
             }
-            if task.role.final_review() && last.host.is_none() {
+            if task.role.final_review()
+                && last
+                    .host
+                    .as_ref()
+                    .is_none_or(|h| h.trim().to_ascii_lowercase().starts_with("local-"))
+            {
                 issue("missing_host", name);
             }
             let Some(report) = &last.report else {
