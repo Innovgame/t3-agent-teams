@@ -1,11 +1,14 @@
+use crate::{Contract, Verdict, Verification, run::delivery::Delivery};
 use crate::{Repo, Run, Scope, Update, run::check_text};
 use anyhow::{Context, Result, ensure};
+use std::{collections::BTreeMap, time::Duration};
 use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+use wait_timeout::ChildExt;
 
 fn state_dir(repo: &Repo, home: &Path) -> Result<PathBuf> {
     let mut dir = fs::canonicalize(home).context("invalid home directory")?;
@@ -83,11 +86,82 @@ impl<'a> Store<'a> {
     }
 
     pub fn init(self) -> Result<Run> {
+        self.start(None)
+    }
+
+    pub fn start(self, contract: Option<Contract>) -> Result<Run> {
         let _lock = self.lock()?;
         ensure!(!self.path.try_exists()?, "run already exists");
-        let run = Run::new(self.scope, self.repo.snapshot()?);
+        let mut files = BTreeMap::new();
+        let snap = self.repo.capture(contract.as_ref().map(|_| &mut files))?;
+        let mut run = Run::new(self.scope, snap);
+        if let Some(c) = contract {
+            run.version = 2;
+            run.delivery = Some(Delivery::new(c, files)?);
+        }
         save(&self.path, &run)?;
         Ok(run)
+    }
+
+    pub fn check(&self, spec: &str, approval: Option<String>) -> Result<Verdict> {
+        let lock = File::open(self.path.with_extension("lock"))?;
+        lock.try_lock_shared().context("run busy")?;
+        let run = self.load()?;
+        let mut files = BTreeMap::new();
+        let snap = self.repo.capture(Some(&mut files))?;
+        run.verdict(spec, snap.id, files, approval)
+    }
+
+    pub fn verify(
+        &self,
+        revision: u64,
+        spec: &str,
+        gate: String,
+        argv: Vec<String>,
+        timeout: Duration,
+    ) -> Result<Verification> {
+        let _lock = self.lock()?;
+        let mut run = self.load()?;
+        ensure!(
+            run.revision == revision,
+            "revision conflict; resume before retrying"
+        );
+        let delivery = run.delivery.as_mut().context("missing contract")?;
+        delivery.check_command(spec, &gate, &argv)?;
+        let mut attempt = Verification {
+            revision: revision.checked_add(1).context("revision exhausted")?,
+            gate,
+            argv,
+            before: self.repo.snapshot()?.id,
+            after: None,
+            exit_code: None,
+            error: None,
+        };
+        // Persist an unfinished attempt before any side effect. Even a killed
+        // CLI can no longer fall back to an earlier successful verification.
+        run.revision = attempt.revision;
+        delivery.verifications.push(attempt.clone());
+        save(&self.path, &run)?;
+        match execute(self.repo.root(), &attempt.argv, timeout) {
+            Ok(code) => attempt.exit_code = code,
+            Err(error) => attempt.error = Some(error.to_string()),
+        }
+        match self.repo.snapshot() {
+            Ok(snapshot) => attempt.after = Some(snapshot.id),
+            Err(error) => {
+                attempt.error = Some(format!("post-verification snapshot failed: {error}"))
+            }
+        }
+        run.revision = run.revision.checked_add(1).context("revision exhausted")?;
+        attempt.revision = run.revision;
+        *run.delivery
+            .as_mut()
+            .unwrap()
+            .verifications
+            .last_mut()
+            .unwrap() = attempt.clone();
+        save(&self.path, &run)?;
+        Ok(attempt)
     }
 
     pub fn checkpoint(&self, revision: u64, spec: &str, update: Update) -> Result<Run> {
@@ -117,6 +191,21 @@ impl<'a> Store<'a> {
             .open(self.path.with_extension("lock"))?;
         lock.try_lock().context("run busy")?;
         Ok(lock)
+    }
+}
+
+fn execute(root: &Path, argv: &[String], timeout: Duration) -> Result<Option<i32>> {
+    let mut child = crate::snapshot::rooted_command(root, &argv[0])
+        .args(&argv[1..])
+        .stdout(std::io::stderr())
+        .spawn()?;
+    match child.wait_timeout(timeout)? {
+        Some(status) => Ok(status.code()),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("verification timed out")
+        }
     }
 }
 

@@ -3,6 +3,7 @@ mod run;
 mod snapshot;
 mod store;
 
+pub use run::delivery::{Contract, Verdict, Verification};
 pub use run::{Recovery, Run, Scope, Update};
 pub use snapshot::{Repo, Snapshot};
 pub use store::Store;

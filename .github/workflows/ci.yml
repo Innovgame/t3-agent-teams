@@ -181,6 +181,7 @@ jobs:
               "skills/agent-teams/SKILL.md",
               "skills/agent-teams/references/task-templates.md",
               "skills/agent-teams/references/checkpoints.md",
+              "skills/agent-teams/references/delivery.md",
               "skills/agent-teams/references/ui-playbook.md"
             ];
             let missing = 0;

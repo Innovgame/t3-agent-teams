@@ -4,6 +4,8 @@
 
 ## 运行时解析与容错细则
 
+实施前按[交付手册](delivery.md)冻结必需任务、范围和门禁。给每路简报附结构化 report 要求。由主会话执行 verify、核实并记录仲裁，最后运行 check。只有证据与当前快照匹配且检查通过才能报告签收。
+
 多波次实施、双盲审和跨线程交接按[断点手册](./checkpoints.md)处理。先保存整波请求，再连续派发。收到唤醒后补记回执和结果。无 CLI 时继续使用结构化交接。
 
 1. 每个线程首次 `delegate_task` 前先调用一次 `orchestrator_capabilities`，再运行 [resolve-models.ps1](../scripts/resolve-models.ps1) `-RepoPath <目标仓> -Json` 或 macOS/Linux 的 [resolve-models.sh](../scripts/resolve-models.sh) `--repo <目标仓> --json`。

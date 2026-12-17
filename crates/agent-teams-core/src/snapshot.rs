@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use blake3::Hasher;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -24,23 +25,29 @@ pub struct Repo {
     git_dir: PathBuf,
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut cmd = Command::new("git");
+pub(crate) fn rooted_command(dir: &Path, program: &str) -> Command {
+    let mut cmd = Command::new(program);
     for var in [
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
         "GIT_COMMON_DIR",
         "GIT_PREFIX",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
     ] {
         cmd.env_remove(var);
     }
-    let mut child = cmd
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    cmd
+}
+fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut child = rooted_command(dir, "git")
         .arg("--no-optional-locks")
         .args(args)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .context("cannot start git")?;
@@ -127,7 +134,15 @@ impl Repo {
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
+        self.capture(None)
+    }
+
+    pub(crate) fn capture(
+        &self,
+        mut files: Option<&mut BTreeMap<String, String>>,
+    ) -> Result<Snapshot> {
         let m = self.manifest()?;
+        let staged: BTreeSet<_> = m.staged.split(|b| *b == 0).collect();
         let mut hash = Hasher::new();
         hash.update(b"agent-teams/snapshot/v1");
         for bytes in [
@@ -139,6 +154,24 @@ impl Repo {
         ] {
             field(&mut hash, bytes);
         }
+        // Feed the original v1 byte stream to the aggregate hash as well as
+        // recording per-path identities for contracted deliveries.
+        let mut record = |name: &[u8], index: Option<&[u8]>| -> Result<()> {
+            let mut bytes = Vec::new();
+            self.file_record(&mut bytes, name, index.is_some())?;
+            hash.update(&bytes);
+            if let Some(out) = files.as_deref_mut() {
+                let mut digest = Hasher::new();
+                field(&mut digest, index.unwrap_or_default());
+                digest.update(&[u8::from(staged.contains(name))]);
+                digest.update(&bytes);
+                out.insert(
+                    std::str::from_utf8(name)?.to_owned(),
+                    digest.finalize().to_hex().to_string(),
+                );
+            }
+            Ok(())
+        };
         for entry in m.index.split(|b| *b == 0).filter(|v| !v.is_empty()) {
             let tab = entry
                 .iter()
@@ -149,10 +182,16 @@ impl Repo {
                 entry.get(2..9) != Some(b"160000 "),
                 "submodules are unsupported"
             );
-            self.hash_file(&mut hash, &entry[tab + 1..], true)?;
+            record(&entry[tab + 1..], Some(&entry[..tab]))?;
         }
         for name in m.others.split(|b| *b == 0).filter(|v| !v.is_empty()) {
-            self.hash_file(&mut hash, name, false)?;
+            record(name, None)?;
+        }
+        if let Some(out) = files {
+            for name in staged.into_iter().filter(|name| !name.is_empty()) {
+                out.entry(std::str::from_utf8(name)?.to_owned())
+                    .or_insert_with(|| "staged-deletion".into());
+            }
         }
         ensure!(self.manifest()? == m, "Git state changed during snapshot");
         Ok(Snapshot {
@@ -162,7 +201,7 @@ impl Repo {
         })
     }
 
-    fn hash_file(&self, hash: &mut Hasher, name: &[u8], tracked: bool) -> Result<()> {
+    fn file_record(&self, bytes: &mut Vec<u8>, name: &[u8], tracked: bool) -> Result<()> {
         let rel = Path::new(std::str::from_utf8(name).context("non-UTF-8 Git path")?);
         ensure!(
             rel.components().all(|c| matches!(c, Component::Normal(_))),
@@ -175,7 +214,7 @@ impl Repo {
             let meta = match fs::symlink_metadata(&path) {
                 Ok(meta) => meta,
                 Err(e) if tracked && e.kind() == io::ErrorKind::NotFound => {
-                    hash.update(b"D");
+                    bytes.push(b'D');
                     return Ok(());
                 }
                 Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
@@ -189,32 +228,35 @@ impl Repo {
                 continue;
             }
             if meta.is_symlink() {
-                hash.update(b"L");
-                field(hash, fs::read_link(&path)?.as_os_str().as_encoded_bytes());
+                bytes.push(b'L');
+                let target = fs::read_link(&path)?;
+                let raw = target.as_os_str().as_encoded_bytes();
+                bytes.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(raw);
             } else {
                 ensure!(
                     meta.is_file() && !is_link(&meta),
                     "unsupported entry {}",
                     path.display()
                 );
-                hash.update(b"F");
+                bytes.push(b'F');
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    hash.update(&(meta.permissions().mode() & 0o111).to_le_bytes());
+                    bytes.extend_from_slice(&(meta.permissions().mode() & 0o111).to_le_bytes());
                 }
                 let mut content = Hasher::new();
                 let mut file = fs::File::open(&path)?;
-                let bytes = io::copy(&mut file, &mut content)?;
+                let size = io::copy(&mut file, &mut content)?;
                 let after = fs::symlink_metadata(&path)?;
                 ensure!(
-                    bytes == meta.len()
-                        && bytes == after.len()
+                    size == meta.len()
+                        && size == after.len()
                         && meta.modified()? == after.modified()?,
                     "{} changed while hashing",
                     path.display()
                 );
-                hash.update(content.finalize().as_bytes());
+                bytes.extend_from_slice(content.finalize().as_bytes());
             }
         }
         Ok(())

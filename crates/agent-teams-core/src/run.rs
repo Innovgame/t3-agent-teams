@@ -2,6 +2,8 @@ use crate::Snapshot;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod delivery;
+use delivery::{Delivery, Report, Resolution};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +54,10 @@ struct Attempt {
     input: String,
     output: Option<String>,
     note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    report: Option<Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +71,8 @@ pub struct Run {
     next: String,
     spent: Vec<Budget>,
     tasks: BTreeMap<String, Vec<Attempt>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) delivery: Option<Delivery>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +90,7 @@ impl Update {
     pub(crate) fn needs_snapshot(&self) -> bool {
         self.events
             .iter()
-            .any(|event| matches!(event, Event::Dispatch { .. }))
+            .any(|event| matches!(event, Event::Dispatch { .. } | Event::Resolve { .. }))
     }
 }
 
@@ -105,6 +113,10 @@ enum Event {
         status: Status,
         note: String,
         output: Option<String>,
+        report: Option<Report>,
+    },
+    Resolve {
+        decision: Resolution,
     },
 }
 
@@ -135,11 +147,19 @@ impl Run {
             next: "plan".into(),
             spent: Vec::new(),
             tasks: BTreeMap::new(),
+            delivery: None,
         }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported state version");
+        ensure!(
+            matches!(
+                (self.version, self.delivery.is_some()),
+                (1, false) | (2, true)
+            ),
+            "unsupported state version"
+        );
+        self.validate_delivery()?;
         let mut counts = BTreeMap::<Budget, usize>::new();
         for &budget in &self.spent {
             let count = counts.entry(budget).or_default();
@@ -188,6 +208,11 @@ impl Run {
         snapshot: Option<&str>,
     ) -> Result<()> {
         check_text(spec)?;
+        let revision = self.revision.checked_add(1).context("revision exhausted")?;
+        if let Some(delivery) = &mut self.delivery {
+            ensure!(delivery.contract.spec == spec, "contract spec mismatch");
+            delivery.prepare_batch(&update, &self.tasks, revision)?;
+        }
         if let Some(phase) = update.phase {
             check_text(&phase)?;
             self.phase = phase;
@@ -213,6 +238,9 @@ impl Run {
                         Some(input.as_str()) == snapshot,
                         "dispatch snapshot changed"
                     );
+                    if let Some(d) = &self.delivery {
+                        d.preflight(&task, &input)?;
+                    }
                     let history = self.tasks.entry(task).or_default();
                     if let Some(last) = history.last() {
                         ensure!(
@@ -230,6 +258,8 @@ impl Run {
                         input,
                         output: None,
                         note: None,
+                        report: None,
+                        finished_at: None,
                     });
                 }
                 Event::Ack { request, host } => {
@@ -247,8 +277,10 @@ impl Run {
                     status,
                     note,
                     output,
+                    report,
                 } => {
                     check_text(&note)?;
+                    let finished_at = self.delivery.as_ref().map(|_| revision);
                     let a = self.pending(&request)?;
                     ensure!(
                         matches!(status, Status::Completed | Status::Failed | Status::Blocked),
@@ -266,11 +298,16 @@ impl Run {
                         ensure!(output.is_none(), "only a completed build has output");
                     }
                     a.note = Some(note);
+                    a.report = report;
+                    a.finished_at = finished_at;
                     a.status = status;
+                }
+                Event::Resolve { decision } => {
+                    self.resolve(decision, snapshot.context("missing decision snapshot")?)?;
                 }
             }
         }
-        self.revision = self.revision.checked_add(1).context("revision exhausted")?;
+        self.revision = revision;
         self.validate()
     }
 

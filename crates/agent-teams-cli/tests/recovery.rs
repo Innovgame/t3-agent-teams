@@ -50,10 +50,16 @@ impl Fixture {
         fs::write(self.root.join(file), data).unwrap();
     }
     fn cli(&self, args: &[&str], input: Value) -> Result<Value, String> {
+        self.invoke(args, input, 0)
+    }
+    fn invoke(&self, args: &[&str], input: Value, code: i32) -> Result<Value, String> {
         let mut cmd = self.command(env!("CARGO_BIN_EXE_agent-teams"));
-        cmd.args(args);
         if args[0] != "snapshot" {
-            cmd.args(["--thread", "mcp:launch:/../thread", "--run", "run-1"]);
+            cmd.arg(args[0])
+                .args(["--thread", "mcp:launch:/../thread", "--run", "run-1"])
+                .args(&args[1..]);
+        } else {
+            cmd.args(args);
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -70,8 +76,13 @@ impl Fixture {
                 .unwrap();
         }
         let output = child.wait_with_output().unwrap();
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        if output.status.code() != Some(code) {
+            return Err(format!(
+                "{} {} {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            ));
         }
         Ok(serde_json::from_slice(&output.stdout).unwrap())
     }
@@ -91,6 +102,9 @@ impl Fixture {
         self.cli(&["resume", "--spec", spec], Value::Null).unwrap()
     }
 }
+
+#[path = "cases/delivery.rs"]
+mod delivery;
 
 fn dispatch(task: &str, request: &str, snapshot: &Value) -> Value {
     json!({"event":"dispatch","kind":"review","task":task,"request":request,"wave":"blind","snapshot":snapshot})

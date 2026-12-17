@@ -194,6 +194,8 @@ bash ./scripts/install.sh
 
 ## 长任务断点恢复
 
+实施前使用 CLI 0.2 的 `agent-teams init --contract` 冻结[交付契约](skills/agent-teams/references/delivery.md)。用 `verify` 实际运行约定的门禁，最后用 `check` 核对改动范围、有效证据和未仲裁发现。旧版断点仍可恢复。
+
 在本仓用 Rust 1.89+ 执行 `cargo install --locked --path crates/agent-teams-cli` 可单独安装 CLI。在目标仓运行 `agent-teams snapshot` 查看工作树指纹。按[断点手册](skills/agent-teams/references/checkpoints.md)在派发前保存任务，接手时用原线程和运行 ID 恢复。恢复只核对 Git 输入与指定的验收版本，不自动派发。
 
 ## 自定义模型预设

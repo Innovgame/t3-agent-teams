@@ -194,6 +194,8 @@ bash ./scripts/install.sh
 
 ## Recover long tasks
 
+For implementation runs, [freeze the delivery contract](skills/agent-teams/references/delivery.md) with `agent-teams init --contract` before editing. Version 0.2 adds `verify` for explicitly supplied commands and `check` for current evidence, file scope and outstanding findings. Legacy checkpoints remain resumable.
+
 Install the optional Rust CLI from this repository with `cargo install --locked --path crates/agent-teams-cli` (Rust 1.89+). Run `agent-teams snapshot` in a Git worktree. The [checkpoint guide](skills/agent-teams/references/checkpoints.md) covers recording a wave before dispatch and resuming by original thread and run ID. Recovery checks Git inputs and the supplied spec version. It never launches agents.
 
 ## Customize the preset
