@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { checkReceipt, run, snapshot } from './gate-receipt.mjs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parseArgs, TextDecoder } from 'node:util';
 
 // The lead supplies only the original acceptance criteria and factual references.
@@ -19,18 +19,30 @@ const fields = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(o
 const decode = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 const json = file => JSON.parse(decode(readFileSync(file)));
 
-function evidence(input) {
+function evidence(input, receipts) {
   requireInput(fields(input, ['acceptance', 'gates', 'scope', 'gaps', 'snapshotId']), 'fields');
-  const { acceptance, gates, gaps = [], scope } = input;
-  requireInput(Array.isArray(acceptance) && acceptance.length && Array.isArray(gates) && strings(gaps), 'facts');
+  const { acceptance, gaps = [], scope } = input;
+  requireInput(Array.isArray(acceptance) && acceptance.length && Array.isArray(input.gates) && strings(gaps), 'facts');
   if (scope !== undefined) requireInput(strings(scope) && scope.every(path), 'scope');
   const checks = new Map();
-  for (const gate of gates) {
-    requireInput(fields(gate, ['name', 'exitCode', 'evidence']) && text(gate.name) && !checks.has(gate.name)
-      && (gate.exitCode === null || Number.isSafeInteger(gate.exitCode))
+  const gates = input.gates.map(gate => {
+    requireInput(text(gate?.name) && !checks.has(gate.name)
       && (gate.evidence === undefined || text(gate.evidence)), 'gate');
-    checks.set(gate.name, gate.exitCode === 0 && !!gate.evidence);
-  }
+    const receipt = receipts.get(gate.name);
+    if (!receipt) {
+      requireInput(fields(gate, ['name', 'exitCode', 'evidence'])
+        && (gate.exitCode === null || Number.isSafeInteger(gate.exitCode)), 'gate');
+      checks.set(gate.name, gate.exitCode === 0 && !!gate.evidence);
+      return gate;
+    }
+    requireInput(fields(gate, ['name', 'latest', 'evidence'])
+      && (gate.latest === undefined || gate.latest === receipt.id), 'receipt conflict');
+    receipts.delete(gate.name);
+    const { id, exitCode, outcome, commandHash, durationMs } = receipt;
+    checks.set(gate.name, gate.latest === id && exitCode === 0 && !!gate.evidence);
+    return { name: gate.name, evidence: gate.evidence, receiptId: id, exitCode, outcome, commandHash, durationMs };
+  });
+  requireInput(!receipts.size, 'undeclared receipt');
   const unverified = [];
   for (const item of acceptance) {
     requireInput(fields(item, ['text', 'gates']) && text(item.text) && strings(item.gates)
@@ -39,18 +51,6 @@ function evidence(input) {
   }
   const unverifiedGates = gates.filter(g => !checks.get(g.name)).map(g => g.name);
   return { acceptance, gates, gaps, unverified, unverifiedGates };
-}
-
-function run(exe, args) {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
-  for (const key of Object.keys(env)) {
-    if (/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|PREFIX|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE)$/i.test(key)) {
-      delete env[key];
-    }
-  }
-  return decode(execFileSync(exe, args, {
-    env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
-  }));
 }
 
 function lineCounts(staged) {
@@ -95,15 +95,40 @@ function callerHint(query, changed) {
     partial: query.truncated !== false, callers };
 }
 
+function saveReview(file, raw) {
+  const parent = realpathSync.native(dirname(file));
+  const rel = relative(realpathSync.native('.'), parent);
+  requireInput(rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel), 'save outside repository');
+  writeFileSync(join(parent, basename(file)), raw, { flag: 'wx', mode: 0o600 });
+}
+
 function main() {
   const { values, positionals } = parseArgs({
-    options: { callers: { type: 'string', multiple: true }, cli: { type: 'string' } }, allowPositionals: true,
+    options: { callers: { type: 'string', multiple: true }, cli: { type: 'string' },
+      'save-review': { type: 'string' }, receipt: { type: 'string', multiple: true, default: [] } }, allowPositionals: true,
   });
   requireInput(positionals.length <= 1 && (positionals.length || !process.stdin.isTTY), 'usage');
   const input = json(positionals[0] ?? 0);
-  const facts = evidence(input);
-  requireInput(/^\r?\n$/.test(run('git', ['rev-parse', '--show-prefix'])), 'run at repository root');
-  const head = run('git', ['rev-parse', '--verify', 'HEAD']).trim();
+  const output = values['save-review'];
+  const saving = output !== undefined;
+  const binding = input.snapshotId !== undefined;
+  requireInput(!saving || (isAbsolute(output) && !/[\\/]$/.test(output) && values.cli),
+    'save-review requires absolute file path and --cli');
+  requireInput(!values.receipt.length || binding, 'receipts require snapshotId');
+  requireInput((binding || saving) === (values.cli !== undefined), 'supply both snapshotId and --cli');
+  if (values.cli !== undefined) requireInput(isAbsolute(values.cli), 'absolute CLI path required');
+  // Reject malformed facts before scanning the worktree. Bind every receipt
+  // to the live snapshot before emitting a brief or saving the baseline.
+  const receipts = new Map();
+  for (const file of values.receipt) {
+    const receipt = json(file);
+    requireInput(!receipts.has(receipt.name), 'duplicate receipt');
+    receipts.set(receipt.name, receipt);
+  }
+  const facts = evidence(input, new Map(receipts));
+  const revision = run('git', ['rev-parse', '--show-prefix', '--verify', 'HEAD']);
+  const head = /^\r?\n([a-f0-9]{40}|[a-f0-9]{64})\r?\n$/.exec(revision)?.[1];
+  requireInput(head, 'run at repository root');
   const files = changes();
   const stats = { staged: lineCounts(true), unstaged: lineCounts(false) };
   const changed = new Set(files.map(f => f.path));
@@ -119,17 +144,15 @@ function main() {
     }
     return callerHint(query, changed);
   });
-  let snapshotId = null;
-  requireInput((input.snapshotId === undefined) === (values.cli === undefined), 'supply both snapshotId and --cli');
+  let current;
   if (values.cli !== undefined) {
-    requireInput(isAbsolute(values.cli), 'absolute CLI path required');
-    const review = JSON.parse(run(values.cli, ['snapshot', '--review']));
-    requireInput(review.version === 2 && review.snapshot?.head === head
-      && text(review.snapshot.id) && /^[a-f0-9]{64}$/.test(review.snapshot.id), 'review snapshot');
-    snapshotId = review.snapshot.id;
-    requireInput(snapshotId === input.snapshotId, 'snapshot mismatch');
+    current = snapshot(values.cli, { requireInstance: saving || values.receipt.length > 0, keepReview: saving });
+    requireInput(current.head === head, 'review snapshot');
+    if (binding) requireInput(current.id === input.snapshotId, 'snapshot mismatch');
+    for (const receipt of receipts.values()) checkReceipt(receipt, current);
   }
-  return { head, snapshotId, changes: files, stats, outsideScope,
+  if (saving) saveReview(output, current.raw);
+  return { head, snapshotId: current?.id ?? null, changes: files, stats, outsideScope,
     callerHints: queries.filter(Boolean), unresolvedLookups: queries.filter(q => !q).length, ...facts };
 }
 
@@ -138,6 +161,6 @@ try {
 } catch (error) {
   // Git errors and JSON exceptions can include private content or local paths.
   if (error instanceof BriefError) console.error(error.message);
-  console.error('Check the repository root, facts, caller reports and snapshot. Usage: node review-brief.mjs [facts.json] [--callers report.json] [--cli ABSOLUTE_PATH]');
+  console.error('Check facts, receipts and review snapshot. Usage: node review-brief.mjs [facts.json] [--callers report.json] [--cli ABSOLUTE_PATH] [--save-review ABSOLUTE_PATH] [--receipt gate.json]');
   process.exitCode = 1;
 }

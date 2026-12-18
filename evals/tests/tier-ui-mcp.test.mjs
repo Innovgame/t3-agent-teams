@@ -226,6 +226,10 @@ test('visual evidence gates cover research, current UI/3D evaluation and A2 with
   assert.equal(rules.length, 6);
   assert.match(rules[0], /^1\. .*全局写边界.*S 由主会话直接实施.*M\/L.*`builder`/);
   assert.match(rules[1], /^2\. .*不委派就跳过.*首次委派前.*`orchestrator_capabilities`、`resolve-models`.*`ensure-codegraph`.*M\/L 审前冻结工作树跑 `--sync`/);
+  assert.match(rules[1], /首次即审查时合并为一次.*禁写时仅只读检测.*同波同工作树和配置共用/);
+  const templates = read('references/task-templates.md');
+  assert.match(templates, /下一波重新解析模型.*工作树变化后重新冻结并同步/);
+  assert.match(templates, /--save-review.*一次采集.*--receipt.*仍须填写.*门禁前后的独立快照/);
   assert.match(rules[2], /^3\. .*只用 T3.*新建 `delegate_task`.*禁用 `invoke_subagent`、`swarm`、`t3_thread_send`/);
   assert.match(rules[3], /^4\. .*异步派发.*禁止主动轮询 `task_status`/);
   assert.match(rules[4], /^5\. .*防 Context Rot.*~200K.*\/compact/);
@@ -439,6 +443,19 @@ test('incremental review binds both rounds and preserves independent gates', () 
   assert.match(review, /指纹不符.*公共接口.*核心并发.*安全.*完整复审.*原审查人数/);
   assert.match(review, /新建独立只读.*原始差异.*双盲仍并行/);
   assert.match(review, /before.*回执.*after.*冻结快照.*不要.*反填.*--reviewed-id/);
+});
+
+test('routine M fast path preserves independent review, gate coverage and escalation', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const fast = read('SKILL.md').split('### 常规 M 快速路径')[1].split('## T3 Code')[0];
+  assert.match(fast, /已有可用测试入口.*排除 L.*前审.*正式契约/);
+  assert.match(fast, /直接调用方.*针对性测试.*补齐适用门禁/);
+  assert.match(fast, /预检.*同步.*独立逻辑审查者.*默认档位.*不自动启用.*routine_review/);
+  assert.match(fast, /退出快速路径.*升级.*未过不得启动终审/);
+  const receipt = read('references/task-templates.md').split('### 采集验证回执')[1].split('## 4.')[0];
+  assert.match(receipt, /无需为采集重跑.*正式契约.*verify.*check/);
+  assert.match(receipt, /最后一次尝试.*命令指纹.*依赖环境.*实际覆盖/);
+  assert.match(receipt, /后续失败.*未验证.*空测试集/);
 });
 
 test('routine review can stop early without skipping evidence or bounding high-risk work', () => {

@@ -783,9 +783,9 @@ function project(t) {
   writeFileSync(exclude, '# keep me\n');
   const index = join(repo, '.codegraph');
   const db = join(index, 'codegraph.db');
-  function ensure(args, expected) {
+  function ensure(args, expected, target = repo) {
     return script('skills/agent-teams/scripts/ensure-codegraph',
-      [windows ? '-RepoPath' : '--repo', repo, ...args], expected);
+      [windows ? '-RepoPath' : '--repo', target, ...args], expected);
   }
   function shim() {
     const program = join(bin, 'mock.cjs');
@@ -819,6 +819,18 @@ test('ensure-codegraph rejects conflicting modes and invalid explicit timeouts',
   for (const value of ['0', '-1', '1.5', 'bad']) {
     assert.match(ensure([timeout, value], 2), /positive integer/);
   }
+});
+
+test('nested read-only preflight locates the root index with one Git lookup', t => {
+  const { repo, ensure, index, db, env, bin } = project(t);
+  const nested = join(repo, 'nested dir');
+  mkdirSync(nested);
+  mkdirSync(index);
+  writeFileSync(db, 'test db');
+  env.GIT_TRACE2_EVENT = join(bin, 'trace.json');
+  assert.match(ensure([readonly, dry], 0, nested), /action=readonly .* exclude=skipped/);
+  const events = read(env.GIT_TRACE2_EVENT).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(events.filter(e => e.event === 'start' && e.argv.includes('rev-parse')).length, 1);
 });
 
 test('read-only skips exclude, init and sync with a missing, empty or ready index', t => {

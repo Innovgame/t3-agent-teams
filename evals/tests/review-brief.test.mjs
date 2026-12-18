@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,8 +39,114 @@ function fixture(t) {
     assert.doesNotMatch(r.stdout, /private contents/);
     return JSON.parse(r.stdout);
   };
-  return { cwd, dir, git, write, invoke, brief };
+  return { cwd, dir, git, write, invoke, brief, installed, env };
 }
+
+// process.execPath runs the local "snapshot" stub as a portable fake CLI.
+function gateFixture(t) {
+  const { cwd, dir, git, write, invoke, brief, installed, env } = fixture(t);
+  const head = git('rev-parse', 'HEAD').trim();
+  const snapshotId = 'a'.repeat(64);
+  write('snapshot', [
+    "const fs = require('node:fs');",
+    "if (process.argv[2] !== '--review' || process.env.GIT_DIR) process.exit(7);",
+    "const state = fs.existsSync('changed') ? 'b' : 'a';",
+    "const instance = fs.existsSync('other') ? 'e' : 'd';",
+    "console.log(JSON.stringify({version:2, files:{}, checksum:'c'.repeat(64), instance:instance.repeat(64), snapshot:{branch:null,head:" +
+      JSON.stringify(head) + ",id:state.repeat(64)}}));",
+  ].join('\n'));
+  const capture = (code, timeout = 5000, path = cwd) => spawnSync(process.execPath,
+    [join(installed, 'scripts/capture-gate.mjs'), '--cli', process.execPath, '--name', 'test',
+      '--timeout-ms', String(timeout), '--', process.execPath, '-e', code],
+    { cwd: path, env: { ...env, GIT_DIR: 'other-git' }, encoding: 'utf8', timeout: 10000 });
+  const save = (receipt, file = 'receipt.json') => {
+    const path = join(dir, file);
+    writeFileSync(path, JSON.stringify(receipt));
+    return path;
+  };
+  const input = (gate = {}) => ({ ...facts, snapshotId, gates: [{ name: 'test', ...gate }] });
+  const args = path => ['--cli', process.execPath, '--receipt', path];
+  return { capture, save, input, args, write, invoke, brief, cwd };
+}
+
+test('captures one command and requires latest-attempt confirmation plus separate coverage evidence', t => {
+  const { capture, save, input, args, brief, cwd } = gateFixture(t);
+  const result = capture("if(process.env.GIT_DIR)process.exit(8);require('node:fs').appendFileSync('../count','1');console.log('private contents')");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(cwd, '../count'), 'utf8'), '1');
+  assert.match(result.stderr, /private contents/);
+  assert.doesNotMatch(result.stdout, /private contents|other-git|node\.exe/);
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(receipt.exitCode, 0);
+  assert.match(receipt.commandHash, /^[a-f0-9]{64}$/);
+  assert.equal(receipt.before, receipt.after);
+  assert.ok(receipt.durationMs >= 0);
+  const cli = args(save(receipt));
+  const latest = { latest: receipt.id };
+  const evidence = { evidence: 'test:42' };
+  for (const gate of [{}, latest, evidence]) {
+    const report = brief(input(gate), ...cli);
+    assert.deepEqual(report.unverifiedGates, ['test']);
+    assert.deepEqual(report.unverified, ['保留边界']);
+  }
+  const report = brief(input({ ...latest, ...evidence }), ...cli);
+  assert.deepEqual(report.unverified, []);
+  assert.equal(report.gates[0].exitCode, 0);
+  assert.equal(report.gates[0].receiptId, receipt.id);
+});
+
+test('rejects conflicting, tampered, different-instance, stale and superseded receipts', t => {
+  const { capture, save, input, args, invoke, brief, write, cwd } = gateFixture(t);
+  const old = JSON.parse(capture('process.exit(0)').stdout);
+  const later = capture('process.exit(7)');
+  assert.equal(later.status, 7);
+  const failed = JSON.parse(later.stdout);
+  const gate = input({ latest: failed.id, evidence: 'test:42' });
+  const first = save(old), last = save(failed, 'failed.json');
+  const baseline = join(cwd, '..', 'review.json');
+  assert.equal(invoke(gate, ...args(first), '--save-review', baseline).status, 1);
+  assert.equal(existsSync(baseline), false);
+  assert.equal(invoke({ ...gate, snapshotId: undefined }, ...args(last), '--save-review', baseline).status, 1);
+  assert.equal(existsSync(baseline), false);
+  assert.equal(brief(gate, ...args(last), '--save-review', baseline).snapshotId, gate.snapshotId);
+  assert.equal(JSON.parse(readFileSync(baseline, 'utf8')).snapshot.id, gate.snapshotId);
+  assert.deepEqual(brief(gate, ...args(last)).unverifiedGates, ['test']);
+  for (const [a, b] of [[last, last], [first, last], [last, first]]) {
+    const result = invoke(gate, ...args(a), '--receipt', b);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /duplicate receipt/);
+  }
+  for (const result of [invoke(gate, ...args(first)),
+    invoke(input({ exitCode: 0 }), ...args(first)), invoke(gate, '--receipt', last),
+    invoke(gate, ...args(save({ ...failed, exitCode: 0 }, 'edited.json')))]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+  }
+  write('other', '');
+  assert.equal(invoke(gate, ...args(last)).status, 1);
+  rmSync(join(cwd, 'other'));
+  write('changed', '');
+  assert.equal(invoke({ ...gate, snapshotId: 'b'.repeat(64) }, ...args(last)).status, 1);
+});
+
+test('timeout, changed snapshot and non-root invocation cannot report success', t => {
+  const { capture, cwd, save, args, input, invoke } = gateFixture(t);
+  const timeout = capture('setTimeout(()=>{},30000)', 75);
+  assert.notEqual(timeout.status, 0);
+  assert.equal(JSON.parse(timeout.stdout).outcome, 'timeout');
+  mkdirSync(join(cwd, 'nested'));
+  const nested = capture("require('fs').writeFileSync('ran','')", 5000, join(cwd, 'nested'));
+  assert.equal(nested.status, 1);
+  assert.equal(nested.stdout, '');
+  assert.equal(existsSync(join(cwd, 'nested', 'ran')), false);
+  const drift = capture("require('fs').writeFileSync('changed','')");
+  assert.notEqual(drift.status, 0);
+  const receipt = JSON.parse(drift.stdout);
+  assert.equal(receipt.exitCode, 0);
+  assert.notEqual(receipt.before, receipt.after);
+  assert.equal(invoke({ ...input(), snapshotId: receipt.after }, ...args(save(receipt))).status, 1);
+});
 
 test('both reviewers get identical staged, unstaged and new paths without diff bodies', t => {
   const { cwd, git, write, brief } = fixture(t);
@@ -127,6 +233,62 @@ test('reduces CodeGraph exports to locations and flags ambiguous and truncated l
     assert.equal(result(patch).unresolvedLookups, 1);
     assert.deepEqual(result(patch).callerHints, []);
   }
+});
+
+test('one capture supplies the brief and an exclusive, complete external review baseline', t => {
+  const { cwd, dir, git, write, brief, invoke, env } = fixture(t);
+  const head = git('rev-parse', 'HEAD').trim();
+  const baseline = join(dir, 'review.json');
+  const args = ['--cli', process.execPath, '--save-review', baseline];
+  const review = {
+    version: 2, instance: 'f'.repeat(64), files: { 'private contents': 'a'.repeat(64) },
+    snapshot: { head, id: 'b'.repeat(64), branch: 'refs/heads/main' }, checksum: 'c'.repeat(64),
+  };
+  const raw = JSON.stringify(review, null, 2) + '\n';
+  write('snapshot', "require('fs').appendFileSync('../calls','1');process.stdout.write(" + JSON.stringify(raw) + ')');
+  env.GIT_TRACE2_EVENT = join(dir, 'git.trace');
+  assert.equal(invoke({ ...facts, acceptance: [], snapshotId: review.snapshot.id }, ...args).status, 1);
+  assert.equal(existsSync(env.GIT_TRACE2_EVENT), false);
+  assert.equal(existsSync(join(dir, 'calls')), false);
+  const summary = brief(facts, ...args);
+  assert.equal(summary.snapshotId, review.snapshot.id);
+  assert.equal(readFileSync(baseline, 'utf8'), raw);
+  assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), '1');
+  const events = readFileSync(env.GIT_TRACE2_EVENT, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(events.filter(e => e.event === 'start' && e.argv.includes('rev-parse')).length, 1);
+  writeFileSync(baseline, 'keep');
+  assert.equal(invoke(facts, ...args).status, 1);
+  assert.equal(readFileSync(baseline, 'utf8'), 'keep');
+  rmSync(baseline);
+  assert.equal(invoke({ ...facts, snapshotId: 'd'.repeat(64) }, ...args).status, 1);
+  assert.equal(existsSync(baseline), false);
+  const alias = join(dir, 'alias');
+  symlinkSync(cwd, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  for (const target of [join(cwd, 'saved'), join(alias, 'saved'), '../review.json', baseline + '/']) {
+    const result = invoke(facts, '--cli', process.execPath, '--save-review', target);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+  }
+  assert.equal(existsSync(join(cwd, 'saved')), false);
+  for (const invalid of [{ ...review, files: undefined }, { ...review, extra: 1 },
+    { ...review, snapshot: { ...review.snapshot, extra: 1 } }]) {
+    write('snapshot', 'console.log(' + JSON.stringify(JSON.stringify(invalid)) + ')');
+    assert.equal(invoke(facts, ...args).status, 1);
+    assert.equal(existsSync(baseline), false);
+  }
+});
+
+test('combined HEAD lookup rejects a subdirectory and supports detached HEAD', t => {
+  const { cwd, git, installed, env, brief } = fixture(t);
+  git('checkout', '-q', '--detach');
+  assert.equal(brief(facts).head, git('rev-parse', 'HEAD').trim());
+  mkdirSync(join(cwd, 'nested'));
+  const result = spawnSync(process.execPath, [join(installed, 'scripts/review-brief.mjs')], {
+    cwd: join(cwd, 'nested'), env, input: JSON.stringify(facts), encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /repository root/);
+  assert.equal(result.stdout, '');
 });
 
 test('snapshot binding requires matching format, HEAD and reviewed ID', t => {

@@ -258,10 +258,9 @@ if (( ! read_only )) && has_ancestor_git "$root"; then
 fi
 
 if command -v git >/dev/null 2>&1; then
-    inside=$(git -C "$root" -c core.quotepath=false rev-parse --is-inside-work-tree 2>/dev/null || true)
-    inside=${inside%$'\r'}
-    if [[ $inside == true ]]; then
-        git_top=$(git -C "$root" -c core.quotepath=false rev-parse --show-toplevel 2>/dev/null || true)
+    worktree=$(git -C "$root" -c core.quotepath=false rev-parse --is-inside-work-tree --show-toplevel 2>/dev/null) || worktree=''
+    if [[ $worktree == true$'\n'* || $worktree == true$'\r\n'* ]]; then
+        git_top=${worktree#*$'\n'}
         git_top=${git_top%$'\r'}
         if [[ -n $git_top ]] && command -v cygpath >/dev/null 2>&1 && [[ $git_top =~ ^[A-Za-z]:[/\\] ]]; then
             git_top=$(cygpath -u -- "$git_top" 2>/dev/null || printf '%s' "$git_top")

@@ -392,12 +392,9 @@ $git = Find-ToolPath 'git'
 $hasAncestorGit = -not $ReadOnly -and (Test-HasAncestorGit $resolvedInput)
 
 if ($git) {
-    $insideCheck = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $resolvedInput, '-c', 'core.quotepath=false', 'rev-parse', '--is-inside-work-tree')
-    if ($insideCheck.ExitCode -eq 0 -and $insideCheck.StdOut -eq 'true') {
-        $topResult = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $resolvedInput, '-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel')
-        if ($topResult.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($topResult.StdOut)) {
-            $root = [IO.Path]::GetFullPath($topResult.StdOut)
-        }
+    $worktree = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $resolvedInput, '-c', 'core.quotepath=false', 'rev-parse', '--is-inside-work-tree', '--show-toplevel')
+    if ($worktree.ExitCode -eq 0 -and $worktree.StdOut -cmatch '\Atrue\r?\n([\s\S]+)\z') {
+        $root = [IO.Path]::GetFullPath($Matches[1])
         if (-not $ReadOnly) {
             $excludeResult = Invoke-ProcessCapture -FilePath $git -Arguments @('-C', $root, '-c', 'core.quotepath=false', 'rev-parse', '--git-path', 'info/exclude')
             if ($excludeResult.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($excludeResult.StdOut)) {
