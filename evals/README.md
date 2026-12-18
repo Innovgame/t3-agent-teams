@@ -71,6 +71,7 @@ Markdown 显示重复次数 / 可识别次数，无样本时显示破折号。JS
 
 - `repeatedGates` / `observedGates` 只比较显式绝对工作目录下的单条常见验证命令，要求工具、目录、命令原文、shell 和显式 env 一致。识别部分 Cargo、Node、npm、pnpm、Yarn、pytest、Vitest 和 Git 检查。目录缺失、复合命令或无法识别的 Shell 调用会清空比较记录。
 - `repeatedResearch` / `observedResearch` 只比较 `session_meta` 或 `turn_context` 中同一绝对目录下的 shared 调研。任务正文与目标配置相同，前一次仍待回执或已完成才计重复。独立工作树、未知目录及审查任务不计入。切换目录、直接编辑和实施委派切断比较，写入任务在途时暂停统计，明确拒绝派发或收到终态后解除对应占用。
+- `repeatedReads` / `observedReads` 统计同一线程上下文内工具、目录和参数完全相同的读取请求。支持 `read_file`、`Read`、CodeGraph 的 `codegraph_explore` 及带显式绝对工作目录的单条 `cat`、`Get-Content`、`codegraph explore`。相对路径和图谱查询需要已知绝对目录。范围不同分别计数。无可识别读取时省略这两个 JSON 字段。换轮、压缩、已识别的编辑、实施委派和其他 Shell 调用会切断读取比较。不同审查者分别核验同一文件不合并统计。
 - 这些计数不能证明快照相同、前次成功或实际浪费。对照真实门禁结果、重试原因、外部状态及用户要求后再决定能否省略。未识别的工具、截断和间接执行可能导致漏计。
 
 ## Tier R 烟雾验证

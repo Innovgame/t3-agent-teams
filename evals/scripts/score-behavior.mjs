@@ -21,20 +21,47 @@ function assistantText(row) {
 // Exact repeat signals for human review only. Never export commands or briefs.
 function observeCost() {
   const costSignals = { observedGates: 0, repeatedGates: 0, observedResearch: 0, repeatedResearch: 0 };
-  const gates = new Set(), research = new Map(), writers = new Set();
-  const reset = () => { gates.clear(); research.clear(); };
+  const gates = new Set(), research = new Map(), writers = new Set(), reads = new Set();
+  const reset = () => { gates.clear(); research.clear(); reads.clear(); };
   const absolute = dir => typeof dir === 'string' && /^(?:\/|[a-z]:[\\/])/i.test(dir);
   let cwd;
   function context(row) {
+    const compactUser = row.type === 'USER_INPUT' && !/^\s*Delegated task [^\r\n]+ in child thread \S+ \[(?:completed|failed|cancelled|interrupted)\]/i.test(row.content);
+    if (compactUser || row.type === 'turn_context' || row.type === 'compacted'
+      || row.payload?.type === 'context_compacted') reads.clear();
     if (!['session_meta', 'turn_context'].includes(row.type)) return;
     const dir = row.payload?.cwd;
     if (dir !== cwd) reset();
     cwd = dir;
   }
   const gate = /^(?:cargo\s+(?:test|check|clippy|build)|node\s+--test|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|build|lint|typecheck)|pytest|vitest\s+run|git\s+diff\s+--check)(?:\s|$)/;
+  function lookup(name, params, command) {
+    if (writers.size || !record(params)) return;
+    const graph = /codegraph_explore$/i.test(name);
+    const input = command ?? (graph ? params.query : params.Path ?? params.path ?? params.file_path);
+    if (!nonblank(input)) return;
+    const dir = params.projectPath ?? params.workdir ?? params.cwd ?? params.Cwd ?? cwd;
+    if (!absolute(dir) && (graph || !absolute(input))) return;
+    const key = JSON.stringify([name, dir, params]);
+    if (/<truncated \d+ bytes>/i.test(key)) return;
+    costSignals.observedReads = (costSignals.observedReads ?? 0) + 1;
+    costSignals.repeatedReads ??= 0;
+    if (reads.has(key)) costSignals.repeatedReads++;
+    reads.add(key);
+  }
   function shell(name, params) {
     const cmd = params?.cmd ?? params?.command ?? params?.CommandLine;
     const dir = params?.workdir ?? params?.cwd ?? params?.Cwd;
+    if (name !== 'exec' && typeof cmd === 'string' && absolute(dir)
+      && /^(?:cat|Get-Content|codegraph\s+explore)\s+\S/i.test(cmd)
+      && !/[;&|$\x60<>\r\n]/.test(cmd)) {
+      // Keep existing gate/research comparisons bounded by shell calls.
+      gates.clear();
+      research.clear();
+      lookup(name, params, cmd);
+      return;
+    }
+    reads.clear();
     if (writers.size || name === 'exec' || typeof cmd !== 'string' || !gate.test(cmd)
       || /[;&|$\x60<>\r\n]/.test(cmd) || !absolute(dir)) {
       reset();
@@ -59,7 +86,7 @@ function observeCost() {
       research.set(key, run);
     }
   }
-  return { costSignals, shell, reset, context, delegate, settled: run => writers.delete(run) };
+  return { costSignals, shell, lookup, reset, context, delegate, settled: run => writers.delete(run) };
 }
 
 async function replay(file) {
@@ -69,6 +96,7 @@ async function replay(file) {
   const cost = observeCost();
   const report = await extract(file, 'behavior', undefined, {
     shell: cost.shell,
+    lookup: cost.lookup,
     rejected: cost.settled,
     row(row) {
       cost.context(row);
@@ -251,12 +279,13 @@ function markdown(runs) {
   for (const { label, counts, results } of runs) {
     rows.push('## ' + label.replace(/[\r\n]/g, ' '), '',
       counts.pass + ' passed · ' + counts.fail + ' failed · ' + counts.unverified + ' unverified', '',
-      '| Case | Overall | Outcome | Workflow | Delegates | Reviews | Repeated gates | Repeated research | Thread tokens | Wall s | Failed | Missing |',
-      '|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---|');
+      '| Case | Overall | Outcome | Workflow | Delegates | Reviews | Repeated gates | Repeated research | Repeated reads | Thread tokens | Wall s | Failed | Missing |',
+      '|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|');
     for (const [id, r] of Object.entries(results)) {
       rows.push('| ' + [id, r.status, r.outcome, r.workflow, r.delegations, r.reviews,
         r.costSignals?.observedGates ? r.costSignals.repeatedGates + '/' + r.costSignals.observedGates : null,
         r.costSignals?.observedResearch ? r.costSignals.repeatedResearch + '/' + r.costSignals.observedResearch : null,
+        r.costSignals?.observedReads ? r.costSignals.repeatedReads + '/' + r.costSignals.observedReads : null,
         r.threadTokens, r.wallSec,
         r.failures.join(', '), r.missing.join(', ')].map(v => v ?? '—').join(' | ') + ' |');
     }

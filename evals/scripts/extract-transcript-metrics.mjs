@@ -777,6 +777,9 @@ function tracker(observer) {
     }
     increment(tools, name);
     discipline.toolCallTotal++;
+    if (observer?.lookup && /^(?:read_file|read|(?:mcp__codegraph__|codegraph\/)?codegraph_explore)$/i.test(name)) {
+      observer.lookup(name, unwrapJsonString(payload));
+    }
     function recordEdit(blocks) {
       if (blocks.length) {
         observer?.edit?.();

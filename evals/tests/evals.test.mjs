@@ -1361,6 +1361,53 @@ test('T3 activity CLI rejects broken JSON without exposing its contents on eithe
   });
 });
 
+test('read repeats preserve ranges, graph inputs, grading and privacy', async t => {
+  const { put, save } = behaviorFixture(t);
+  const context = { type: 'turn_context', payload: { cwd: '/private-project' } };
+  const read = offset => invoke(1, 'read', 'Read', { file_path: 'private-path.js', offset, limit: 8 });
+  const graph = invoke(2, 'graph', 'mcp__codegraph__codegraph_explore', { query: 'private-symbol' });
+  const cmd = invoke(3, 'shell', 'exec_command', { cmd: 'Get-Content private-path.js', workdir: '/private-project' });
+  put('B03', [context, read(1), read(9), read(1), graph, graph, cmd, cmd,
+    editTool, read(1), startReview(5), endReview(5, 6), answer('ok')]);
+  const manifest = save('reads');
+  const { results: { B03 } } = await evaluate(manifest);
+  assert.equal(B03.status, 'pass');
+  assert.equal(B03.costSignals.observedReads, 8);
+  assert.equal(B03.costSignals.repeatedReads, 3);
+  const report = cli('score-behavior', manifest);
+  assert.match(report, /Repeated reads/);
+  assert.match(report, /3\/8/);
+  assert.doesNotMatch(report + JSON.stringify(B03), /private-/);
+});
+
+test('compact user turns reset read comparisons but a delegate wakeup stays in the same turn', async t => {
+  const { put, save } = behaviorFixture(t);
+  const read = { tool_calls: [{ name: 'Read', args: { file_path: '/repo/a.js' } }] };
+  const user = content => ({ type: 'USER_INPUT', content });
+  put('B03', [read, user('Please check again'), read, startReview(1),
+    user(wakeup('delegate-task:review-1')), read, answer('ok')]);
+  const { costSignals } = (await evaluate(save('user-turn'))).results.B03;
+  assert.equal(costSignals.observedReads, 3);
+  assert.equal(costSignals.repeatedReads, 1);
+});
+
+test('read comparisons stop at context, write and shell boundaries', async t => {
+  const { put, save } = behaviorFixture(t);
+  const context = { type: 'turn_context', payload: { cwd: '/repo' } };
+  const read = { tool_calls: [{ name: 'read_file', args: { Path: 'one.js' } }] };
+  const lookup = { tool_calls: [{ name: 'call_mcp_tool', args: {
+    ServerName: 'codegraph', ToolName: 'codegraph_explore', Arguments: { query: 'foo' },
+  } }] };
+  const shell = cmd => invoke(1, 's', 'exec_command', { cmd, workdir: '/repo' });
+  put('B03', [read, context, read, context, read, { type: 'compacted' }, read,
+    shell('cat a && cat b'), read, builder(4), read, read, finishBuild(4, 7), read,
+    lookup, lookup, shell('codegraph explore <truncated 5 bytes>'), lookup,
+    startReview(8), endReview(8, 10), answer('ok')]);
+  const { costSignals } = (await evaluate(save('boundaries'))).results.B03;
+  assert.equal(costSignals.observedReads, 8);
+  assert.equal(costSignals.repeatedReads, 1);
+});
+
 test('cost signals count exact repeats without leaking inputs or changing the grade', async t => {
   const { put, save } = behaviorFixture(t);
   const gate = (dir, cmd = 'cargo test --locked private-pattern') =>

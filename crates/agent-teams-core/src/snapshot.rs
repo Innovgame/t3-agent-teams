@@ -203,8 +203,27 @@ impl Repo {
     }
 
     fn manifest(&self, review: bool) -> Result<Manifest> {
-        let head = line(&self.root, &["rev-parse", "--verify", "HEAD"])?;
-        let branch = line(&self.root, &["rev-parse", "--symbolic-full-name", "HEAD"])?;
+        // The first HEAD yields the object ID, the second its full ref or
+        // literal HEAD when detached. Keep both in each side of the drift check.
+        let revision = line(
+            &self.root,
+            &[
+                "rev-parse",
+                "--revs-only",
+                "HEAD",
+                "--symbolic-full-name",
+                "HEAD",
+                "--",
+            ],
+        )?;
+        let (head, branch) = revision.split_once('\n').context("missing HEAD ref")?;
+        ensure!(
+            matches!(head.len(), 40 | 64)
+                && head.bytes().all(|b| b.is_ascii_hexdigit())
+                && !branch.is_empty()
+                && !branch.contains(['\r', '\n']),
+            "invalid HEAD revision or ref"
+        );
         let index = git(&self.root, &["ls-files", "--stage", "-v", "-z"])?;
         // An intent-to-add entry and a staged empty file share the same blob ID.
         let staged = git(
@@ -230,8 +249,8 @@ impl Repo {
             &["ls-files", "--others", "--exclude-standard", "-z"],
         )?;
         Ok(Manifest {
-            head,
-            branch,
+            head: head.to_owned(),
+            branch: branch.to_owned(),
             index,
             staged,
             others,

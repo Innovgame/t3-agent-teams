@@ -22,6 +22,47 @@ fn compare(f: &Fixture, previous: &Value, id: &str) -> Result<Value, String> {
 }
 
 #[test]
+fn snapshot_reads_head_once_per_manifest_and_detects_detachment() {
+    let f = Fixture::new();
+    let trace = f.dir.path().join("git-trace.json");
+    let output = f
+        .command(env!("CARGO_BIN_EXE_agent-teams"))
+        .env("GIT_TRACE2_EVENT", &trace)
+        .args(["snapshot", "--review"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let review: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let attached = &review["snapshot"];
+    assert_eq!(attached["branch"], "refs/heads/main");
+    let head_queries = fs::read_to_string(trace)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|event| {
+            event["event"] == "start"
+                && event["argv"].as_array().is_some_and(|args| {
+                    args.iter().any(|a| a == "rev-parse") && args.iter().any(|a| a == "HEAD")
+                })
+        })
+        .count();
+    assert_eq!(head_queries, 2, "one query before and one after hashing");
+
+    f.git(&["checkout", "-q", "--detach"]);
+    let detached = f.cli(&["snapshot"], Value::Null).unwrap();
+    assert_eq!(detached["head"], attached["head"]);
+    assert!(detached["branch"].is_null());
+    assert_ne!(detached["id"], attached["id"]);
+    assert!(
+        compare(&f, &review, attached["id"].as_str().unwrap())
+            .unwrap_err()
+            .contains("branch")
+    );
+    f.git(&["checkout", "-q", "--orphan", "unborn"]);
+    assert!(f.cli(&["snapshot"], Value::Null).is_err());
+}
+
+#[test]
 fn review_tracks_net_edits_without_changing_plain_snapshot() {
     let f = Fixture::new();
     f.write("sample", "already reviewed");
