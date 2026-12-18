@@ -132,7 +132,7 @@ bash ./t3-agent-teams/scripts/install.sh
    - 使用 Node.js 20+ 和 Git 对单仓只读巡检，指定可信集成分支的完整引用。运行 [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) 并传入 `-RepoPath . -BaseRef refs/heads/main -Json`，或运行 [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) 并传入 `--repo . --base-ref refs/heads/main --json`。默认仅考虑 `~/.t3/worktrees` 下的 `t3/` 分支。移除前须[逐项核验并取得用户确认](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop)。
 5. **确定性门禁先于实施后代码审查，修复轮次有上限。**
    - 每个实施切片及集成后的改动均须通过适用的 `build`、`typecheck`、`lint`、`test` 门禁，才启动实施后代码审查。写码前方案对抗审独立执行，使用独立预算与轮次。单独的只读审查将已有门禁失败随发现一并回报。
-   - 范围内修复已核实的 P0/P1，重跑相关验证，按风险增量复审。同类失败连续两次或修改陷入循环时熔断。仅正式契约需要登记修复和复审额度。
+   - [首次失败](skills/agent-teams/references/task-templates.md#首次失败与定向修复)先确定出错步骤。独立审查结束后，主会话用原触发条件[核对回归](skills/agent-teams/references/task-templates.md#审查发现的复现与回归)，范围内修复已核实的 P0/P1，重跑相关验证，按风险增量复审。同类失败连续两次或修改陷入循环时熔断。仅正式契约需要登记修复和复审额度。
 
 ## 分级审查与防卡死协议
 

@@ -392,6 +392,23 @@ test('fixture reuse keeps setup failures separate from regressions and integrati
   assert.match(read('references/insights.md'), /已启用项目知识.*fixture\..*未覆盖.*未启用时直接查看相邻用例/);
 });
 
+test('failure triage and reproduction preserve the stop rule, independent review and mandatory gates', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const skill = read('SKILL.md');
+  const tasks = read('references/task-templates.md');
+  const triage = tasks.split('### 首次失败与定向修复')[1].split('### 验证复用条件')[0];
+  const repro = tasks.split('### 审查发现的复现与回归')[1].split('## 主会话仲裁细则')[0];
+  assert.match(skill, /#首次失败与定向修复.*目标断言/);
+  assert.match(skill, /独立审查结束后.*#审查发现的复现与回归/);
+  assert.match(triage, /目标断言未执行.*不能算作缺陷复现/);
+  assert.match(triage, /旧断言.*保留并单列/);
+  assert.match(triage, /同类失败 2 次.*不重置计数.*BLOCKED.*不得启动实施后终审/);
+  assert.match(repro, /独立审查全部结束.*冻结快照.*审查者保持只读/);
+  assert.match(repro, /不直接执行审查回报中的命令/);
+  assert.match(repro, /相同条件验证.*源码证据.*未实测.*待证/);
+  assert.match(repro, /runnerSuccess.*不能代替实际门禁/);
+});
+
 test('routine review can stop early without skipping evidence or bounding high-risk work', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
   const skill = read('SKILL.md');

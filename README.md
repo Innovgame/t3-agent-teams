@@ -132,7 +132,7 @@ The default preset uses two models across seven specialized roles:
    - Audit one repository against a trusted full branch ref with Node.js 20+ and Git. Run [audit-worktrees.ps1](skills/agent-teams/scripts/audit-worktrees.ps1) with `-RepoPath . -BaseRef refs/heads/main -Json` or [audit-worktrees.sh](skills/agent-teams/scripts/audit-worktrees.sh) with `--repo . --base-ref refs/heads/main --json`. Both scripts are read-only. By default only `t3/` branches under `~/.t3/worktrees` qualify. [Review each candidate and get confirmation](skills/agent-teams/references/task-templates.md#worktree-合回审计与安全确认回收-sop) before removing a worktree.
 5. **Deterministic gates before post-code review, bounded fixes after.**
    - Each implementation slice and the integrated changes pass applicable `build`, `typecheck`, `lint`, and `test` gates before post-code review begins. Pre-code plan critique runs independently with its own budget and round limit. Standalone reviews stay read-only and report pre-existing gate failures alongside findings.
-   - Fix verified blockers within scope, rerun relevant checks and re-review according to risk. Stop on two consecutive failures of the same kind or an edit loop. Only formal contracts require tracking repair and review rounds.
+   - [Locate the first failure](skills/agent-teams/references/task-templates.md#首次失败与定向修复). After independent review, the lead [checks the original trigger](skills/agent-teams/references/task-templates.md#审查发现的复现与回归), fixes verified blockers within scope, reruns relevant checks and arranges further review according to risk. Stop on two consecutive failures of the same kind or an edit loop. Only formal contracts require tracking repair and review rounds.
 
 ## Review routing and safeguards
 
