@@ -363,6 +363,24 @@ test('briefs share a short handoff and independent review template', () => {
   assert.match(reviews, /先独立.*再.*首审/);
 });
 
+test('builders get scoped regression steps and report evidence without priming reviewers', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const implementation = read('references/task-templates.md').split('## 3. 原子实施')[1].split('## 4.')[0];
+  const brief = implementation.split('```text')[1].split('```')[0];
+  assert.match(read('SKILL.md'), /直接实施.*已采纳.*终审前逐项核对/);
+  assert.match(implementation, /待证或驳回.*不转成新需求.*无前审.*不额外派审/);
+  assert.match(implementation, /实际断言和执行结果.*不传前审结论或实施自评/);
+  assert.match(brief, /目标与基线.*仓库规范.*外部契约.*禁止事项/);
+  assert.match(brief, /验收.*触发步骤.*可观察结果.*验证方法.*已采纳/);
+  assert.match(brief, /可修改文件.*只读路径.*直接调用方.*测试入口/);
+  assert.match(brief, /隔离时.*目录联接.*符号链接.*允许用途/);
+  assert.match(brief, /必需验证.*环境限制.*测试夹具.*BLOCKED/);
+  assert.match(brief, /复用已有断言.*补回归.*先核实工具和配置/);
+  assert.match(brief, /每项验收.*测试名.*证据.*结果.*必需项缺证据报 BLOCKED/);
+  assert.match(brief, /前提冲突.*连续失败 2 次.*即停.*已尝试方案.*精确报错.*根因假设.*待决项/);
+  assert.match(brief, /仅 worktree.*门禁通过后本地原子提交/);
+});
+
 test('routine review can stop early without skipping evidence or bounding high-risk work', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
   const skill = read('SKILL.md');

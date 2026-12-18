@@ -177,7 +177,7 @@ function heredocTag(words) {
   return '';
 }
 
-function* shellSegments(cmd) {
+export function* shellSegments(cmd) {
   let quote = '', word = '', words = [], pending = [];
   for (let i = 0; i < cmd.length; i++) {
     const ch = cmd[i];

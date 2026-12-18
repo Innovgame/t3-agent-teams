@@ -36,6 +36,13 @@ node evals/scripts/score-behavior.mjs current.json --json --require-pass
 - B03–B06 按实施委派到完成回执的事件顺序检查并行安排。单独使用工作树记 `unnecessary_worktree`，共享实施与其他实施或主会话编辑重叠记 `shared_writer_overlap`，同时在途超过三路记 `writer_limit`。只读审查不占写入名额。回执缺失时不推断结束时间。参数截断导致角色或隔离方式不明时记 `dispatch_fields`，保留其余已证实的违规。日志不能证明实际 CPU 并行、写入路径互斥、重构建资源上限或节省的总时间，需结合简报、差异与门禁实测核对。
 - 不要用工具调用次数替代实际验收。只读题需检查子任务与 Shell 写入，视觉题需确认未错误放行。日志输出不回显简报、回复或证据原文。仓库测试中的对照数据均为合成样例，不代表模型实测。
 
+### 实施耗时复核
+
+对单次已完成的 T3 任务，运行 `node evals/scripts/replay-activity.mjs activity.json`。使用 `t3_thread_read` 的 `activity` 视图，保留 `thread`、`recentRuns` 和按位置合并的 `items`。从 `afterPosition=-1` 开始按 `nextPosition` 翻页，核对从 0 起的位置连续且总数等于 `thread.itemCount`。仅保存在仓外。缺页、位置重复或混入其他运行时脚本报错。
+
+- `wallSec` 从运行开始算到结束。`firstChangeSec` 和 `commandsBeforeChange` 取首个已完成的 `file_change` 更新时间与之前的命令事件数，缺少该事件时两项均为空。Shell 也能写文件，这段时间还可能包含等待、思考和测试，不能直接算成探索开销。
+- `commands` 和 `truncatedCommands` 统计命令事件和其中的截断数。`tscCommands` 只提示首行可见的常用 tsc 或本地 Node 调用，`missingTsc` 和 `heapErrors` 分别统计输出出现编译器模块缺失、堆内存耗尽的事件。多行、复合命令和截断可能漏计。请结合简报、源码改动和实际门禁逐项核实，不能据此判断命令重复或可省略。此入口独立于行为评分。
+
 ### 重复工作提示
 
 Markdown 显示重复次数 / 可识别次数，无样本时显示破折号。JSON 的 `costSignals` 只包含计数。提示不改变通过判定或退出码。

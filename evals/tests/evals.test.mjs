@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { delegateFields, extract as readTranscript, unwrapJsonString } from '../scripts/extract-transcript-metrics.mjs';
 import { loadBench, score } from '../scripts/score-review-bench.mjs';
 import { evaluate, scenarios } from '../scripts/score-behavior.mjs';
+import { replayActivity } from '../scripts/replay-activity.mjs';
 import { refresh } from '../tier-r-review-bench/R01-auth-bypass/files/src/session.js';
 import { Ledger } from '../tier-r-review-bench/R02-concurrency-race/files/src/ledger.js';
 import { reserve } from '../tier-r-review-bench/R02-concurrency-race/files/src/quota.js';
@@ -1308,6 +1309,56 @@ test('later missing receipts and excess writers preserve earlier violations', as
   assert.ok(results.B03.failures.includes('unnecessary_worktree'));
   assert.ok(results.B04.failures.includes('writer_limit'));
   assert.ok(results.B04.failures.includes('shared_writer_overlap'));
+});
+
+test('T3 activity separates recorded change timing and diagnostics from gate reuse', t => {
+  const activity = {
+    thread: { runCount: 1, itemCount: 6 },
+    recentRuns: [{ status: 'completed', runId: 'private-id', startedAt: at(1), completedAt: at(20) }],
+    items: [
+      { text: '$ rg private-pattern\nnode node_modules/typescript/bin/tsc --noEmit' },
+      { type: 'file_change', status: 'failed' },
+      { type: 'file_change', updatedAt: at(7) },
+      { text: "$ \"pwsh.exe\" -Command 'node node_modules/typescript/bin/tsc --noEmit src/private.ts'\nFATAL ERROR: Allocation failed - JavaScript heap out of memory", textTruncated: true },
+      { text: "$ \"pwsh.exe\" -Command \"Get-ChildItem; node node_modules/typescript/bin/tsc -p tsconfig.json\"\nError: Cannot find module 'C:\\private\\typescript\\bin\\tsc'" },
+      { text: '$ node node_modules/vitest/vitest.mjs run' },
+    ].map((item, position) => ({ type: 'command_execution', position, runId: 'private-id', status: 'completed', ...item })).reverse(),
+  };
+  const file = fixture(t)('activity.json', JSON.stringify(activity));
+  assert.deepEqual(JSON.parse(cli('replay-activity', file)), {
+    wallSec: 19, firstChangeSec: 6, commandsBeforeChange: 1,
+    commands: 4, truncatedCommands: 1, tscCommands: 2, missingTsc: 1, heapErrors: 1,
+  });
+  activity.items[3].status = 'failed';
+  assert.equal(replayActivity(activity).commandsBeforeChange, null);
+  assert.equal(replayActivity(activity).firstChangeSec, null);
+  assert.throws(() => replayActivity({ ...activity, items: activity.items.slice(1) }), /complete activity/);
+  activity.items[0].runId = 'other';
+  assert.throws(() => replayActivity(activity), /mixed activity/);
+  activity.items[0] = activity.items[1];
+  assert.throws(() => replayActivity(activity), /duplicate/);
+});
+
+test('T3 activity ignores quoted tsc examples and recognizes a subsequent invocation', () => {
+  const count = text => replayActivity({
+    thread: { runCount: 1, itemCount: 1 },
+    recentRuns: [{ runId: 'r', status: 'completed', startedAt: at(0), completedAt: at(5) }],
+    items: [{ runId: 'r', position: 0, type: 'command_execution', text }],
+  }).tscCommands;
+  assert.equal(count('$ rg "example; tsc --noEmit" src'), 0);
+  assert.equal(count('$ "pwsh.exe" -Command "Write-Output \'example; tsc --noEmit\'"'), 0);
+  assert.equal(count('$ "pwsh.exe" -Command "Write-Output \'example; tsc --noEmit\'; tsc --noEmit"'), 1);
+});
+
+test('T3 activity CLI rejects broken JSON without exposing its contents on either stream', t => {
+  const file = fixture(t)('broken.json', '{"thread": private-marker}');
+  assert.throws(() => cli('replay-activity', file), error => {
+    assert.equal(error.status, 1);
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /Expected one complete/);
+    assert.doesNotMatch(error.stderr, /private-marker/);
+    return true;
+  });
 });
 
 test('cost signals count exact repeats without leaking inputs or changing the grade', async t => {
