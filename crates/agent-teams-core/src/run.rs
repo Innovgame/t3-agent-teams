@@ -148,6 +148,36 @@ pub struct Recovery<'a> {
     pub repair_rounds_remaining: u8,
 }
 
+#[derive(Serialize)]
+struct Brief<'a> {
+    scope: &'a Scope,
+    revision: u64,
+    runtime: bool,
+    phase: &'a str,
+    next: &'a str,
+    current: Snapshot,
+    baseline_changed: bool,
+    spent: &'a [Budget],
+    repair_rounds_remaining: u8,
+    tasks: BTreeMap<&'a str, TaskBrief<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<delivery::DeliveryBrief<'a>>,
+}
+
+#[derive(Serialize)]
+struct TaskBrief<'a> {
+    kind: Kind,
+    wave: &'a str,
+    request: &'a str,
+    host: Option<&'a str>,
+    status: &'a Status,
+    attempts: usize,
+    action: &'static str,
+    spec_matches: bool,
+    input_matches: bool,
+    output_matches: Option<bool>,
+}
+
 pub(crate) fn check_text(s: &str) -> Result<()> {
     ensure!(
         !s.trim().is_empty() && s.len() <= 4096,
@@ -383,6 +413,47 @@ impl Run {
             .filter_map(|attempts| attempts.last_mut())
             .find(|a| a.request == request && a.pending())
             .context("unknown or settled request")
+    }
+
+    /// Project the same resume decisions without attempt history or report bodies.
+    /// This does not evaluate delivery acceptance.
+    pub fn resume_brief(&self, spec: &str, current: Snapshot) -> Result<impl Serialize + '_> {
+        let recovery = self.resume(spec, current)?;
+        let mut tasks = BTreeMap::new();
+        for (name, history) in &self.tasks {
+            let last = history.last().context("empty task history")?;
+            tasks.insert(
+                name.as_str(),
+                TaskBrief {
+                    kind: last.kind,
+                    wave: &last.wave,
+                    request: &last.request,
+                    host: last.host.as_deref(),
+                    status: &last.status,
+                    attempts: history.len(),
+                    action: recovery.actions[name.as_str()],
+                    spec_matches: last.spec == spec,
+                    input_matches: last.input == recovery.current.id,
+                    output_matches: last.output.as_ref().map(|id| id == &recovery.current.id),
+                },
+            );
+        }
+        Ok(Brief {
+            scope: &self.scope,
+            revision: self.revision,
+            runtime: self.version == 3,
+            phase: &self.phase,
+            next: &self.next,
+            baseline_changed: self.baseline.id != recovery.current.id,
+            delivery: self
+                .delivery
+                .as_ref()
+                .map(|d| d.brief(spec, &recovery.current.id, &self.tasks)),
+            current: recovery.current,
+            spent: &self.spent,
+            repair_rounds_remaining: recovery.repair_rounds_remaining,
+            tasks,
+        })
     }
 
     pub fn resume(&self, spec: &str, current: Snapshot) -> Result<Recovery<'_>> {

@@ -113,6 +113,9 @@ enum Action {
         id: Identity,
         #[arg(long)]
         spec: String,
+        /// Show latest task actions and outstanding checks without history or reports.
+        #[arg(long)]
+        brief: bool,
     },
 }
 
@@ -247,9 +250,14 @@ fn main() -> Result<std::process::ExitCode> {
             let run = store(id)?.checkpoint(revision, &spec, update)?.compact();
             with_guidance(&run, &run)?
         }
-        Action::Resume { id, spec } => {
+        Action::Resume { id, spec, brief } => {
             let state = store(id)?.load()?.compact();
-            with_guidance(&state.resume(&spec, repo.snapshot()?)?, &state)?
+            let current = repo.snapshot()?;
+            if brief {
+                serde_json::to_string_pretty(&state.resume_brief(&spec, current)?)?
+            } else {
+                with_guidance(&state.resume(&spec, current)?, &state)?
+            }
         }
     };
     println!("{json}");

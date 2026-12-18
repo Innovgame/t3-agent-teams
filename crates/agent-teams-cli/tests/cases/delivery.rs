@@ -73,6 +73,12 @@ fn dirty_baseline_fresh_gate_and_real_paths() {
     f.write("src-other", "existing user edit");
     let id = f.contract(contract());
     assert!(issue(&f.check(2), "missing"));
+    assert_eq!(
+        f.brief("v1")["delivery"],
+        json!({
+            "spec_matches":true,"not_started":["build"],"gates_to_verify":["test"],"unresolved_findings":0
+        })
+    );
     f.build(id, builder());
     assert!(issue(&f.check(2), "gate_not_current"));
     assert!(
@@ -96,6 +102,15 @@ fn dirty_baseline_fresh_gate_and_real_paths() {
     let gate = f.verify(2, &["git", "diff", "--check"], 0);
     assert_eq!(gate["exit_code"], 0);
     assert_eq!(gate["revision"], 4);
+    let brief = f.brief("v1");
+    assert_eq!(brief["delivery"]["gates_to_verify"], json!([]));
+    assert_eq!(brief["delivery"]["not_started"], json!([]));
+    for text in ["accepted", "argv", "test log 1", "baseline_files", "report"] {
+        assert!(!brief.to_string().contains(text));
+    }
+    let mismatch = f.brief("v2");
+    assert_eq!(mismatch["delivery"]["spec_matches"], false);
+    assert_eq!(mismatch["delivery"]["gates_to_verify"], json!(["test"]));
     assert_eq!(f.check(0)["changed_files"], json!(["sample"]));
     assert!(issue(
         &f.invoke(&["check", "--spec", "v2"], Value::Null, 2)
@@ -103,6 +118,10 @@ fn dirty_baseline_fresh_gate_and_real_paths() {
         "spec_mismatch"
     ));
     f.write("src-other", "later edit");
+    assert_eq!(
+        f.brief("v1")["delivery"]["gates_to_verify"],
+        json!(["test"])
+    );
     let verdict = f.check(2);
     assert!(issue(&verdict, "out_of_scope") && issue(&verdict, "gate_not_current"));
     f.write("src-other", "existing user edit");
@@ -130,6 +149,10 @@ fn commands_that_edit_files_or_fail_do_not_count() {
     assert_eq!(f.check(0)["accepted"], true);
     f.git(&["config", "--unset", "gate.value"]);
     f.verify(4, &["git", "config", "--local", "--get", "gate.value"], 2);
+    assert_eq!(
+        f.brief("v1")["delivery"]["gates_to_verify"],
+        json!(["test"])
+    );
     assert!(issue(&f.check(2), "gate_not_current"));
 }
 #[test]
@@ -180,6 +203,7 @@ fn double_blind_keeps_older_findings_and_requires_current_approval() {
     f.update(3, json!({"events":events})).unwrap();
     let v = f.check(2);
     assert!(issue(&v, "unresolved") && issue(&v, "same_family_approval_required"));
+    assert_eq!(f.brief("v1")["delivery"]["unresolved_findings"], 1);
     f.update(4,json!({"events":[{"event":"resolve","decision":{"request":"a","finding":"F1","snapshot":id,"disposition":"dismissed","evidence":"counterexample"}}]})).unwrap();
     let approved = f
         .invoke(
@@ -189,6 +213,7 @@ fn double_blind_keeps_older_findings_and_requires_current_approval() {
         )
         .unwrap();
     assert_eq!(approved["same_family"], true);
+    assert_eq!(f.brief("v1")["delivery"]["unresolved_findings"], 0);
     assert!(issue(&f.check(2), "same_family_approval_required"));
     f.write("sample", "later");
     assert!(issue(&f.check(2), "stale"));
@@ -372,6 +397,12 @@ fn interrupted_attempt_and_failed_launch_block_previous_success() {
         .as_array_mut()
         .unwrap()
         .push(attempt);
-    std::fs::write(path, data.to_string()).unwrap();
+    let saved = data.to_string();
+    std::fs::write(&path, &saved).unwrap();
+    assert_eq!(
+        f.brief("v1")["delivery"]["gates_to_verify"],
+        json!(["test"])
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
     assert!(issue(&f.check(2), "gate_not_current"));
 }

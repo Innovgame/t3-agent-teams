@@ -301,6 +301,23 @@ test('routine work keeps domain checks and tiered reviews without a Rust run', (
   for (const name of names) assert.ok(skill.includes('`' + name + '`'), name);
 });
 
+test('handoffs work without a CLI and keep recovery hints separate from acceptance', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
+  const guide = read('references/checkpoints.md');
+  const handoff = guide.split('## 交接与接手')[1].split('## 可选持久断点')[0];
+  const brief = guide.split('## 恢复摘要')[1].split('## 恢复判定')[0];
+  assert.match(read('SKILL.md'), /#交接与接手.*用户要求.*状态不明不重派/);
+  assert.match(handoff, /无需.*运行 CLI/);
+  assert.match(handoff, /HEAD.*不能证明内容未变/);
+  assert.match(handoff, /状态不明.*禁止重复派发.*无依赖工作/);
+  assert.match(handoff, /规格、快照和环境.*未验证/);
+  assert.match(brief, /--brief.*只读.*不自动重派/);
+  assert.match(brief, /spec_matches=false.*全部门禁.*不能证明可以签收.*check/);
+  assert.match(brief, /原契约规格.*结清旧请求.*新规格另建 run/);
+  assert.match(guide, /`reuse` \| 规格与交付快照匹配.*写入任务以实际输出为准/);
+  assert.match(brief, /去掉 .*--brief.*完整记录/);
+});
+
 test('project knowledge stays opt-in, scoped to evidence and out of blind review', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
   const notes = read('references/insights.md').split('## 按需共享项目知识')[1].split('## 按需比较')[0];

@@ -16,7 +16,7 @@ description: >-
 2. **按需预检**：不委派就跳过委派预检。首次委派前调用 `orchestrator_capabilities`、`resolve-models`，代码仓执行 `ensure-codegraph`。M/L 审前冻结工作树跑 `--sync`，禁写时仅只读检测。
 3. **只用 T3**：每次委派或复审新建 `delegate_task`。禁用 `invoke_subagent`、`swarm`、`t3_thread_send` 替代。
 4. **异步派发**：同波次并行任务在同一回合一次发完，结束回合等宿主唤醒。禁止主动轮询 `task_status` 或定时监控。
-5. **防 Context Rot**：里程碑或接近 ~200K 时建议 `/compact`。多次压缩或接近 ~400K 时优先带结构化摘要开新线程，交接已完成项、证据、未决事项与下一步。
+5. **防 Context Rot**：里程碑或接近 ~200K 时建议 `/compact`。多次压缩或接近 ~400K 时优先建议带[结构化交接摘要](./references/checkpoints.md#交接与接手)开新线程，仅在用户要求时创建。接手先核对目标、工作树、在途任务和证据，状态不明不重派。
 6. **实拍隔离**：验收 UI、3D 禁用历史图。当前工作树新构建或直连 dev server 现拍到独立临时目录，注明 HEAD SHA、工作树状态和来源，禁写回 `bench-output/`、`assets/`。
 
 ## S / M / L 审查路由

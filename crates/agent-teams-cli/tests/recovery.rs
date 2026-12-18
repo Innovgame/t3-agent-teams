@@ -108,6 +108,10 @@ impl Fixture {
     fn resume(&self, spec: &str) -> Value {
         self.cli(&["resume", "--spec", spec], Value::Null).unwrap()
     }
+    fn brief(&self, spec: &str) -> Value {
+        self.cli(&["resume", "--brief", "--spec", spec], Value::Null)
+            .unwrap()
+    }
 }
 
 #[path = "cases/delivery.rs"]
@@ -119,6 +123,55 @@ mod runtime;
 
 fn dispatch(task: &str, request: &str, snapshot: &Value) -> Value {
     json!({"event":"dispatch","kind":"review","task":task,"request":request,"wave":"blind","snapshot":snapshot})
+}
+
+#[test]
+fn brief_tracks_only_latest_attempts_without_replaying_or_mutating_state() {
+    let f = Fixture::new();
+    let id = f.init();
+    let empty = f.brief("v1");
+    assert_eq!(empty["tasks"], json!({}));
+    assert_eq!(empty["revision"], 0);
+    assert!(empty.get("delivery").is_none());
+    f.update(
+        0,
+        json!({"phase":"review","next":"collect","spend":["repair"],
+        "events":[dispatch("logic","old-request",&id),dispatch("global","b",&id),
+        {"event":"finish","request":"old-request","status":"failed","note":"private failure"}]}),
+    )
+    .unwrap();
+    f.update(
+        1,
+        json!({"events":[dispatch("logic","retry",&id),
+        {"event":"ack","request":"retry","host":"host-2"}]}),
+    )
+    .unwrap();
+    f.write("sample", "new");
+    let full = f.resume("v2");
+    let brief = f.brief("v2");
+    assert_eq!(f.resume("v2"), full);
+    assert_eq!(brief["current"], full["current"]);
+    for field in ["revision", "scope", "phase", "next", "spent"] {
+        assert_eq!(brief[field], full["state"][field]);
+    }
+    assert_eq!(brief["repair_rounds_remaining"], 0);
+    assert_eq!(brief["baseline_changed"], true);
+    assert_eq!(
+        brief["tasks"]["logic"],
+        json!({
+            "request":"retry", "host":"host-2", "wave":"blind", "status":"running", "kind":"review",
+            "attempts":2, "action":"reconcile_host", "spec_matches":false,
+            "input_matches":false,"output_matches":null
+        })
+    );
+    let pending = &brief["tasks"]["global"];
+    assert_eq!(pending["host"], Value::Null);
+    assert_eq!(pending["status"], "dispatching");
+    assert_eq!(pending["action"], full["actions"]["global"]);
+    assert!(brief.get("state").is_none());
+    for text in ["old-request", "private failure", "accepted", "guidance"] {
+        assert!(!brief.to_string().contains(text));
+    }
 }
 
 #[test]
@@ -194,11 +247,21 @@ fn build_output_is_explicit_and_no_failed_writer_is_replayed() {
     assert_eq!(f.resume("v1")["actions"]["builder"], "stale");
     f.write("sample", "edited");
     assert_eq!(f.resume("v1")["actions"]["builder"], "reuse");
+    let brief = f.brief("v1");
+    let task = &brief["tasks"]["builder"];
+    assert_eq!(task["action"], "reuse");
+    assert_eq!(task["input_matches"], false);
+    assert_eq!(task["output_matches"], true);
+    assert_eq!(f.brief("v2")["tasks"]["builder"]["action"], "stale");
     start["request"] = json!("b");
     start["snapshot"] = finish["output"].clone();
     f.update(2,json!({"events":[start,{"event":"finish","request":"b","status":"failed","note":"partial"}]})).unwrap();
     let r = f.resume("v1");
     assert_eq!(r["actions"]["builder"], "inspect_changes");
+    assert_eq!(
+        f.brief("v1")["tasks"]["builder"]["action"],
+        "inspect_changes"
+    );
     assert_ne!(r["state"]["tasks"]["builder"][0]["output"], id);
 }
 

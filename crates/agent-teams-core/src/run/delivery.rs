@@ -138,6 +138,14 @@ pub(crate) struct Delivery {
 }
 
 #[derive(Serialize)]
+pub(super) struct DeliveryBrief<'a> {
+    spec_matches: bool,
+    not_started: Vec<&'a str>,
+    gates_to_verify: Vec<&'a str>,
+    unresolved_findings: usize,
+}
+
+#[derive(Serialize)]
 pub struct Issue {
     code: &'static str,
     subject: String,
@@ -359,6 +367,55 @@ impl Delivery {
         Ok(())
     }
 
+    fn unresolved(&self, request: &str, finding: &Finding, snapshot: &str) -> bool {
+        finding.severity != Severity::P2
+            && !self.resolutions.iter().any(|v| {
+                v.request == request
+                    && v.finding == finding.id
+                    && (v.snapshot == snapshot || v.disposition == Disposition::Adopted)
+            })
+    }
+
+    pub(super) fn brief(
+        &self,
+        spec: &str,
+        snapshot: &str,
+        tasks: &BTreeMap<String, Vec<Attempt>>,
+    ) -> DeliveryBrief<'_> {
+        let spec_matches = self.contract.spec == spec;
+        let not_started = self
+            .contract
+            .tasks
+            .iter()
+            .filter(|t| !tasks.contains_key(&t.name))
+            .map(|t| t.name.as_str())
+            .collect();
+        let gates_to_verify = self
+            .contract
+            .gates
+            .iter()
+            .filter(|g| !spec_matches || !self.gate_passed(&g.name, snapshot))
+            .map(|g| g.name.as_str())
+            .collect();
+        // A later successful attempt does not settle findings from earlier attempts.
+        let mut unresolved_findings = 0;
+        for attempt in tasks.values().flatten() {
+            if let Some(report) = &attempt.report {
+                unresolved_findings += report
+                    .findings
+                    .iter()
+                    .filter(|f| self.unresolved(&attempt.request, f, snapshot))
+                    .count();
+            }
+        }
+        DeliveryBrief {
+            spec_matches,
+            not_started,
+            gates_to_verify,
+            unresolved_findings,
+        }
+    }
+
     fn gate_passed(&self, name: &str, snapshot: &str) -> bool {
         self.verifications
             .iter()
@@ -552,14 +609,7 @@ impl Run {
             for a in history {
                 if let Some(report) = &a.report {
                     for f in &report.findings {
-                        if f.severity != Severity::P2
-                            && !d.resolutions.iter().any(|v| {
-                                v.request == a.request
-                                    && v.finding == f.id
-                                    && (v.snapshot == out.snapshot
-                                        || v.disposition == Disposition::Adopted)
-                            })
-                        {
+                        if d.unresolved(&a.request, f, &out.snapshot) {
                             issue("unresolved", &format!("{}/{}", a.request, f.id));
                         }
                     }

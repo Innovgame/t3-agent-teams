@@ -221,6 +221,35 @@ fn cooldown_expires_and_untrusted_overrides_require_approval() {
 }
 
 #[test]
+fn brief_spec_drift_keeps_the_original_contract_and_reservation() {
+    let f = Fixture::new();
+    let c = json!({"spec":"v1","tier":"S","lead_family":"gpt","tasks":[{"name":"read","role":"research"}],
+        "gates":[{"name":"diff","argv":["git","diff","--check"]}]});
+    let id = f.cli(&["init", "--contract", "--runtime"], c).unwrap()["baseline"]["id"].clone();
+    f.update(0, json!({"astra_only":true,"events":[job(&id,"read","a")]}))
+        .unwrap();
+    let brief = f.brief("v2");
+    assert_eq!(brief["runtime"], true);
+    assert_eq!(brief["delivery"]["spec_matches"], false);
+    assert_eq!(brief["tasks"]["read"]["action"], "reconcile_host");
+    assert_eq!(brief["tasks"]["read"]["spec_matches"], false);
+    let settle = json!({"events":[{"event":"ack","request":"a","host":"host-a"},
+        {"event":"finish","request":"a","status":"completed","note":"result"}]});
+    assert!(
+        f.cli(
+            &["checkpoint", "--revision", "1", "--spec", "v2"],
+            settle.clone()
+        )
+        .unwrap_err()
+        .contains("contract spec mismatch")
+    );
+    assert_eq!(pool(&f)["active"].as_array().unwrap().len(), 1);
+    f.update(1, settle).unwrap();
+    assert_eq!(pool(&f)["active"], json!([]));
+    assert_eq!(f.brief("v2")["tasks"]["read"]["action"], "stale");
+}
+
+#[test]
 fn runtime_limits_reload_and_cover_verification_and_model() {
     let f = Fixture::new();
     let c = json!({"spec":"v1","tier":"S","lead_family":"gpt","tasks":[{"name":"read","role":"research"}],
@@ -288,6 +317,7 @@ fn model_and_provider_cooldowns_are_distinct_and_trusted() {
     fault["failure"]["retry_after_secs"] = json!(600);
     f.update(3, json!({"events":[fault]})).unwrap();
     assert_eq!(f.resume("v1")["actions"]["read"], "retry_exhausted");
+    assert_eq!(f.brief("v1")["tasks"]["read"]["action"], "retry_exhausted");
     assert!(
         f.update(4, json!({"events":[job(&id,"read","c")]}))
             .unwrap_err()

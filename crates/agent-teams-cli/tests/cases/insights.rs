@@ -60,6 +60,11 @@ fn category_guidance_is_role_scoped_and_never_grants_tools() {
         "gpt-6.3-astra"
     );
     assert_eq!(r["guidance"], f.resume("v1")["guidance"]);
+    let brief = f.brief("v1");
+    assert_eq!(brief["runtime"], true);
+    assert!(brief.get("guidance").is_none());
+    assert!(!brief.to_string().contains("allocation"));
+    assert_eq!(brief["tasks"]["research"]["action"], "reconcile_host");
     assert_eq!(
         f.cli(&["runtime"], Value::Null).unwrap()["active"]
             .as_array()
