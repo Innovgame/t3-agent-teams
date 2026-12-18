@@ -381,6 +381,23 @@ test('builders get scoped regression steps and report evidence without priming r
   assert.match(brief, /仅 worktree.*门禁通过后本地原子提交/);
 });
 
+test('handoff self-checks stay local and shared briefs preserve independent review', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const skill = read('SKILL.md');
+  const tasks = read('references/task-templates.md');
+  const check = tasks.split('### 交付前自检')[1].split('### 测试环境')[0];
+  const shared = tasks.split('### 共用审查材料')[1].split('## 5.')[0];
+  assert.match(skill, /当前上下文.*#交付前自检/);
+  assert.match(skill, /主会话可一次生成.*#共用审查材料/);
+  assert.match(check, /不新增委派.*不为自检重复/);
+  assert.match(check, /范围外.*保留他人改动/);
+  assert.match(check, /失败后状态.*新增回归.*原问题.*未实测范围/);
+  assert.match(check, /不替代独立审查/);
+  assert.match(tasks.split('## 7.')[1], /自检实际范围.*原触发.*失败路径/);
+  assert.match(shared, /简单任务沿用.*已冻结.*review-brief\.mjs/);
+  assert.match(shared, /不传自评.*相同材料.*完整原始差异.*新增文件/);
+});
+
 test('fixture reuse keeps setup failures separate from regressions and integration evidence', () => {
   const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
   const setup = read('references/task-templates.md').split('### 测试环境与夹具复用')[1].split('### 验证复用条件')[0];
