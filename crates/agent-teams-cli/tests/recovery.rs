@@ -118,6 +118,8 @@ impl Fixture {
 mod delivery;
 #[path = "cases/insights.rs"]
 mod insights;
+#[path = "cases/review.rs"]
+mod review;
 #[path = "cases/runtime.rs"]
 mod runtime;
 

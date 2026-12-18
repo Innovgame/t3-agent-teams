@@ -409,6 +409,21 @@ test('failure triage and reproduction preserve the stop rule, independent review
   assert.match(repro, /runnerSuccess.*不能代替实际门禁/);
 });
 
+test('incremental review binds both rounds and preserves independent gates', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const review = read('references/task-templates.md').split('### 增量验证与复审')[1].split('## 主会话仲裁')[0];
+  assert.match(read('SKILL.md'), /首审冻结点.*#增量验证与复审.*回执/);
+  const brief = read('references/task-templates.md').split('## 4.')[1].split('## 5.')[0].split('```text')[1];
+  assert.match(brief, /若简报提供复审快照 ID.*回传完整 ID.*无法核实.*缺口/);
+  assert.match(review, /ConvertFrom-Json -AsHashtable/);
+  assert.match(review, /正式契约.*交付手册/);
+  assert.match(review, /CodeGraph.*调用方.*已删符号/);
+  assert.match(review, /组合门禁.*全部被测输入未变.*验证复用条件/);
+  assert.match(review, /指纹不符.*公共接口.*核心并发.*安全.*完整复审.*原审查人数/);
+  assert.match(review, /新建独立只读.*原始差异.*双盲仍并行/);
+  assert.match(review, /before.*回执.*after.*冻结快照.*不要.*反填.*--reviewed-id/);
+});
+
 test('routine review can stop early without skipping evidence or bounding high-risk work', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
   const skill = read('SKILL.md');

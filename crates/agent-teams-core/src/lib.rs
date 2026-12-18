@@ -11,5 +11,5 @@ pub use run::delivery::{Contract, Verdict, Verification};
 pub use run::metrics::Metrics;
 pub use run::runtime::Pool;
 pub use run::{Recovery, Run, Scope, Update};
-pub use snapshot::{Repo, Snapshot};
+pub use snapshot::{Repo, ReviewChanges, ReviewSnapshot, Snapshot};
 pub use store::Store;

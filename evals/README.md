@@ -43,6 +43,28 @@ node evals/scripts/score-behavior.mjs current.json --json --require-pass
 - `wallSec` 从运行开始算到结束。`firstChangeSec` 和 `commandsBeforeChange` 取首个已完成的 `file_change` 更新时间与之前的命令事件数，缺少该事件时两项均为空。Shell 也能写文件，这段时间还可能包含等待、思考和测试，不能直接算成探索开销。
 - `commands` 和 `truncatedCommands` 统计命令事件和其中的截断数。`tscCommands` 只提示首行可见的常用 tsc 或本地 Node 调用，`missingTsc` 和 `heapErrors` 分别统计输出出现编译器模块缺失、堆内存耗尽的事件。多行、复合命令和截断可能漏计。请结合简报、源码改动和实际门禁逐项核实，不能据此判断命令重复或可省略。此入口独立于行为评分。
 
+### 复审与返工成本
+
+在仓外准备一份清单，运行 `node evals/scripts/review-cost.mjs manifest.json` 或从标准输入传入 JSON。仅离线处理，不自动采集、发起委派或判定验收。示例为模拟数据。
+
+```json
+{
+  "expected": [
+    {"environmentId":"local","threadId":"reviewer","runId":"r1","stage":"review","round":0},
+    {"environmentId":"local","threadId":"fix","runId":"r2","stage":"implementation","round":1}
+  ],
+  "runs": [
+    {"environmentId":"local","threadId":"reviewer","runId":"r1","status":"completed","startedAt":"2026-01-01T00:00:00.000Z","completedAt":"2026-01-01T00:00:08.000Z"},
+    {"environmentId":"local","threadId":"fix","runId":"r2","status":"completed","startedAt":"2026-01-01T00:00:10.000Z","completedAt":"2026-01-01T00:00:20.000Z"}
+  ]
+}
+```
+
+- 按实际派发记录独立列出 `expected`，包括子线程。逐线程从 T3 运行回执或 `recentRuns` 提取 `runs`，核对环境、线程、运行 ID 三者唯一匹配。不要从有限的近期记录反推完整清单。重复或额外记录报错。一个运行只计一次，以主要阶段归类，不拆猜其中的验证耗时。
+- 阶段为 `research`、`plan`、`implementation`、`verification`、`review`。首轮为 0，审后修复、复验和复审按实际返工轮次填正整数。同轮执行失败重试仍归原轮。无需为普通任务增加轮次登记。
+- `total`、`stages`、`rounds`、`rework` 分别按全体、阶段、轮次、审后返工汇总。终态运行使用 UTC 毫秒时间，包含失败和取消。各组 `runSec` 累计时长，`activeSec` 对区间取并集，排除重叠与空档，仍包含宿主等待。跨组时长不可直接相加。缺失回执计入 `missing`，未结束或缺时间计入 `untimed`。此时 `complete=false`，完整时长为 `null`，仅 `observedRunSec` 和 `observedActiveSec` 给出可观测部分。完整性只相对所列运行成立。
+- 仅有独立可靠、口径一致的每次运行用量时提供可选 `usage` 数组，按相同三个 ID 关联。可填 `tokens`、`costMicrosUSD`（百万分之一美元）或两者，均为非负整数。避免重复计入父线程包含的子任务用量。缺失项对应的汇总为 `null`。脚本不按模型推算价格，不输出原始 ID 或正文。
+
 ### 重复工作提示
 
 Markdown 显示重复次数 / 可识别次数，无样本时显示破折号。JSON 的 `costSignals` 只包含计数。提示不改变通过判定或退出码。

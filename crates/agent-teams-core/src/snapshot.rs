@@ -20,6 +20,44 @@ pub struct Snapshot {
     pub branch: Option<String>,
 }
 
+/// Optional local evidence. Never used as a delivery verdict.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewSnapshot {
+    version: u32,
+    instance: String,
+    snapshot: Snapshot,
+    files: BTreeMap<String, String>,
+    checksum: String,
+}
+
+impl ReviewSnapshot {
+    fn checksum(&self) -> Result<String> {
+        let data =
+            serde_json::to_vec(&(self.version, &self.instance, &self.snapshot, &self.files))?;
+        Ok(blake3::hash(&data).to_hex().to_string())
+    }
+}
+
+#[derive(Serialize)]
+pub struct ReviewChanges {
+    pub before: String,
+    pub after: String,
+    pub changed_files: Vec<String>,
+}
+
+pub(crate) fn changed_paths(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let paths: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|p| before.get(*p) != after.get(*p))
+        .cloned()
+        .collect()
+}
+
 pub struct Repo {
     root: PathBuf,
     git_dir: PathBuf,
@@ -164,7 +202,7 @@ impl Repo {
         Ok(blake3::hash(&record).to_hex().to_string())
     }
 
-    fn manifest(&self) -> Result<Manifest> {
+    fn manifest(&self, review: bool) -> Result<Manifest> {
         let head = line(&self.root, &["rev-parse", "--verify", "HEAD"])?;
         let branch = line(&self.root, &["rev-parse", "--symbolic-full-name", "HEAD"])?;
         let index = git(&self.root, &["ls-files", "--stage", "-v", "-z"])?;
@@ -175,7 +213,11 @@ impl Repo {
                 "diff",
                 "--cached",
                 "--ita-invisible-in-index",
-                "--name-only",
+                if review {
+                    "--name-status"
+                } else {
+                    "--name-only"
+                },
                 "--no-ext-diff",
                 "--no-renames",
                 "-z",
@@ -200,12 +242,89 @@ impl Repo {
         self.capture(None)
     }
 
-    pub(crate) fn capture(
+    pub fn review_snapshot(&self) -> Result<ReviewSnapshot> {
+        let instance = self.instance()?;
+        let mut files = BTreeMap::new();
+        let snapshot = self.capture_inner(Some(&mut files), true)?;
+        ensure!(
+            self.instance()? == instance,
+            "worktree changed during capture"
+        );
+        let mut review = ReviewSnapshot {
+            version: 2,
+            instance,
+            snapshot,
+            files,
+            checksum: String::new(),
+        };
+        review.checksum = review.checksum()?;
+        Ok(review)
+    }
+
+    pub fn review_changes(
+        &self,
+        before: ReviewSnapshot,
+        reviewed_id: &str,
+    ) -> Result<ReviewChanges> {
+        ensure!(before.version == 2, "unsupported review snapshot version");
+        ensure!(
+            before.checksum == before.checksum()?,
+            "review snapshot checksum mismatch"
+        );
+        ensure!(before.snapshot.id == reviewed_id, "reviewed id mismatch");
+        ensure!(
+            before.instance == self.instance()?,
+            "different worktree instance"
+        );
+        let mut files = BTreeMap::new();
+        let after = self.capture_inner(Some(&mut files), true)?;
+        ensure!(
+            before.instance == self.instance()?,
+            "worktree changed during comparison"
+        );
+        ensure!(
+            before.snapshot.head == after.head,
+            "HEAD changed since review"
+        );
+        ensure!(
+            before.snapshot.branch == after.branch,
+            "branch changed since review"
+        );
+        let changed_files = changed_paths(&before.files, &files);
+        ensure!(
+            changed_files.is_empty() == (before.snapshot.id == after.id),
+            "inconsistent review fingerprints"
+        );
+        Ok(ReviewChanges {
+            before: before.snapshot.id,
+            after: after.id,
+            changed_files,
+        })
+    }
+
+    pub(crate) fn capture(&self, files: Option<&mut BTreeMap<String, String>>) -> Result<Snapshot> {
+        self.capture_inner(files, false)
+    }
+
+    fn capture_inner(
         &self,
         mut files: Option<&mut BTreeMap<String, String>>,
+        review: bool,
     ) -> Result<Snapshot> {
-        let m = self.manifest()?;
-        let staged: BTreeSet<_> = m.staged.split(|b| *b == 0).collect();
+        let m = self.manifest(review)?;
+        // Only review snapshots use status/path pairs. A tracked intent-to-add
+        // can look like a staged deletion even though it has an index record.
+        // Plain and contracted snapshots keep their original v1 byte stream.
+        let mut staged = BTreeMap::new();
+        let mut parts = m.staged.split(|b| *b == 0).filter(|p| !p.is_empty());
+        while let Some(part) = parts.next() {
+            if review {
+                let name = parts.next().context("missing staged path")?;
+                staged.insert(name, part);
+            } else {
+                staged.insert(part, &[1u8][..]);
+            }
+        }
         let mut hash = Hasher::new();
         hash.update(b"agent-teams/snapshot/v1");
         for bytes in [
@@ -217,8 +336,7 @@ impl Repo {
         ] {
             field(&mut hash, bytes);
         }
-        // Feed the original v1 byte stream to the aggregate hash as well as
-        // recording per-path identities for contracted deliveries.
+        // Include the same staging distinction in each path's fingerprint.
         let mut record = |name: &[u8], index: Option<&[u8]>| -> Result<()> {
             let mut bytes = Vec::new();
             self.file_record(&mut bytes, name, index.is_some())?;
@@ -226,7 +344,7 @@ impl Repo {
             if let Some(out) = files.as_deref_mut() {
                 let mut digest = Hasher::new();
                 field(&mut digest, index.unwrap_or_default());
-                digest.update(&[u8::from(staged.contains(name))]);
+                digest.update(staged.get(name).copied().unwrap_or(&[0]));
                 digest.update(&bytes);
                 out.insert(
                     std::str::from_utf8(name)?.to_owned(),
@@ -251,12 +369,15 @@ impl Repo {
             record(name, None)?;
         }
         if let Some(out) = files {
-            for name in staged.into_iter().filter(|name| !name.is_empty()) {
+            for name in staged.into_keys() {
                 out.entry(std::str::from_utf8(name)?.to_owned())
                     .or_insert_with(|| "staged-deletion".into());
             }
         }
-        ensure!(self.manifest()? == m, "Git state changed during snapshot");
+        ensure!(
+            self.manifest(review)? == m,
+            "Git state changed during snapshot"
+        );
         Ok(Snapshot {
             id: hash.finalize().to_hex().to_string(),
             head: m.head,

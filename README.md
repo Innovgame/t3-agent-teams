@@ -133,6 +133,7 @@ The default preset uses two models across seven specialized roles:
 5. **Deterministic gates before post-code review, bounded fixes after.**
    - Each implementation slice and the integrated changes pass applicable `build`, `typecheck`, `lint`, and `test` gates before post-code review begins. Pre-code plan critique runs independently with its own budget and round limit. Standalone reviews stay read-only and report pre-existing gate failures alongside findings.
    - [Locate the first failure](skills/agent-teams/references/task-templates.md#首次失败与定向修复). After independent review, the lead [checks the original trigger](skills/agent-teams/references/task-templates.md#审查发现的复现与回归), fixes verified blockers within scope, reruns relevant checks and arranges further review according to risk. Stop on two consecutive failures of the same kind or an edit loop. Only formal contracts require tracking repair and review rounds.
+   - Use optional [review snapshots](skills/agent-teams/references/task-templates.md#增量验证与复审) to compare two rounds of changes. Keep independent reviewers and restore full coverage when impact is unclear. [Offline cost analysis](evals/README.md#复审与返工成本) reports cumulative run time and time with overlaps removed.
 
 ## Review routing and safeguards
 

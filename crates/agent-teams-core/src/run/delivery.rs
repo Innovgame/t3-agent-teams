@@ -686,15 +686,12 @@ impl Run {
                 issue("same_family_approval_required", "review");
             }
         }
-        let paths: BTreeSet<_> = d.baseline_files.keys().chain(files.keys()).collect();
-        for path in paths {
-            if d.baseline_files.get(path) != files.get(path) {
-                out.changed_files.push(path.clone());
-                if !c.tasks.iter().any(|t| t.allows(path)) {
-                    issue("out_of_scope", path);
-                } else if !claimed.contains(path) {
-                    issue("unreported", path);
-                }
+        out.changed_files = crate::snapshot::changed_paths(&d.baseline_files, &files);
+        for path in &out.changed_files {
+            if !c.tasks.iter().any(|t| t.allows(path)) {
+                issue("out_of_scope", path);
+            } else if !claimed.contains(path) {
+                issue("unreported", path);
             }
         }
         out.accepted = out.issues.is_empty();

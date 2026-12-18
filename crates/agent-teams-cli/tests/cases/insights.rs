@@ -360,6 +360,14 @@ fn legacy_metrics_require_an_identifiable_origin() {
 fn replaced_linked_worktree_rejects_previous_metrics_and_baseline() {
     let f = Fixture::new();
     f.git(&["worktree", "add", "-q", "--detach", "../linked", "HEAD"]);
+    let review = f
+        .cli(
+            &["snapshot", "--repo", "../linked", "--review"],
+            Value::Null,
+        )
+        .unwrap();
+    let saved = f.dir.path().join("review.json");
+    fs::write(&saved, review.to_string()).unwrap();
     f.cli(&["init", "--repo", "../linked"], Value::Null)
         .unwrap();
     let old = f
@@ -376,6 +384,22 @@ fn replaced_linked_worktree_rejects_previous_metrics_and_baseline() {
     )
     .unwrap();
     f.git(&["worktree", "add", "-q", "--detach", "../linked", "HEAD"]);
+    assert!(
+        f.cli(
+            &[
+                "snapshot",
+                "--repo",
+                "../linked",
+                "--since-review",
+                saved.to_str().unwrap(),
+                "--reviewed-id",
+                review["snapshot"]["id"].as_str().unwrap()
+            ],
+            Value::Null
+        )
+        .unwrap_err()
+        .contains("worktree instance")
+    );
     assert_eq!(
         f.cli(&["metrics", "--repo", "../linked"], Value::Null)
             .unwrap()["runs"],

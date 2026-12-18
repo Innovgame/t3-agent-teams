@@ -50,7 +50,17 @@ enum Action {
         baseline: Option<PathBuf>,
     },
     /// Print the current Git and worktree fingerprint.
-    Snapshot,
+    Snapshot {
+        /// Include per-path fingerprints for a later review. Save outside the repository.
+        #[arg(long, conflicts_with = "since_review")]
+        review: bool,
+        /// Compare to the saved review snapshot from this worktree.
+        #[arg(long, requires = "reviewed_id")]
+        since_review: Option<PathBuf>,
+        /// Snapshot ID from the previous independent review receipt.
+        #[arg(long, requires = "since_review")]
+        reviewed_id: Option<String>,
+    },
     /// Show user-wide concurrency limits, active slots and cooldown deadlines.
     Runtime,
     /// Show run IDs for one original thread and worktree.
@@ -197,7 +207,25 @@ fn main() -> Result<std::process::ExitCode> {
                 )?)?,
             }
         }
-        Action::Snapshot => serde_json::to_string_pretty(&repo.snapshot()?)?,
+        Action::Snapshot {
+            review,
+            since_review,
+            reviewed_id,
+        } => {
+            if let Some(path) = since_review {
+                let data = std::fs::read_to_string(path)?;
+                let before = serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
+                let diff = repo.review_changes(
+                    before,
+                    reviewed_id.as_deref().context("missing reviewed id")?,
+                )?;
+                serde_json::to_string_pretty(&diff)?
+            } else if review {
+                serde_json::to_string_pretty(&repo.review_snapshot()?)?
+            } else {
+                serde_json::to_string_pretty(&repo.snapshot()?)?
+            }
+        }
         Action::List { thread } => {
             serde_json::to_string_pretty(&Store::list(&repo, &home()?, &thread)?)?
         }
