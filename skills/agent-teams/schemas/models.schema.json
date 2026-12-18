@@ -154,6 +154,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "routine_review": { "$ref": "#/definitions/options" },
         "plan_critique": { "$ref": "#/definitions/options" },
         "plan_critique_high_risk": { "$ref": "#/definitions/options" },
         "code_review_max": { "$ref": "#/definitions/options" }

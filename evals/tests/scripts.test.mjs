@@ -76,6 +76,27 @@ function modelFixture(t) {
   };
 }
 
+test('routine review is an explicit mode, separate from base effort and fallback options', t => {
+  const { set, read: resolveModel, invalid } = modelFixture(t);
+  const schema = JSON.parse(read(join(root, 'skills/agent-teams/schemas/models.schema.json')));
+  const base = resolveModel().roles.logic_reviewer;
+  assert.equal(base.options.reasoningEffort, 'xhigh');
+  assert.equal(base.modes.routine_review.reasoningEffort, 'high');
+  assert.deepEqual(Object.keys(schema.definitions.logic_reviewerModes.properties).sort(), Object.keys(base.modes).sort());
+  set({ roles: { logic_reviewer: {
+    options: { serviceTier: 'default' }, modes: { routine_review: { reasoningEffort: 'medium' } },
+    fallbacks: [{ providerInstanceId: 'other', model: 'backup', options: { effort: 'deep' } }],
+  } } });
+  const role = resolveModel().roles.logic_reviewer;
+  assert.deepEqual(role.modes.routine_review, { serviceTier: 'default', reasoningEffort: 'medium' });
+  assert.equal(role.options.reasoningEffort, 'xhigh');
+  assert.equal(role.trustedFallbacks[0].modes.routine_review, undefined);
+  set({ roles: { logic_reviewer: { providerInstanceId: 'other', model: 'custom' } } });
+  assert.equal(resolveModel().roles.logic_reviewer.modes.routine_review, undefined);
+  set({ roles: { builder: { modes: { routine_review: {} } } } });
+  invalid();
+});
+
 test('temporary Astra pins all targets, preserves approvals and separates review consent', t => {
   const { set, read } = modelFixture(t);
   const temporary = { profile: 'astra-only', disabledProviders: ['antigravity'] };
@@ -94,6 +115,7 @@ test('temporary Astra pins all targets, preserves approvals and separates review
     assert.deepEqual(role.fallbacks, []);
   }
   assert.equal(result.roles.logic_reviewer.modes.code_review_max.reasoningEffort, 'max');
+  assert.equal(result.roles.logic_reviewer.modes.routine_review.reasoningEffort, 'high');
   assert.equal(result.roles.global_reviewer.options.reasoningEffort, 'xhigh');
   assert.equal(result.roles.global_reviewer.modes.deep.reasoningEffort, 'xhigh');
   assert.equal(result.roles.builder.modes.hard_coding.reasoningEffort, 'xhigh');

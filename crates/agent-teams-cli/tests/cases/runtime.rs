@@ -20,6 +20,51 @@ fn pool(f: &Fixture) -> Value {
 }
 
 #[test]
+fn routine_review_effort_requires_an_explicit_mode() {
+    let f = Fixture::new();
+    let id = init(&f);
+    let mut standard = super::dispatch("standard", "a", &id);
+    standard["route"] = json!({"role":"logic_reviewer"});
+    let mut routine = super::dispatch("routine", "b", &id);
+    routine["route"] = json!({"role":"logic_reviewer","mode":"routine_review"});
+    let run = f
+        .update(0, json!({"astra_only":true,"events":[standard,routine]}))
+        .unwrap();
+    let effort =
+        |name: &str| &run["tasks"][name][0]["allocation"]["target"]["options"]["reasoningEffort"];
+    assert_eq!(effort("standard"), "xhigh");
+    assert_eq!(effort("routine"), "high");
+}
+
+#[test]
+fn routine_review_cannot_lower_contract_or_research_effort() {
+    let f = Fixture::new();
+    let id = init(&f);
+    let mut request = job(&id, "read", "a");
+    request["route"] = json!({"role":"logic_reviewer","mode":"routine_review"});
+    assert!(
+        f.update(0, json!({"events":[request]}))
+            .unwrap_err()
+            .contains("non-contract logic review")
+    );
+    let f = Fixture::new();
+    let contract = json!({"spec":"v1","tier":"S","lead_family":"gpt",
+        "tasks":[{"name":"plan","role":"plan"}],"gates":[{"name":"diff","argv":["git","diff","--check"]}]});
+    let id = f
+        .cli(&["init", "--runtime", "--contract"], contract)
+        .unwrap()["baseline"]["id"]
+        .clone();
+    let mut plan = super::dispatch("plan", "b", &id);
+    plan["route"] = json!({"role":"logic_reviewer","mode":"routine_review"});
+    assert!(
+        f.update(0, json!({"events":[plan]}))
+            .unwrap_err()
+            .contains("non-contract logic review")
+    );
+    assert_eq!(pool(&f)["active"], json!([]));
+}
+
+#[test]
 fn whitespace_config_uses_the_global_astra_policy() {
     use std::{io::Write, process::Stdio};
     let f = Fixture::new();

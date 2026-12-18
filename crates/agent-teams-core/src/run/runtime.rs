@@ -31,6 +31,18 @@ pub(super) struct Request {
     retry_approval: Option<String>,
 }
 
+impl Request {
+    pub(super) fn validate_review_mode(&self, kind: Kind, formal: bool) -> Result<()> {
+        if self.mode.as_deref() == Some("routine_review") {
+            ensure!(
+                !formal && kind == Kind::Review && self.role == "logic_reviewer",
+                "routine_review requires a non-contract logic review"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Eligible {

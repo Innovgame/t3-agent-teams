@@ -384,6 +384,17 @@ test('routine review can stop early without skipping evidence or bounding high-r
   }
 });
 
+test('lower-cost review stays opt-in and gate reuse requires current evidence', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
+  const tasks = read('references/task-templates.md');
+  const reuse = tasks.split('### 验证复用条件')[1].split('## 4.')[0];
+  assert.match(read('SKILL.md'), /仅用户明确要求.*routine_review.*独立单审/);
+  assert.match(tasks, /常规 M 逻辑单审默认.*针对性回归.*routine_review.*模式缺失.*基础 options.*方案前审、L、正式契约/);
+  assert.match(reuse, /快照.*工作目录.*命令与参数.*依赖和环境.*最近一次完整执行成功/);
+  assert.match(reuse, /失败或中断.*重新验证.*组合门禁.*独立审查.*正式契约/);
+  assert.match(reuse, /未决委派.*禁止.*重复派发/);
+});
+
 test('parallel research reuses the resolved logic reviewer across model families', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
   const skill = read('SKILL.md');

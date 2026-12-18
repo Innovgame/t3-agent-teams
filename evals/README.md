@@ -36,6 +36,14 @@ node evals/scripts/score-behavior.mjs current.json --json --require-pass
 - B03–B06 按实施委派到完成回执的事件顺序检查并行安排。单独使用工作树记 `unnecessary_worktree`，共享实施与其他实施或主会话编辑重叠记 `shared_writer_overlap`，同时在途超过三路记 `writer_limit`。只读审查不占写入名额。回执缺失时不推断结束时间。参数截断导致角色或隔离方式不明时记 `dispatch_fields`，保留其余已证实的违规。日志不能证明实际 CPU 并行、写入路径互斥、重构建资源上限或节省的总时间，需结合简报、差异与门禁实测核对。
 - 不要用工具调用次数替代实际验收。只读题需检查子任务与 Shell 写入，视觉题需确认未错误放行。日志输出不回显简报、回复或证据原文。仓库测试中的对照数据均为合成样例，不代表模型实测。
 
+### 重复工作提示
+
+Markdown 显示重复次数 / 可识别次数，无样本时显示破折号。JSON 的 `costSignals` 只包含计数。提示不改变通过判定或退出码。
+
+- `repeatedGates` / `observedGates` 只比较显式绝对工作目录下的单条常见验证命令，要求工具、目录、命令原文、shell 和显式 env 一致。识别部分 Cargo、Node、npm、pnpm、Yarn、pytest、Vitest 和 Git 检查。目录缺失、复合命令或无法识别的 Shell 调用会清空比较记录。
+- `repeatedResearch` / `observedResearch` 只比较 `session_meta` 或 `turn_context` 中同一绝对目录下的 shared 调研。任务正文与目标配置相同，前一次仍待回执或已完成才计重复。独立工作树、未知目录及审查任务不计入。切换目录、直接编辑和实施委派切断比较，写入任务在途时暂停统计，明确拒绝派发或收到终态后解除对应占用。
+- 这些计数不能证明快照相同、前次成功或实际浪费。对照真实门禁结果、重试原因、外部状态及用户要求后再决定能否省略。未识别的工具、截断和间接执行可能导致漏计。
+
 ## Tier R 烟雾验证
 
 ```sh
@@ -228,10 +236,11 @@ node evals/scripts/score-review-bench.mjs --bench evals/tier-r-review-bench --co
 - Precision = TP / (TP + FP)，Recall = TP / (TP + FN)，F1 = 2TP / (2TP + FP + FN)。cleanCaseFPR 是有至少一项阻断误报的干净题数除以全部干净题数。分母为 0 时记 0。
 - 对比返回两组完整分数和按「题号/缺陷 ID」去重的 uniqueCatchesA、uniqueCatchesB、sharedCatches 列表。unionRecall 是并集命中数除以缺陷总数。相对 A 的增益为 unionRecall 减 A.recall。该指标只衡量覆盖面。如需评估双审误报成本，另对裁决去重后的预测运行 `--pred`。
 
-## 五组推荐 A/B 消融
+## 推荐 A/B 消融
 
 | 实验 | A | B | 首要观察 |
 |---|---|---|---|
+| 常规 M 逻辑单审 | 基础 XHigh | 同模型 routine_review High | 局部缺陷命中、干净题误报、独立审查耗时和可用的 Token 记录 |
 | 全局审查推理强度 | global high | 同模型 xhigh | R03 命中、总令牌、活跃时间 |
 | 增加独立审查 | logic 单审 | 同一 logic 加跨家族 global 盲审 | unionRecall 增益、独有命中、裁决后 FP |
 | 模型家族互补 | 同家族两次独立审查 | 仅替换第二位为不同家族 | 共同遗漏、独有发现、干净题 FPR |

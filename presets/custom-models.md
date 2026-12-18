@@ -13,7 +13,7 @@ Edit `~/.t3/agent-teams.json` to change models and modes. The resolver reads edi
 | `orchestrator` | None. This role suggests a model for a new top-level session. |
 | `builder` | `hard_coding` |
 | `researcher` | `deep` |
-| `logic_reviewer` | `plan_critique`, `plan_critique_high_risk`, `code_review_max` |
+| `logic_reviewer` | `routine_review`, `plan_critique`, `plan_critique_high_risk`, `code_review_max` |
 | `global_reviewer` | `deep` |
 | `designer` | `deep` |
 | `visual_reviewer` | `deep` |
@@ -74,7 +74,7 @@ Use `researcher` for routine solo exploration, broad searches, long logs and web
 | `orchestrator` | 无，仅提示新顶层会话的模型选型 |
 | `builder` | `hard_coding` |
 | `researcher` | `deep` |
-| `logic_reviewer` | `plan_critique`、`plan_critique_high_risk`、`code_review_max` |
+| `logic_reviewer` | `routine_review`、`plan_critique`、`plan_critique_high_risk`、`code_review_max` |
 | `global_reviewer` | `deep` |
 | `designer` | `deep` |
 | `visual_reviewer` | `deep` |

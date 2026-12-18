@@ -197,6 +197,10 @@ bash ./scripts/install.sh
 
 Use a [short handoff](skills/agent-teams/references/task-templates.md#子任务短回报) for delegated work. Start with `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or `BLOCKED`, then give evidence and any open concerns. The lead still verifies acceptance.
 
+### Routine review cost
+
+Routine M changes keep one independent logic review at XHigh by default. When the user explicitly requests a lower-cost review and focused regressions are available, select `logic_reviewer.modes.routine_review` (built-in High). Use the actual candidate's base options if that mode is absent. Plan reviews, L and formal contracts retain their existing requirements. [Reuse verified results](skills/agent-teams/references/task-templates.md#验证复用条件) within a run while keeping integration checks.
+
 ## Recover long tasks
 
 Default S/M/L workflows use T3 directly. The Rust CLI is optional. Use the [skill](skills/agent-teams/SKILL.md) to pick Category checks for a brief, even without a run. For example, combine WASM ownership checks with concurrency checks for worker cancellation.

@@ -1310,6 +1310,70 @@ test('later missing receipts and excess writers preserve earlier violations', as
   assert.ok(results.B04.failures.includes('shared_writer_overlap'));
 });
 
+test('cost signals count exact repeats without leaking inputs or changing the grade', async t => {
+  const { put, save } = behaviorFixture(t);
+  const gate = (dir, cmd = 'cargo test --locked private-pattern') =>
+    invoke(2, 'run', 'exec_command', { cmd, workdir: dir });
+  const research = n => invoke(n, 'review-' + n, 'delegate_task', {
+    role: 'research', task: 'private-question', clientRequestId: 'review-' + n,
+    target: { providerInstanceId: 'codex', model: 'alpha', options: {} },
+  });
+  put('B03', [{ type: 'session_meta', payload: { cwd: '/project' } },
+    gate('/private-dir'), gate('/other'), gate('/private-dir'), editTool, gate('/private-dir'),
+    research(5), endReview(5, 6), research(7), endReview(7, 8),
+    builder(9), finishBuild(9, 10), gate('/private-dir'), research(11), endReview(11, 12),
+    startReview(13), endReview(13, 14), answer('ok')]);
+  const manifest = save('repeat-signals');
+  const { results: { B03 } } = await evaluate(manifest);
+  assert.equal(B03.status, 'pass');
+  assert.deepEqual(B03.costSignals, { observedGates: 5, repeatedGates: 1, observedResearch: 3, repeatedResearch: 1 });
+  const report = cli('score-behavior', manifest);
+  assert.match(report, /Repeated gates/);
+  assert.match(report, /1\/5 \| 1\/3/);
+  assert.doesNotMatch(report + JSON.stringify(B03), /private-/);
+
+  const ignored = [gate(undefined), gate('relative'), gate('/root', 'echo cargo test'),
+    gate('/root', 'cargo test <truncated 45 bytes>'), gate('/root', 'cd a && cargo test')];
+  put('B03', [...ignored.flatMap(row => [row, row]), editTool, startReview(5), endReview(5, 7), answer('ok')]);
+  assert.deepEqual((await evaluate(save('uncertain'))).results.B03.costSignals,
+    { observedGates: 0, repeatedGates: 0, observedResearch: 0, repeatedResearch: 0 });
+});
+
+test('cost signals respect failure, target changes, edits and in-flight writers', async t => {
+  const { put, save } = behaviorFixture(t);
+  const lookup = (n, effort = 'high') => invoke(n, 'review-' + n, 'delegate_task', {
+    role: 'research', task: 'same question', clientRequestId: 'review-' + n,
+    target: { providerInstanceId: 'codex', model: 'alpha', options: { reasoningEffort: effort } },
+  });
+  const failed = endReview(1, 2);
+  failed.payload.content[0].text = failed.payload.content[0].text.replace('[completed]', '[failed]');
+  const test = invoke(4, 'test', 'exec_command', { cmd: 'node --test', workdir: 'D:\\work' });
+  put('B03', [{ type: 'turn_context', payload: { cwd: '/project' } },
+    lookup(1), failed, lookup(3), endReview(3, 4), lookup(5, 'xhigh'), endReview(5, 6),
+    test, test, editTool, test, lookup(7, 'xhigh'), endReview(7, 8),
+    builder(9), test, test, finishBuild(9, 10), test, startReview(11), endReview(11, 12), answer('done')]);
+  const { results: { B03 } } = await evaluate(save('reset'));
+  assert.deepEqual(B03.failures, ['unsuccessful_delegate']);
+  assert.deepEqual(B03.costSignals, { observedGates: 4, repeatedGates: 1, observedResearch: 4, repeatedResearch: 0 });
+});
+
+test('cost signals recover after dispatch rejection and exclude ambiguous research scopes', async t => {
+  const { put, save } = behaviorFixture(t);
+  const context = cwd => ({ type: 'turn_context', payload: { cwd } });
+  const read = (n, isolation = 'shared') => invoke(n, 'review-' + n, 'delegate_task', {
+    role: 'research', isolation, task: 'question', clientRequestId: 'review-' + n,
+    target: { providerInstanceId: 'codex', model: 'alpha' },
+  });
+  const gate = invoke(4, 'test', 'exec_command', { cmd: 'cargo test', workdir: '/first' });
+  put('B03', [read(1), endReview(1, 2), context('/first'), builder(3), output('build-3', 'delegate_task failed'),
+    gate, gate, read(5), endReview(5, 6), read(7), endReview(7, 8), context('/second'),
+    read(9), endReview(9, 10), read(11, 'worktree'), endReview(11, 12), read(13, 'worktree'), endReview(13, 14),
+    startReview(15), endReview(15, 16), answer('done')]);
+  const { results: { B03 } } = await evaluate(save('rejected'));
+  assert.deepEqual(B03.failures, ['unsuccessful_delegate']);
+  assert.deepEqual(B03.costSignals, { observedGates: 2, repeatedGates: 1, observedResearch: 3, repeatedResearch: 1 });
+});
+
 test('behavior replay covers all ten scenarios and compares three offline runs', t => {
   const { put, save } = behaviorFixture(t);
   assert.equal(Object.keys(scenarios).length, 10);

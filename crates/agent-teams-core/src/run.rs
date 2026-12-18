@@ -325,6 +325,7 @@ impl Run {
                     }
                     let allocation = match (admission.as_deref_mut(), route) {
                         (Some(pool), Some(route)) => {
+                            route.validate_review_mode(kind, self.delivery.is_some())?;
                             Some(pool.reserve(&request, route, kind, history)?)
                         }
                         (None, None) => None,

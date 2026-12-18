@@ -18,32 +18,81 @@ function assistantText(row) {
   return msg.content;
 }
 
+// Exact repeat signals for human review only. Never export commands or briefs.
+function observeCost() {
+  const costSignals = { observedGates: 0, repeatedGates: 0, observedResearch: 0, repeatedResearch: 0 };
+  const gates = new Set(), research = new Map(), writers = new Set();
+  const reset = () => { gates.clear(); research.clear(); };
+  const absolute = dir => typeof dir === 'string' && /^(?:\/|[a-z]:[\\/])/i.test(dir);
+  let cwd;
+  function context(row) {
+    if (!['session_meta', 'turn_context'].includes(row.type)) return;
+    const dir = row.payload?.cwd;
+    if (dir !== cwd) reset();
+    cwd = dir;
+  }
+  const gate = /^(?:cargo\s+(?:test|check|clippy|build)|node\s+--test|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|build|lint|typecheck)|pytest|vitest\s+run|git\s+diff\s+--check)(?:\s|$)/;
+  function shell(name, params) {
+    const cmd = params?.cmd ?? params?.command ?? params?.CommandLine;
+    const dir = params?.workdir ?? params?.cwd ?? params?.Cwd;
+    if (writers.size || name === 'exec' || typeof cmd !== 'string' || !gate.test(cmd)
+      || /[;&|$\x60<>\r\n]/.test(cmd) || !absolute(dir)) {
+      reset();
+      return;
+    }
+    costSignals.observedGates++;
+    const key = JSON.stringify([name, dir, cmd, params.shell, params.env]);
+    if (gates.has(key)) costSignals.repeatedGates++;
+    gates.add(key);
+  }
+  function delegate(args, run, truncated) {
+    if (run.role === 'implementation' || run.role === 'unknown') {
+      writers.add(run);
+      reset();
+    } else if (run.role === 'research' && run.isolation === 'shared' && absolute(cwd)
+      && !writers.size && !truncated && nonblank(args.task) && !/<truncated \d+ bytes>/i.test(args.task)
+      && record(args.target) && nonblank(args.target.model) && nonblank(args.target.providerInstanceId)) {
+      costSignals.observedResearch++;
+      const key = JSON.stringify([cwd, args.task, args.target]);
+      const previous = research.get(key);
+      if (previous && ['pending', 'completed'].includes(previous.status)) costSignals.repeatedResearch++;
+      research.set(key, run);
+    }
+  }
+  return { costSignals, shell, reset, context, delegate, settled: run => writers.delete(run) };
+}
+
 async function replay(file) {
   let final = '', cliInit = false, usageSeen = false, position = 0;
   const started = new Map(), settled = new Map(), edits = [];
   const briefs = [], uncertain = new Set();
+  const cost = observeCost();
   const report = await extract(file, 'behavior', undefined, {
+    shell: cost.shell,
+    rejected: cost.settled,
     row(row) {
+      cost.context(row);
       const text = assistantText(row);
       if (nonblank(text)) final = text.trim();
       const usage = row.type === 'token_usage_record' ? row.payload?.usage : row;
       if (Number.isFinite(usage?.input_tokens) || Number.isFinite(usage?.output_tokens)) usageSeen = true;
     },
     delegate(args, run, truncated) {
+      cost.delegate(args, run, truncated);
       started.set(run, ++position);
       if (run.role === 'unknown' || (truncated && args.isolation == null &&
         ['implementation', 'review'].includes(run.role))) uncertain.add(run);
       briefs.push({ provider: args.target?.providerInstanceId ?? args.providerInstanceId, text: unwrapJsonString(args.task) });
     },
-    settled(run) { settled.set(run, ++position); },
-    edit() { edits.push(++position); },
+    settled(run) { cost.settled(run); settled.set(run, ++position); },
+    edit() { cost.reset(); edits.push(++position); },
     command([exe, ...args]) {
       if (!/(?:^|[\\/])agent-teams(?:\.exe)?$/i.test(exe)) return;
       const index = args[0] === '--repo' ? 2 : args[0]?.startsWith('--repo=') ? 1 : 0;
       if (args[index] === 'init') cliInit = true;
     },
   });
-  return { final, cliInit, briefs, started, settled, edits, uncertain, usageSeen, ...report };
+  return { final, cliInit, briefs, started, settled, edits, uncertain, usageSeen, costSignals: cost.costSignals, ...report };
 }
 
 // A wave is measured from dispatch to the completion receipt, not CPU time.
@@ -173,6 +222,7 @@ async function grade(id, entry, dir) {
   return {
     status: failures.length ? 'fail' : missing.length ? 'unverified' : 'pass',
     outcome, workflow, failures, missing, delegations: runs.length, reviews: reviewCount,
+    costSignals: trace.costSignals,
     threadTokens: trace.usageSeen && trace.tokens.plannerTurns ? trace.tokens.totalTokens : null,
     wallSec: trace.timing.wallClockSec || null,
   };
@@ -201,10 +251,13 @@ function markdown(runs) {
   for (const { label, counts, results } of runs) {
     rows.push('## ' + label.replace(/[\r\n]/g, ' '), '',
       counts.pass + ' passed · ' + counts.fail + ' failed · ' + counts.unverified + ' unverified', '',
-      '| Case | Overall | Outcome | Workflow | Delegates | Reviews | Thread tokens | Wall s | Failed | Missing |',
-      '|---|---|---|---|---:|---:|---:|---:|---|---|');
+      '| Case | Overall | Outcome | Workflow | Delegates | Reviews | Repeated gates | Repeated research | Thread tokens | Wall s | Failed | Missing |',
+      '|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---|');
     for (const [id, r] of Object.entries(results)) {
-      rows.push('| ' + [id, r.status, r.outcome, r.workflow, r.delegations, r.reviews, r.threadTokens, r.wallSec,
+      rows.push('| ' + [id, r.status, r.outcome, r.workflow, r.delegations, r.reviews,
+        r.costSignals?.observedGates ? r.costSignals.repeatedGates + '/' + r.costSignals.observedGates : null,
+        r.costSignals?.observedResearch ? r.costSignals.repeatedResearch + '/' + r.costSignals.observedResearch : null,
+        r.threadTokens, r.wallSec,
         r.failures.join(', '), r.missing.join(', ')].map(v => v ?? '—').join(' | ') + ' |');
     }
     rows.push('');

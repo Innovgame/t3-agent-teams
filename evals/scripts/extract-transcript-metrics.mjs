@@ -676,6 +676,7 @@ function tracker(observer) {
       if (failed) {
         removePending(run);
         run.status = 'rejected';
+        observer?.rejected?.(run);
         stallSignals.rejectedDelegateCalls++;
       } else if (taskId) accept(run, taskId);
     } else if (taskId) {
@@ -821,6 +822,7 @@ function tracker(observer) {
         const params = unwrapJsonString(payload);
         const source = decodeTextArg(params?.CommandLine ?? params?.command ?? params?.cmd ?? params);
         const cmd = name === 'exec' ? extractExecPatches(source, recordEdit) : source;
+        observer?.shell?.(name, params);
         if (observer?.command) {
           for (const { words } of shellSegments(cmd)) observer.command(words);
         }

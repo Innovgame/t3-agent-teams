@@ -197,6 +197,10 @@ bash ./scripts/install.sh
 
 子任务按[短回报约定](skills/agent-teams/references/task-templates.md#子任务短回报)以 `DONE`、`DONE_WITH_CONCERNS`、`NEEDS_CONTEXT` 或 `BLOCKED` 开头，再列证据和缺口。主会话仍须核验交付结果。
 
+### 常规审查成本
+
+常规 M 仍由一位独立逻辑审查者复核，内置默认 XHigh。用户明确要求低成本审查且已有针对性回归时，可选 `logic_reviewer.modes.routine_review`（内置 High）。实际候选未配置该模式时沿用其基础选项。方案前审、L 和正式契约保持原要求。按[验证复用条件](skills/agent-teams/references/task-templates.md#验证复用条件)减少同轮重复运行，保留组合门禁。
+
 ## 长任务断点恢复
 
 日常 S/M/L 任务直接使用 T3，Rust CLI 可选。按[技能入口](skills/agent-teams/SKILL.md)里的 Category 选择领域检查项写入简报。例如处理 WASM Worker 取消时，可以同时核对内存所有权和并发清理顺序，无需建运行记录。

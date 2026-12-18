@@ -25,6 +25,7 @@ $job = @{
 ```
 
 - route.role 为解析角色，如 builder、researcher、logic_reviewer、global_reviewer、designer、visual_reviewer。mode 使用候选自己的档位，缺省使用基础 options。
+- `routine_review` 仅供用户明确要求低成本审查、有针对性回归的常规 M 逻辑单审。运行时只接受无正式契约的 `kind=review`、`route.role=logic_reviewer` 请求。主会话仍须核实用户意图、任务级别与回归证据，不用于方案前审。派发前以实际分配的 `target.options` 为准，缺少该模式时不能假定已降档。
 - 将通过宿主能力预检的候选填入 route.eligible，例如 `[{"providerInstanceId":"codex","model":"gpt-6.3-astra"}]`。读图任务只填可读图的候选。该列表仅缩小可信候选集，空数组禁止派发，省略时按解析器结果筛选。若预留后确认从未启动，记录明确拒绝的依据并结算后重新派发。终审必须使用真实宿主回执，禁止使用 local- 前缀。
 - 仅本任务或会话授权全 Astra 时每波在 checkpoint 顶层加 `"astra_only":true`。全局临时配置自动生效。项目覆盖经用户明确批准后提供顶层 `route_approval` 短引用。同家族审查另按交付手册核验。
 - 重构建填 `"heavy":true`，实拍填 `"visual":true`，视觉审查自动计入。唯一写入者在 route 加 `"exclusive":["blender"]` 等稳定资源 ID。不同项目要使用相同的端点 ID，同一资源不可重入。只读历史工件不占活动端点。
