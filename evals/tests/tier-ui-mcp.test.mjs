@@ -381,6 +381,17 @@ test('builders get scoped regression steps and report evidence without priming r
   assert.match(brief, /仅 worktree.*门禁通过后本地原子提交/);
 });
 
+test('fixture reuse keeps setup failures separate from regressions and integration evidence', () => {
+  const read = name => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', name), 'utf8');
+  const setup = read('references/task-templates.md').split('### 测试环境与夹具复用')[1].split('### 验证复用条件')[0];
+  assert.match(read('SKILL.md'), /隔离环境.*#测试环境与夹具复用/);
+  assert.match(setup, /环境已明确.*不增加准备步骤/);
+  assert.match(setup, /每例新建.*失败也要恢复.*释放资源/);
+  assert.match(setup, /未执行的断言.*旧版失败原因.*准备阶段失败.*不算复现/);
+  assert.match(setup, /不得模拟被测计算.*真实材质初始化.*BLOCKED/);
+  assert.match(read('references/insights.md'), /已启用项目知识.*fixture\..*未覆盖.*未启用时直接查看相邻用例/);
+});
+
 test('routine review can stop early without skipping evidence or bounding high-risk work', () => {
   const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills/agent-teams', file), 'utf8');
   const skill = read('SKILL.md');
