@@ -203,8 +203,16 @@ function Expand-Modes($Target) {
     }
 }
 
+$modelRefPattern = '\A[^\x00-\x20\x7F\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+/[^\x00-\x20\x7F\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+\z'
+
+function Assert-ModelRef($Value, [string]$Location) {
+    if ($Value -isnot [string] -or $Value -cnotmatch $modelRefPattern) {
+        throw "$Location must be in provider/model format"
+    }
+}
+
 function Read-TemporaryPolicy($Value) {
-    Assert-Object $Value 'temporary' @('profile','disabledProviders','expiresAt','allowSameFamilyReview')
+    Assert-Object $Value 'temporary' @('profile','disabledProviders','disabledModels','expiresAt','allowSameFamilyReview')
     if ($Value.Contains('profile') -and ($Value['profile'] -isnot [string] -or -not [StringComparer]::Ordinal.Equals($Value['profile'], 'astra-only'))) {
         throw 'invalid temporary.profile'
     }
@@ -214,6 +222,10 @@ function Read-TemporaryPolicy($Value) {
     if ($Value.Contains('disabledProviders')) {
         if ($Value['disabledProviders'] -isnot [array]) { throw 'invalid temporary.disabledProviders' }
         foreach ($id in $Value['disabledProviders']) { Assert-String $id 'temporary.disabledProviders[]' }
+    }
+    if ($Value.Contains('disabledModels')) {
+        if ($Value['disabledModels'] -isnot [array]) { throw 'invalid temporary.disabledModels' }
+        foreach ($id in $Value['disabledModels']) { Assert-ModelRef $id 'temporary.disabledModels[]' }
     }
     if ($Value.Contains('expiresAt')) {
         $stamp = $Value['expiresAt']
@@ -233,6 +245,14 @@ function Get-AstraEffort($Options) {
     return $Options['thought_level']
 }
 
+function Test-TargetDisabled($Target, $Policy) {
+    $disabled = $Policy['disabledProviders']
+    if ([Array]::IndexOf($disabled, $Target['providerInstanceId']) -ge 0) { return $true }
+    $disabledModels = $Policy['disabledModels']
+    $ref = $Target['providerInstanceId'] + '/' + $Target['model']
+    return [Array]::IndexOf($disabledModels, $ref) -ge 0
+}
+
 function Set-TemporaryTarget($Name, $Role, $Default, $Policy) {
     if ([StringComparer]::Ordinal.Equals($Policy['profile'], 'astra-only')) {
         $Role['providerInstanceId'] = 'codex'
@@ -248,11 +268,10 @@ function Set-TemporaryTarget($Name, $Role, $Default, $Policy) {
         $Role['fallbacks'] = @()
         $Role['trustedFallbacks'] = @()
     }
-    $disabled = $Policy['disabledProviders']
     foreach ($key in 'fallbacks','trustedFallbacks') {
-        $Role[$key] = @($Role[$key] | Where-Object { [Array]::IndexOf($disabled, $_['providerInstanceId']) -lt 0 })
+        $Role[$key] = @($Role[$key] | Where-Object { -not (Test-TargetDisabled $_ $Policy) })
     }
-    if ([Array]::IndexOf($disabled, $Role['providerInstanceId']) -lt 0) { return }
+    if (-not (Test-TargetDisabled $Role $Policy)) { return }
     if ($Role['trustedFallbacks'].Length) {
         $target = $Role['trustedFallbacks'][0]
         $Role['trustedFallbacks'] = @($Role['trustedFallbacks'] | Select-Object -Skip 1)
@@ -457,6 +476,7 @@ try {
     $roles = Read-ModelJson $defaults
     $base = Read-ModelJson $defaults
     $temporary = New-Map
+    $temporaryFromUser = $false
     $roleNames = @($roles.get_Keys())
     $allowedModes = @{}
     foreach ($name in $roleNames) {
@@ -476,6 +496,7 @@ try {
         if ($config.Contains('temporary')) {
             if ($layer -ne 'user') { throw 'temporary is user-only' }
             $temporary = Read-TemporaryPolicy $config['temporary']
+            $temporaryFromUser = $temporary.Count -gt 0
         }
         if ($config.Contains('$schema')) { Assert-String $config['$schema'] 'config.$schema' }
         if ($config.Contains('roles')) {
@@ -491,9 +512,15 @@ try {
 
     if ($AstraOnly) { $temporary['profile'] = 'astra-only' }
     if ($AllowSameFamilyReview) { $temporary['allowSameFamilyReview'] = $true }
+    $temporaryNoExpiry = $false
     if ($temporary.Count) {
         if (!$temporary.Contains('allowSameFamilyReview')) { $temporary['allowSameFamilyReview'] = $false }
         if (!$temporary.Contains('disabledProviders')) { $temporary['disabledProviders'] = @() }
+        if (!$temporary.Contains('disabledModels')) { $temporary['disabledModels'] = @() }
+        if ($temporaryFromUser -and !$temporary.Contains('expiresAt')) {
+            $temporaryNoExpiry = $true
+            $temporary['noExpiry'] = $true
+        }
     }
     $blocked = @()
     $approvalRequired = $false
@@ -511,6 +538,7 @@ try {
 
     if ($temporary.Count) {
         $sourceSummary += " temporary=active sameFamily=$($temporary['allowSameFamilyReview'].ToString().ToLowerInvariant())"
+        if ($temporaryNoExpiry) { $sourceSummary += ' noExpiry=true' }
         if ($blocked.Count) { $sourceSummary += " blocked=$($blocked -join ',')" }
     }
     if ($Check) { "MODELS=valid approval=$approval sources=$sourceSummary" }

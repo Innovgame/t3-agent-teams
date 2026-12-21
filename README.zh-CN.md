@@ -114,7 +114,7 @@ bash ./t3-agent-teams/scripts/install.sh
 
 1. **三档探索、思考与条件触发前置审。**
    - 局部小修由主会话直接实施验证，常规功能用简短简报交给实施者。
-   - [实施简报](skills/agent-teams/references/task-templates.md#3-原子实施--codex-gpt-63-astra默认-high)只附当前切片的关键入口和约束。把已采纳的前审风险写成触发步骤、可观察结果和验证方法。终审前逐项核对断言与执行结果，独立审查者只看原始规格、验收条件和冻结改动。
+   - [实施简报](skills/agent-teams/references/task-templates.md#3-原子实施--builder)只附当前切片的关键入口和约束。把已采纳的前审风险写成触发步骤、可观察结果和验证方法。终审前逐项核对断言与执行结果，独立审查者只看原始规格、验收条件和冻结改动。
    - [测试环境与夹具复用](skills/agent-teams/references/task-templates.md#测试环境与夹具复用)优先沿用相邻用例的工厂，每例隔离状态。可按需检查指定路径和配置差异，初始化失败要标明哪些断言尚未执行。
    - 实施者用已有证据[自检](skills/agent-teams/references/task-templates.md#交付前自检)范围和回归。主会话可在冻结工作树后一次生成[共用审查材料](skills/agent-teams/references/task-templates.md#共用审查材料)，汇总 Git 变化、调用方线索、门禁证据和缺口，保留独立审查。
    - [常规 M 快速路径](skills/agent-teams/SKILL.md#常规-m-快速路径)适用于已定位、已有测试入口的局部改动，保留默认档位和独立单审。需交接时可[采集验证回执](skills/agent-teams/references/task-templates.md#采集验证回执)，仍须核对最近一次尝试和实际覆盖。

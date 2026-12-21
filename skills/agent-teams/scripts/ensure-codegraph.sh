@@ -364,12 +364,50 @@ elif (( ! has_index )); then
     fi
     action=init
 elif (( do_sync )); then
-    run_codegraph sync --quiet
-    if (( rc != 0 )) && printf '%s\n' "$out" | grep -qE "unknown option[[:space:]]+'?--quiet'?([[:space:]]|$)"; then
-        run_codegraph sync
+    retry_ms=1500
+    if [[ ${CODEGRAPH_SYNC_RETRY_MS:-} =~ ^[0-9]+$ ]]; then
+        retry_raw=${CODEGRAPH_SYNC_RETRY_MS}
+        retry_raw=${retry_raw#"${retry_raw%%[!0]*}"}
+        if [[ -z $retry_raw ]]; then
+            retry_ms=0
+        elif (( ${#retry_raw} > 4 )); then
+            retry_ms=5000
+        elif (( 10#$retry_raw > 5000 )); then
+            retry_ms=5000
+        else
+            retry_ms=$((10#$retry_raw))
+        fi
     fi
+    sync_quiet=1
+    sync_locked=0
+    for attempt in 0 1 2; do
+        if (( sync_quiet )); then
+            run_codegraph sync --quiet
+            if (( rc != 0 )) && printf '%s\n' "$out" | grep -qE "unknown option[[:space:]]+'?--quiet'?([[:space:]]|$)"; then
+                sync_quiet=0
+                run_codegraph sync
+            fi
+        else
+            run_codegraph sync
+        fi
+        if (( rc == 0 )); then
+            sync_locked=0
+            break
+        fi
+        if printf '%s\n' "$out" | grep -qiE 'could not acquire.*file lock|file lock|database is locked|SQLITE_BUSY'; then
+            sync_locked=1
+        else
+            sync_locked=0
+            break
+        fi
+        if (( attempt < 2 && retry_ms > 0 )); then
+            sleep "$(awk -v ms="$retry_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
+        fi
+    done
     if (( rc != 0 )); then
-        printf 'CODEGRAPH=unavailable reason=sync_failed exit=%d dir=%s root=%s exclude=%s\n' "$rc" "$data_dir" "$safe_root" "$exclude_state"
+        reason=sync_failed
+        if (( sync_locked )); then reason=sync_locked; fi
+        printf 'CODEGRAPH=unavailable reason=%s exit=%d dir=%s root=%s exclude=%s\n' "$reason" "$rc" "$data_dir" "$safe_root" "$exclude_state"
         exit 0
     fi
     action=sync

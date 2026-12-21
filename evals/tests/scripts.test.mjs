@@ -174,6 +174,11 @@ test('temporary expiry restores original routing and invocation flags do not per
   set({ temporary: { ...temporary, expiresAt: '2096-02-29T23:59:59Z' } });
   assert.equal(read().roles.designer.providerInstanceId, 'codex');
   for (const bad of [{ expiresAt: '2001-02-29T00:00:00Z' }, { disabledProviders: 'x' },
+    { disabledModels: 'antigravity/gemini-helium' }, { disabledModels: ['antigravity'] },
+    { disabledModels: ['/model'] }, { disabledModels: ['antigravity/'] }, { disabledModels: [' /m'] },
+    { disabledModels: ['codex /gpt-6.3-astra'] }, { disabledModels: ['codex/ gpt-6.3-astra'] },
+    { disabledModels: ['codex/gpt-6.3-astra '] }, { disabledModels: ['antigravity/foo/bar'] },
+    { disabledModels: ['codex/gpt-6.3-astra\n'] }, { disabledModels: ['a\u0000/b'] }, { disabledModels: ['a\u0007/b'] },
     { allowSameFamilyReview: 'true' }, { profile: 'unknown' }, { other: true }]) {
     set({ temporary: bad });
     invalid();
@@ -184,6 +189,64 @@ test('temporary expiry restores original routing and invocation flags do not per
     invalid();
     set({}, file);
   }
+});
+
+test('temporary.disabledModels blocks only named models and flags no-expiry user policies', t => {
+  const { set, read: resolveModel } = modelFixture(t);
+  const { dir, env, script } = sandbox(t);
+  const config = join(dir, 'global.json');
+  env.T3_AGENT_TEAMS_CONFIG = config;
+  const runText = (args = []) => script('skills/agent-teams/scripts/resolve-models', args, 0);
+
+  // Model-level disable blocks only the exact provider/model, leaving sibling models enabled.
+  set({
+    temporary: { disabledModels: ['antigravity/gemini-helium'] },
+    roles: {
+      researcher: {
+        providerInstanceId: 'antigravity',
+        model: 'gemini-helium',
+        fallbacks: [
+          { providerInstanceId: 'antigravity', model: 'gemini-helium' },
+          { providerInstanceId: 'antigravity', model: 'gemini-4-neon', options: { thought_level: 'high' } },
+        ],
+      },
+    },
+  });
+  const parsed = resolveModel();
+  assert.equal(parsed.temporary.noExpiry, true);
+  assert.deepEqual(parsed.temporary.disabledModels, ['antigravity/gemini-helium']);
+  assert.equal(parsed.roles.global_reviewer.providerInstanceId, 'antigravity');
+  assert.equal(parsed.roles.global_reviewer.model, 'gemini-4-neon');
+  assert.equal(parsed.roles.researcher.model, 'gemini-4-neon');
+  assert.equal(parsed.roles.researcher.fallbackPromoted, true);
+  assert.deepEqual(parsed.roles.researcher.trustedFallbacks, []);
+
+  // With expiresAt, noExpiry is omitted in both JSON and summary text.
+  set({ temporary: { disabledModels: ['antigravity/gemini-helium'], expiresAt: '2096-02-29T23:59:59Z' } });
+  const dated = resolveModel();
+  assert.equal(dated.temporary.noExpiry, undefined);
+
+  // Exhausting fallbacks via disabledModels (including under astra-only) blocks roles cleanly.
+  set({ temporary: { profile: 'astra-only', disabledModels: ['codex/gpt-6.3-astra'], expiresAt: '2096-02-29T23:59:59Z' } });
+  const blockedAll = resolveModel();
+  for (const role of Object.values(blockedAll.roles)) {
+    assert.equal(role.blocked, true);
+    assert.equal(role.model, null);
+  }
+
+  // CLI-only flags without a user temporary block never report noExpiry.
+  set({});
+  const cliOnly = resolveModel([windows ? '-AstraOnly' : '--astra-only']);
+  assert.equal(cliOnly.temporary.noExpiry, undefined);
+
+  writeFileSync(config, JSON.stringify({ temporary: { disabledModels: ['antigravity/gemini-helium'] } }));
+  assert.match(runText(), /temporary=active sameFamily=false noExpiry=true/);
+  writeFileSync(config, JSON.stringify({ temporary: { disabledModels: ['antigravity/gemini-helium'], expiresAt: '2096-02-29T23:59:59Z' } }));
+  assert.doesNotMatch(runText(), /noExpiry=true/);
+  writeFileSync(config, JSON.stringify({ temporary: { disabledModels: ['codex/gpt-6.3-astra'], expiresAt: '2096-02-29T23:59:59Z' } }));
+  assert.match(runText(), /blocked=builder,logic_reviewer,visual_reviewer/);
+  writeFileSync(config, JSON.stringify({}));
+  assert.doesNotMatch(runText([windows ? '-AstraOnly' : '--astra-only']), /noExpiry=true/);
 });
 
 test('install uses custom skill roots and leaves global rules alone by default', t => {
@@ -980,3 +1043,52 @@ for (const stage of ['status', 'init', 'sync']) {
     }
   });
 }
+
+test('ensure-codegraph retries sync on file lock contention and reports sync_locked when exhausted', t => {
+  const { ensure, index, db, shim, env, bin } = project(t);
+  shim();
+  mkdirSync(index);
+  writeFileSync(db, 'test db');
+  const counter = join(bin, 'attempts.txt');
+  env.TEST_COUNTER = counter;
+  env.CODEGRAPH_SYNC_RETRY_MS = '10';
+  writeFileSync(env.TEST_PROGRAM, `
+    const fs = require('node:fs');
+    const [stage] = process.argv.slice(2);
+    if (stage === 'sync') {
+      const n = (fs.existsSync(process.env.TEST_COUNTER) ? Number(fs.readFileSync(process.env.TEST_COUNTER, 'utf8')) : 0) + 1;
+      fs.writeFileSync(process.env.TEST_COUNTER, String(n));
+      const failUntil = Number(process.env.TEST_LOCK_UNTIL || '0');
+      if (n <= failUntil) {
+        console.error('Failed to sync: Sync could not acquire the file lock; retry when the index is available.');
+        process.exitCode = 1;
+      }
+    } else if (stage === 'status') {
+      console.log('Files: 12');
+    }
+  `);
+
+  env.TEST_LOCK_UNTIL = '2';
+  assert.match(ensure([sync]), /CODEGRAPH=ready action=sync /);
+  assert.equal(Number(read(counter)), 3);
+
+  rmSync(counter);
+  env.TEST_LOCK_UNTIL = '5';
+  assert.match(ensure([sync]), /CODEGRAPH=unavailable reason=sync_locked exit=1 /);
+  assert.equal(Number(read(counter)), 3);
+
+  // Non-lock sync failures fail fast in 1 attempt with reason=sync_failed.
+  rmSync(counter);
+  writeFileSync(env.TEST_PROGRAM, `
+    const fs = require('node:fs');
+    const [stage] = process.argv.slice(2);
+    if (stage === 'sync') {
+      const n = (fs.existsSync(process.env.TEST_COUNTER) ? Number(fs.readFileSync(process.env.TEST_COUNTER, 'utf8')) : 0) + 1;
+      fs.writeFileSync(process.env.TEST_COUNTER, String(n));
+      console.error('unexpected database schema error');
+      process.exitCode = 1;
+    }
+  `);
+  assert.match(ensure([sync]), /CODEGRAPH=unavailable reason=sync_failed exit=1 /);
+  assert.equal(Number(read(counter)), 1);
+});

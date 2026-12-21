@@ -491,13 +491,42 @@ try {
         $action = 'init'
     }
     elseif ($Sync) {
-        $syncResult = Invoke-CodeGraph -Arguments @('sync', '--quiet')
-        $combined = ($syncResult.StdOut + "`n" + $syncResult.StdErr)
-        if ($syncResult.ExitCode -ne 0 -and $combined -match "(?m)unknown option\s+'?--quiet'?(?:\s|$)") {
-            $syncResult = Invoke-CodeGraph -Arguments @('sync')
+        $lockPattern = '(?i)could not acquire.*file lock|file lock|database is locked|SQLITE_BUSY'
+        $retryMs = 1500
+        if ($env:CODEGRAPH_SYNC_RETRY_MS -cmatch '\A[0-9]+\z') {
+            $trimmedRetry = $env:CODEGRAPH_SYNC_RETRY_MS.TrimStart('0')
+            $parsedRetry = 0
+            if (-not $trimmedRetry) {
+                $retryMs = 0
+            }
+            elseif ($trimmedRetry.Length -gt 4 -or -not [int]::TryParse($trimmedRetry, [ref]$parsedRetry)) {
+                $retryMs = 5000
+            }
+            else {
+                $retryMs = [Math]::Min(5000, $parsedRetry)
+            }
+        }
+        $syncArgs = @('sync', '--quiet')
+        $syncLocked = $false
+        for ($attempt = 0; $attempt -le 2; $attempt++) {
+            $syncResult = Invoke-CodeGraph -Arguments $syncArgs
+            $combined = ($syncResult.StdOut + "`n" + $syncResult.StdErr)
+            if ($syncResult.ExitCode -ne 0 -and $syncArgs.Length -gt 1 -and $combined -match "(?m)unknown option\s+'?--quiet'?(?:\s|$)") {
+                $syncArgs = @('sync')
+                $syncResult = Invoke-CodeGraph -Arguments $syncArgs
+                $combined = ($syncResult.StdOut + "`n" + $syncResult.StdErr)
+            }
+            if ($syncResult.ExitCode -eq 0) {
+                $syncLocked = $false
+                break
+            }
+            $syncLocked = ($combined -match $lockPattern)
+            if (-not $syncLocked -or $attempt -eq 2) { break }
+            if ($retryMs -gt 0) { Start-Sleep -Milliseconds $retryMs }
         }
         if ($syncResult.ExitCode -ne 0) {
-            "CODEGRAPH=unavailable reason=sync_failed exit=$($syncResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
+            $reason = if ($syncLocked) { 'sync_locked' } else { 'sync_failed' }
+            "CODEGRAPH=unavailable reason=$reason exit=$($syncResult.ExitCode) dir=$dataDirName root=$safeRoot exclude=$excludeState"
             exit 0
         }
         $action = 'sync'

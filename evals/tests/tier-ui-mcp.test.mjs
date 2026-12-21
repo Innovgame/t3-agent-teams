@@ -618,3 +618,22 @@ test('score-ui-mcp-bench.mjs CLI works for --pred, --compare, and --json', () =>
   const parsed = JSON.parse(jsonRaw);
   assert.equal(parsed.delta.mcpTotalStartupFailures, -2);
 });
+
+test('skill entry inlines preflight commands, blocks native subagents/wait polling, and bounds re-reviews', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'agent-teams', file), 'utf8');
+  const skill = read('SKILL.md');
+  const templates = read('references/task-templates.md');
+  const checkpoints = read('references/checkpoints.md');
+
+  assert.match(skill, /scripts\/resolve-models\.ps1.*\.sh/);
+  assert.match(skill, /scripts\/ensure-codegraph\.ps1/);
+  assert.match(skill, /disabledProviders.*disabledModels/);
+  assert.match(skill, /spawn_agent/);
+  assert.match(skill, /t3_thread_wait.*共享工作树只读审查在途期间禁止/);
+  assert.match(skill, /仅 P0\/P1 触发修复与复审.*纯 P2 记录即可/);
+  assert.match(skill, /超 2 轮.*新 P1/);
+  assert.match(templates, /常用脚本/);
+  assert.match(templates, /reason=sync_locked/);
+  assert.match(checkpoints, /协议与审查边界/);
+  assert.match(checkpoints, /跨线程同阻塞熔断.*t3_thread_launch/);
+});

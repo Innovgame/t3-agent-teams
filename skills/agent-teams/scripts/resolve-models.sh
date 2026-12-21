@@ -164,13 +164,25 @@ function assertRole(value, location, modes, fallback = false) {
     }
 }
 
+const modelRefPattern = /^[^\u0000-\u0020\u007F\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+\/[^\u0000-\u0020\u007F\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+$/;
+
+function assertModelRef(value, location) {
+    if (typeof value !== 'string' || !modelRefPattern.test(value)) {
+        fail(location + ' must be in provider/model format');
+    }
+}
+
 function readTemporary(value) {
-    assertObject(value, 'temporary', ['profile', 'disabledProviders', 'allowSameFamilyReview', 'expiresAt']);
+    assertObject(value, 'temporary', ['profile', 'disabledProviders', 'disabledModels', 'allowSameFamilyReview', 'expiresAt']);
     if (has(value, 'profile') && value.profile !== 'astra-only') fail('invalid temporary.profile');
     if (has(value, 'allowSameFamilyReview') && typeof value.allowSameFamilyReview !== 'boolean') fail('invalid temporary.allowSameFamilyReview');
     if (has(value, 'disabledProviders')) {
         if (!Array.isArray(value.disabledProviders)) fail('invalid temporary.disabledProviders');
         value.disabledProviders.forEach(id => assertString(id, 'temporary.disabledProviders[]'));
+    }
+    if (has(value, 'disabledModels')) {
+        if (!Array.isArray(value.disabledModels)) fail('invalid temporary.disabledModels');
+        value.disabledModels.forEach(id => assertModelRef(id, 'temporary.disabledModels[]'));
     }
     if (has(value, 'expiresAt')) {
         const stamp = value.expiresAt;
@@ -190,7 +202,8 @@ function applyTemporary(name, role, base, policy) {
             modes: Object.fromEntries(Object.entries(base.modes).map(([key, opts]) => [key, effort(opts)])),
             source: 'temporary', fallbacksSource: 'temporary', fallbacks: [], trustedFallbacks: [] });
     }
-    const enabled = target => !policy.disabledProviders.includes(target.providerInstanceId);
+    const enabled = target => !policy.disabledProviders.includes(target.providerInstanceId)
+        && !policy.disabledModels.includes(target.providerInstanceId + '/' + target.model);
     role.fallbacks = role.fallbacks.filter(enabled);
     role.trustedFallbacks = role.trustedFallbacks.filter(enabled);
     if (enabled(role)) return;
@@ -372,6 +385,7 @@ function main() {
         role.needsApproval = false;
     }
     let temporary = {};
+    let temporaryFromUser = false;
     const found = {};
     for (const [source, file] of Object.entries(files)) {
         errorFile = file;
@@ -382,6 +396,7 @@ function main() {
         if (has(config, 'temporary')) {
             if (source !== 'user') fail('temporary is user-only');
             temporary = readTemporary(config.temporary);
+            temporaryFromUser = Object.keys(temporary).length > 0;
         }
         if (has(config, '$schema')) assertString(config.$schema, 'config.$schema');
         if (has(config, 'roles')) {
@@ -397,9 +412,12 @@ function main() {
     if (astra) temporary.profile = 'astra-only';
     if (same) temporary.allowSameFamilyReview = true;
     const active = Object.keys(temporary).length > 0;
+    const temporaryNoExpiry = temporaryFromUser && !has(temporary, 'expiresAt');
     if (active) {
         temporary.allowSameFamilyReview ??= false;
         temporary.disabledProviders ??= [];
+        temporary.disabledModels ??= [];
+        if (temporaryNoExpiry) temporary.noExpiry = true;
         const base = JSON.parse(defaults);
         for (const [name, role] of Object.entries(roles)) applyTemporary(name, role, base[name], temporary);
     }
@@ -410,6 +428,7 @@ function main() {
     let summary = ' approval=' + approval + ' sources=' + (sources.join(',') || 'none');
     if (active) {
         summary += ' temporary=active sameFamily=' + temporary.allowSameFamilyReview;
+        if (temporaryNoExpiry) summary += ' noExpiry=true';
         const blocked = Object.keys(roles).filter(name => roles[name].blocked);
         if (blocked.length) summary += ' blocked=' + blocked.join(',');
     }
@@ -683,8 +702,16 @@ def initialize(target, root, in_git):
     print(f"Initialized {scope} config '{target}'.")
 
 
+MODEL_REF_PATTERN = re.compile(r"\A[^\x00-\x20\x7F\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+/[^\x00-\x20\x7F\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000/]+\Z")
+
+
+def assert_model_ref(value, location):
+    if not isinstance(value, str) or not MODEL_REF_PATTERN.fullmatch(value):
+        raise ValueError(f"{location} must be in provider/model format")
+
+
 def read_temporary(value):
-    assert_object(value, "temporary", ("profile", "disabledProviders", "allowSameFamilyReview", "expiresAt"))
+    assert_object(value, "temporary", ("profile", "disabledProviders", "disabledModels", "allowSameFamilyReview", "expiresAt"))
     if value.get("profile", "astra-only") != "astra-only":
         raise ValueError("invalid temporary.profile")
     if not isinstance(value.get("allowSameFamilyReview", False), bool):
@@ -693,6 +720,10 @@ def read_temporary(value):
         raise ValueError("invalid temporary.disabledProviders")
     for provider in value.get("disabledProviders", []):
         assert_string(provider, "temporary.disabledProviders[]")
+    if not isinstance(value.get("disabledModels", []), list):
+        raise ValueError("invalid temporary.disabledModels")
+    for model_ref in value.get("disabledModels", []):
+        assert_model_ref(model_ref, "temporary.disabledModels[]")
     if "expiresAt" in value:
         stamp = value["expiresAt"]
         assert_string(stamp, "temporary.expiresAt")
@@ -716,9 +747,13 @@ def apply_temporary(name, role, base, policy):
                     modes={k: effort(v) for k, v in base["modes"].items()}, source="temporary",
                     fallbacksSource="temporary", fallbacks=[], trustedFallbacks=[])
     disabled = policy["disabledProviders"]
+    disabled_models = policy["disabledModels"]
+    def enabled(item):
+        return (item["providerInstanceId"] not in disabled
+                and f"{item['providerInstanceId']}/{item['model']}" not in disabled_models)
     for key in ("fallbacks", "trustedFallbacks"):
-        role[key] = [item for item in role[key] if item["providerInstanceId"] not in disabled]
-    if role["providerInstanceId"] not in disabled:
+        role[key] = [item for item in role[key] if enabled(item)]
+    if enabled(role):
         return
     if role["trustedFallbacks"]:
         role.update(role["trustedFallbacks"].pop(0), source="user", fallbackPromoted=True)
@@ -768,6 +803,7 @@ def main():
         role["trustedFallbacks"] = []
         role["needsApproval"] = False
     temporary = {}
+    temporary_from_user = False
     found = {}
     for source, file in files.items():
         error_file = file
@@ -781,6 +817,7 @@ def main():
             if source != "user":
                 raise ValueError("temporary is user-only")
             temporary = read_temporary(config["temporary"])
+            temporary_from_user = bool(temporary)
         if "$schema" in config:
             assert_string(config["$schema"], "config.$schema")
         if "roles" in config:
@@ -796,9 +833,13 @@ def main():
         temporary["profile"] = "astra-only"
     if same:
         temporary["allowSameFamilyReview"] = True
+    temporary_no_expiry = temporary_from_user and "expiresAt" not in temporary
     if temporary:
         temporary.setdefault("disabledProviders", [])
+        temporary.setdefault("disabledModels", [])
         temporary.setdefault("allowSameFamilyReview", False)
+        if temporary_no_expiry:
+            temporary["noExpiry"] = True
         base = json.loads(defaults)
         for name, role in roles.items():
             apply_temporary(name, role, base[name], temporary)
@@ -809,6 +850,8 @@ def main():
     summary = f" approval={approval} sources={','.join(sources) or 'none'}"
     if temporary:
         summary += " temporary=active sameFamily=" + str(temporary["allowSameFamilyReview"]).lower()
+        if temporary_no_expiry:
+            summary += " noExpiry=true"
         blocked = [name for name, role in roles.items() if role.get("blocked")]
         if blocked:
             summary += " blocked=" + ",".join(blocked)
