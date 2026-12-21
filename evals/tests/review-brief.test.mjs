@@ -316,7 +316,7 @@ test('snapshot binding requires matching format, HEAD and reviewed ID', t => {
 
 test('rejects self-evaluations, conflicting gate names, unbound IDs and malformed input without leaking it', t => {
   const { invoke } = fixture(t);
-  for (const input of ['{"private contents":', { ...facts, verdict: 'private contents' },
+  for (const input of ['{"private contents":', 'null', { ...facts, verdict: 'private contents' },
     { ...facts, gates: [{ ...facts.gates[0], logs: 'private contents' }] },
     { ...facts, gates: [...facts.gates, ...facts.gates] }, { ...facts, gates: [] },
     { ...facts, snapshotId: 'a'.repeat(64) }, { ...facts, scope: ['../outside'] }]) {
@@ -325,4 +325,134 @@ test('rejects self-evaluations, conflicting gate names, unbound IDs and malforme
     assert.equal(r.stdout, '');
     assert.doesNotMatch(r.stderr, /private contents/);
   }
+});
+
+test('standalone --digest produces a non-blocking deterministic worktree digest sensitive to all changes', t => {
+  const { cwd, dir, git, write, installed, env } = fixture(t);
+  const runDigest = (args = ['--digest'], opts = {}) => spawnSync(
+    process.execPath,
+    [join(installed, 'scripts/review-brief.mjs'), ...args],
+    { cwd: opts.cwd ?? cwd, env, stdio: opts.input !== undefined ? undefined : ['ignore', 'pipe', 'pipe'],
+      input: opts.input, encoding: 'utf8', timeout: 10000 },
+  );
+  const parseDigest = (args = ['--digest'], opts = {}) => {
+    const r = runDigest(args, opts);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.doesNotMatch(r.stdout, /private contents/);
+    return JSON.parse(r.stdout);
+  };
+
+  // Clean repo baseline: non-blocking with stdio: ignore and deterministic across runs.
+  const clean1 = parseDigest();
+  const clean2 = parseDigest();
+  assert.equal(clean1.digestVersion, 1);
+  assert.equal(clean1.head, git('rev-parse', 'HEAD').trim());
+  assert.equal(clean1.branch, 'main');
+  assert.match(clean1.worktreeDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(clean1.worktreeDigest, clean2.worktreeDigest);
+  assert.equal(clean1.fileCount, 0);
+  assert.deepEqual(clean1.changes, []);
+
+  // Unstaged edit -> staged -> further unstaged edit -> untracked -> deleted all produce distinct digests.
+  const seen = new Set([clean1.worktreeDigest]);
+  const expectDistinct = label => {
+    const d = parseDigest();
+    assert.ok(!seen.has(d.worktreeDigest), `digest did not change after ${label}`);
+    seen.add(d.worktreeDigest);
+    return d;
+  };
+
+  write('view.js', 'edited\n');
+  const unstaged = expectDistinct('unstaged edit');
+  assert.equal(unstaged.fileCount, 1);
+  assert.deepEqual(unstaged.changes, [{ status: ' M', path: 'view.js' }]);
+
+  git('add', 'view.js');
+  const staged = expectDistinct('staging');
+  assert.deepEqual(staged.changes, [{ status: 'M ', path: 'view.js' }]);
+
+  write('view.js', 'edited again\n');
+  expectDistinct('unstaged edit after staging');
+
+  write('新增 file.js', 'private contents\n');
+  const withUntracked = expectDistinct('untracked file');
+  assert.equal(withUntracked.fileCount, 2);
+
+  write('新增 file.js', 'private contents v2\n');
+  expectDistinct('untracked file content edit');
+
+  rmSync(join(cwd, 'old name'));
+  const withDeleted = expectDistinct('deletion');
+  assert.equal(withDeleted.fileCount, 3);
+
+  // Combined mode with facts file and explicit stdin '-' attaches branch and worktreeDigest without touching snapshotId.
+  const factsPath = join(dir, 'facts.json');
+  writeFileSync(factsPath, JSON.stringify(facts));
+  const combinedFile = parseDigest([factsPath, '--digest']);
+  assert.equal(combinedFile.snapshotId, null);
+  assert.equal(combinedFile.branch, 'main');
+  assert.equal(combinedFile.worktreeDigest, withDeleted.worktreeDigest);
+  assert.deepEqual(combinedFile.unverified, []);
+
+  const combinedStdin = parseDigest(['-', '--digest'], { input: JSON.stringify(facts) });
+  assert.equal(combinedStdin.worktreeDigest, withDeleted.worktreeDigest);
+
+  // Staged symlink (mode 120000) target changes alter worktreeDigest without leaking the target path.
+  const hashTarget = value => execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd, env, input: value, encoding: 'utf8', timeout: 5000,
+  }).trim();
+  git('update-index', '--add', '--cacheinfo', `120000,${hashTarget('private-target-a')},ext-link`);
+  const symA = expectDistinct('staged symlink target A');
+  assert.doesNotMatch(JSON.stringify(symA), /private-target-a/);
+  git('update-index', '--cacheinfo', `120000,${hashTarget('private-target-b')},ext-link`);
+  const symB = expectDistinct('staged symlink target B');
+  assert.doesNotMatch(JSON.stringify(symB), /private-target-b/);
+  git('rm', '-q', '--cached', '--', 'ext-link');
+
+  // When the OS allows real symlinks (POSIX / Windows Developer Mode), verify worktree symlink hashing too.
+  const linkPath = join(cwd, 'wt-link');
+  let canSymlink = true;
+  try {
+    symlinkSync('private-wt-target-a', linkPath);
+  } catch (error) {
+    if (error && (error.code === 'EPERM' || error.code === 'EACCES')) canSymlink = false;
+    else throw error;
+  }
+  if (canSymlink) {
+    const wtA = expectDistinct('worktree symlink target A');
+    assert.doesNotMatch(JSON.stringify(wtA), /private-wt-target-a/);
+    rmSync(linkPath, { force: true });
+    symlinkSync('private-wt-target-b', linkPath);
+    const wtB = expectDistinct('worktree symlink target B');
+    assert.doesNotMatch(JSON.stringify(wtB), /private-wt-target-b/);
+    rmSync(linkPath, { force: true });
+  }
+
+  // Detached HEAD sets branch to null and changes worktreeDigest.
+  git('checkout', '-q', '--detach');
+  const detached = expectDistinct('detached HEAD');
+  assert.equal(detached.branch, null);
+
+  // Explicit '-' with null JSON still rejects malformed facts instead of falling back to standalone digest.
+  const nullCombined = runDigest(['-', '--digest'], { input: 'null' });
+  assert.equal(nullCombined.status, 1);
+  assert.equal(nullCombined.stdout, '');
+
+  // Standalone --digest rejects incompatible flags (including empty string values) and non-root execution.
+  for (const bad of [
+    ['--digest', '--cli', process.execPath],
+    ['--digest', '--cli', ''],
+    ['--digest', '--save-review', join(dir, 'out.json')],
+    ['--digest', '--receipt', join(dir, 'r.json')],
+    ['--digest', '--callers', join(dir, 'c.json')],
+  ]) {
+    const r = runDigest(bad);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+  }
+  mkdirSync(join(cwd, 'nested'));
+  const sub = runDigest(['--digest'], { cwd: join(cwd, 'nested') });
+  assert.equal(sub.status, 1);
+  assert.match(sub.stderr, /repository root/);
 });

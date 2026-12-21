@@ -146,7 +146,7 @@ CodeGraph：[必填，已就绪（定位代码优先 codegraph_explore）或不�
 - 列出证据未覆盖的视口或状态，并标记与待审版本无法对应的截图。无发现时写明实际覆盖范围。
 ```
 
-### 模板 B · 工程化实施与像素还原（Builder，默认 Codex gpt-6.3-astra High）
+### 模板 B · 工程化实施与像素还原（builder）
 
 以 `resolve-models` 解析出的 `builder` 为 `target`。复杂并发、分布式竞态、复杂底层算法等疑难编码用 `modes.hard_coding`，其余用默认档位。
 

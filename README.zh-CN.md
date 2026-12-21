@@ -116,7 +116,7 @@ bash ./t3-agent-teams/scripts/install.sh
    - 局部小修由主会话直接实施验证，常规功能用简短简报交给实施者。
    - [实施简报](skills/agent-teams/references/task-templates.md#3-原子实施--builder)只附当前切片的关键入口和约束。把已采纳的前审风险写成触发步骤、可观察结果和验证方法。终审前逐项核对断言与执行结果，独立审查者只看原始规格、验收条件和冻结改动。
    - [测试环境与夹具复用](skills/agent-teams/references/task-templates.md#测试环境与夹具复用)优先沿用相邻用例的工厂，每例隔离状态。可按需检查指定路径和配置差异，初始化失败要标明哪些断言尚未执行。
-   - 实施者用已有证据[自检](skills/agent-teams/references/task-templates.md#交付前自检)范围和回归。主会话可在冻结工作树后一次生成[共用审查材料](skills/agent-teams/references/task-templates.md#共用审查材料)，汇总 Git 变化、调用方线索、门禁证据和缺口，保留独立审查。
+   - 实施者用已有证据[自检](skills/agent-teams/references/task-templates.md#交付前自检)范围和回归。主会话可用 `node skills/agent-teams/scripts/review-brief.mjs --digest` 零依赖生成冻结指纹，或一次生成完整[共用审查材料](skills/agent-teams/references/task-templates.md#共用审查材料)，汇总 Git 变化、调用方线索、门禁证据和缺口，保留独立审查。
    - [常规 M 快速路径](skills/agent-teams/SKILL.md#常规-m-快速路径)适用于已定位、已有测试入口的局部改动，保留默认档位和独立单审。需交接时可[采集验证回执](skills/agent-teams/references/task-templates.md#采集验证回执)，仍须核对最近一次尝试和实际覆盖。
    - **并行异构调研。** 单路常规探索、广度调研、长日志和联网交给 `researcher`。并行 ≥2 路互补或诊断型调研、高风险纯只读评估默认跨家族。广度或联网走 `researcher`，源码、协议与边界深审复用已解析的 `logic_reviewer`（常规 `plan_critique`，深度 `plan_critique_high_risk`）。两路均用 `role: "research"`、`isolation: "shared"`。同质机械分片可同模型并行。含兜底在内，实际方案作者与前置审查者仍须跨家族。
    - **需求未明、复杂架构权衡或跨模块深层根因：** `researcher` 升档 Neon XHigh 厘清方案与接口边界。
@@ -229,7 +229,7 @@ bash ./skills/agent-teams/scripts/resolve-models.sh --init
 bash ./skills/agent-teams/scripts/resolve-models.sh --check --repo .
 ```
 
-供应商暂时不可用时，可在用户配置顶层加入 `"temporary": {"disabledProviders":["antigravity"]}`。需要全员使用 Astra 时，在该对象内加 `"profile":"astra-only"`。仅在接受同家族审查时再加 `"allowSameFamilyReview":true`。删除该段即可恢复。到期时间与单任务用法见[临时路由说明](presets/custom-models.md)。
+单个模型异常时，可在用户配置顶层加入 `"temporary": {"disabledModels":["antigravity/gemini-helium"],"expiresAt":"2026-12-28T00:00:00Z"}`；整家供应商不可用时可用 `"disabledProviders":["antigravity"]`（未设 `expiresAt` 时会提示 `noExpiry=true`）。需要全员使用 Astra 时，在该对象内加 `"profile":"astra-only"`。仅在接受同家族审查时再加 `"allowSameFamilyReview":true`。删除该段即可恢复。到期时间与单任务用法见[临时路由说明](presets/custom-models.md)。
 
 配置支持全部七个角色，只需覆写要调整的角色。将 `your-codex-review-model` 替换为支持继承的 Codex 选项的可用模型。无需兜底时可省略 `fallbacks`。[JSON Schema](skills/agent-teams/schemas/models.schema.json) 可用于编辑器校验。
 

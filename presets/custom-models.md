@@ -20,7 +20,7 @@ Edit `~/.t3/agent-teams.json` to change models and modes. The resolver reads edi
 
 Resolution applies four layers from lowest to highest priority: built-in defaults, global user config, repository `.t3-agent-teams.json`, then repository `.t3-agent-teams.local.json`. Changing only a role's `model` inherits its options and modes. Providing `providerInstanceId` requires `model` in the same entry. A changed provider ID clears inherited `options` and `modes` before applying fields in the new entry. Each resolved mode includes that role's base options. An undefined mode uses the base options. The parser checks option keys for duplicates within each `options` or `modes` object using ASCII case folding and rejects keys that collide.
 
-**Temporary routing.** Only the user config accepts `temporary`. Each wave resolves again. Use `disabledProviders` alone to promote the first enabled user fallback per affected role. The resolver marks promoted targets with `fallbackPromoted=true`. A blocked role has a null target and cannot be dispatched. Add `profile: "astra-only"` to pin all seven roles and clear alternatives. Disabling Codex blocks this profile. Existing repository approvals still apply. The lead model remains under host control.
+**Temporary routing.** Only the user config accepts `temporary`. Each wave resolves again. Use `disabledProviders` to block an entire provider, or `disabledModels` (exact `providerInstanceId/model` entries such as `["antigravity/gemini-helium"]`) to block a single degraded model while keeping sibling models active. Affected roles promote the first enabled user fallback and set `fallbackPromoted=true`; a blocked role has a null target and cannot be dispatched. Add `profile: "astra-only"` to pin all seven roles and clear alternatives. Disabling Codex or `codex/gpt-6.3-astra` blocks this profile. Existing repository approvals still apply. The lead model remains under host control. When a user-layer `temporary` block omits `expiresAt`, the resolver surfaces `noExpiry=true` in both text and JSON output to remind the user to review stale temporary rules.
 
 For one task or session, repeat `-AstraOnly` / `--astra-only` on each invocation. Add `-AllowSameFamilyReview` / `--allow-same-family-review` only with consent. These flags retain provider exclusions. Explicit permission allows same-family independent reviews when cross-family coverage is unavailable. Disclose coverage and retain blind review counts and visual checks. Remove the block to restore defaults or set an optional UTC `expiresAt` in `YYYY-MM-DDTHH:mm:ssZ` format.
 
@@ -81,12 +81,13 @@ Use `researcher` for routine solo exploration, broad searches, long logs and web
 
 四层配置从低到高依次为内置默认值、用户全局配置、仓库 `.t3-agent-teams.json`、仓库 `.t3-agent-teams.local.json`。只替换角色的 `model` 会继承原有选项和档位。填写 `providerInstanceId` 时须在同一条目提供 `model`。若提供方 ID 发生变化，先清空继承的 `options` 与 `modes`，再应用新条目。展开后的档位包含该角色的基础选项。未定义的档位使用基础选项。解析器对同一 `options` 或 `modes` 对象内的选项键按 ASCII 不区分大小写检查重复，并拒绝大小写折叠后冲突的键。
 
-**临时路由**仅接受用户层配置，每波委派前重新解析。只设 `disabledProviders` 时，主目标受阻的角色依序提升首个可用的用户兜底，并标记 `fallbackPromoted=true`。用尽时该角色为 `blocked=true`，目标为空。加上 `profile: "astra-only"` 将七个角色固定为 Astra，清空备用列表。禁用 Codex 时该模式全部受阻。项目审批照常执行。顶层会话仍由宿主控制。
+**临时路由**仅接受用户层配置，每波委派前重新解析。可用 `disabledProviders` 屏蔽整个提供方，或用 `disabledModels`（精确 `providerInstanceId/model` 格式，例如 `["antigravity/gemini-helium"]`）只屏蔽单个异常模型而保留同提供方其他模型。主目标受阻的角色依序提升首个可用的用户兜底，并标记 `fallbackPromoted=true`；用尽时该角色为 `blocked=true`，目标为空。加上 `profile: "astra-only"` 将七个角色固定为 Astra，清空备用列表；禁用 Codex 或 `codex/gpt-6.3-astra` 时该模式全部受阻。项目审批照常执行，顶层会话仍由宿主控制。用户层 `temporary` 未设置 `expiresAt` 时，解析器会在文本摘要与 JSON 中输出 `noExpiry=true`，提醒核对长期滞留的临时策略。
 
 ```json
 {
   "temporary": {
-    "disabledProviders": ["antigravity"]
+    "disabledModels": ["antigravity/gemini-helium"],
+    "expiresAt": "2026-12-28T00:00:00Z"
   }
 }
 ```

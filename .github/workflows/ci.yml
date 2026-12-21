@@ -162,7 +162,7 @@ jobs:
           dry_dest="$(mktemp -d)/agent-teams"
           bash ./scripts/install.sh --dest "$dry_dest" --dry-run --init-config --skip-codegraph
 
-      - name: Run evals unit tests and verify Markdown relative links
+      - name: Run evals unit tests and verify Markdown relative links and anchors
         run: |
           set -euo pipefail
           node --test evals/tests/scripts.test.mjs evals/tests/evals.test.mjs evals/tests/tier-r-hard.test.mjs evals/tests/golden-pr-pack.test.mjs evals/tests/tier-ui-mcp.test.mjs evals/tests/test-inputs.test.mjs evals/tests/diagnose-vitest.test.mjs evals/tests/review-cost.test.mjs evals/tests/review-brief.test.mjs
@@ -186,21 +186,70 @@ jobs:
               "skills/agent-teams/references/insights.md",
               "skills/agent-teams/references/ui-playbook.md"
             ];
+            const slug = raw => raw
+              .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+              .trim()
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+              .replace(/ /g, "-");
+            const headingsCache = new Map();
+            const getHeadings = absPath => {
+              if (headingsCache.has(absPath)) return headingsCache.get(absPath);
+              const seen = new Map();
+              const set = new Set();
+              let fenceChar = null, fenceLen = 0;
+              for (const line of fs.readFileSync(absPath, "utf8").split(/\r?\n/)) {
+                const fm = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+                if (fm) {
+                  if (!fenceChar) { fenceChar = fm[1][0]; fenceLen = fm[1].length; }
+                  else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && fm[2].trim() === "") { fenceChar = null; fenceLen = 0; }
+                  continue;
+                }
+                if (fenceChar) continue;
+                const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
+                if (!m) continue;
+                const base = slug(m[1]);
+                const c = seen.get(base) || 0;
+                seen.set(base, c + 1);
+                set.add(c === 0 ? base : `${base}-${c}`);
+              }
+              headingsCache.set(absPath, set);
+              return set;
+            };
             let missing = 0;
             for (const doc of docs) {
-              const text = fs.readFileSync(doc, "utf8");
-              for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-                const raw = match[1].trim().split(/\s+/)[0];
-                if (/^(https?:|mailto:|#)/i.test(raw)) continue;
-                const rel = raw.split("#")[0];
-                if (!rel) continue;
-                const target = path.resolve(path.dirname(doc), rel);
-                if (!fs.existsSync(target)) {
-                  console.error("Broken link in", doc, "->", raw);
-                  missing++;
+              let fenceChar = null, fenceLen = 0;
+              for (const line of fs.readFileSync(doc, "utf8").split(/\r?\n/)) {
+                const fm = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+                if (fm) {
+                  if (!fenceChar) { fenceChar = fm[1][0]; fenceLen = fm[1].length; }
+                  else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && fm[2].trim() === "") { fenceChar = null; fenceLen = 0; }
+                  continue;
+                }
+                if (fenceChar) continue;
+                for (const match of line.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+                  const raw = match[1].trim().split(/\s+/)[0];
+                  if (/^(https?:|mailto:)/i.test(raw)) continue;
+                  const hashIdx = raw.indexOf("#");
+                  const rel = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+                  const frag = hashIdx >= 0 ? raw.slice(hashIdx + 1) : "";
+                  const target = rel ? path.resolve(path.dirname(doc), rel) : path.resolve(doc);
+                  if (!fs.existsSync(target)) {
+                    console.error("Broken link in", doc, "->", raw);
+                    missing++;
+                    continue;
+                  }
+                  if (frag && target.endsWith(".md")) {
+                    let dec;
+                    try { dec = decodeURIComponent(frag).toLowerCase(); } catch { dec = frag.toLowerCase(); }
+                    if (!getHeadings(target).has(dec)) {
+                      console.error("Broken anchor in", doc, "->", raw);
+                      missing++;
+                    }
+                  }
                 }
               }
             }
             if (missing > 0) process.exit(1);
-            console.log("All relative Markdown links verified across", docs.length, "docs.");
+            console.log("All relative Markdown links and anchors verified across", docs.length, "docs.");
           '

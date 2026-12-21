@@ -78,7 +78,7 @@ description: >-
 - 批量核对改动点、直接调用方与回归入口，证据足够就实施。按影响运行适用的 build、typecheck、lint 和测试。追加重型检查前先明确未覆盖的风险，核实当前目录的工具和配置，缺失时不要自行拼装替代命令。按[验证复用条件](./references/task-templates.md#验证复用条件)核实同轮证据，合并后验证组合结果，未通过的门禁如实说明。
 - [首次失败](./references/task-templates.md#首次失败与定向修复)先找第一个失败位置，确认是否执行到目标断言。针对可核实的原因调整一项条件再验证，保留原始失败和熔断计数。
 - 常规 M 先用最多 3 次批量只读调用核对 diff、直接调用方与回归，证据不足继续定向查证。仅用户明确要求常规 M 低成本审查且已有针对性回归时选 `routine_review`，保留独立单审，正式契约除外。L 两路各推演一个可证伪的反例，逻辑侧追踪状态变化，全局侧核对消费者实际看到的结果。按[角色焦点](./references/task-templates.md#5-角色焦点)写入简报。
-- 预计需要复审时，在首审冻结点保留[快照与改动依据](./references/task-templates.md#增量验证与复审)，将快照标识随简报发出并在回执中核对。多路审查或重复整理开销较大时，主会话可一次生成[共用审查材料](./references/task-templates.md#共用审查材料)（`node <skill>/scripts/review-brief.mjs <facts.json>`），需要同时保存基线时用 `--save-review`。按需在执行门禁时[采集验证回执](./references/task-templates.md#采集验证回执)。
+- 预计需要复审时，在首审冻结点保留[快照与改动依据](./references/task-templates.md#增量验证与复审)，将快照标识随简报发出并在回执中核对。多路审查或重复整理开销较大时，主会话可一次生成[共用审查材料](./references/task-templates.md#共用审查材料)（`node <skill>/scripts/review-brief.mjs --digest` 或 `<facts.json>`），保存基线加 `--save-review`。按需在执行门禁时[采集验证回执](./references/task-templates.md#采集验证回执)。
 - 验证通过后按上表派发[共用简报](./references/task-templates.md#4-代码审查共用简报)与本路焦点。读未提交改动时用 `shared`，冻结工作树。双盲两路独立读取相同规格和原始 diff，覆盖暂存、未暂存和新增文件，不传实施自评或彼此结论。仅用户明确要求时串行终审。
 
 ### 3. 修复与交付

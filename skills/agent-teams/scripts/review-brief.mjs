@@ -1,5 +1,6 @@
-import { checkReceipt, run, snapshot } from './gate-receipt.mjs';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { checkReceipt, digest, run, snapshot } from './gate-receipt.mjs';
+import { createHash } from 'node:crypto';
+import { closeSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parseArgs, TextDecoder } from 'node:util';
 
@@ -95,6 +96,96 @@ function callerHint(query, changed) {
     partial: query.truncated !== false, callers };
 }
 
+function hashFile(filePath) {
+  const hasher = createHash('sha256');
+  const buf = Buffer.allocUnsafe(65536);
+  const fd = openSync(filePath, 'r');
+  try {
+    for (;;) {
+      const read = readSync(fd, buf, 0, buf.length, null);
+      if (read === 0) break;
+      hasher.update(buf.subarray(0, read));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hasher.digest('hex');
+}
+
+function indexEntriesByPath(changed) {
+  const byPath = new Map();
+  if (!changed.size) return byPath;
+  const raw = run('git', ['ls-files', '--stage', '-z']);
+  for (const row of raw.split('\0')) {
+    if (!row) continue;
+    const tab = row.indexOf('\t');
+    requireInput(tab > 0, 'index stage');
+    const filePath = row.slice(tab + 1);
+    if (!changed.has(filePath)) continue;
+    const meta = row.slice(0, tab).split(' ');
+    requireInput(meta.length === 3, 'index stage');
+    const [mode, oid, stage] = meta;
+    const list = byPath.get(filePath) ?? [];
+    list.push([stage, mode, oid]);
+    byPath.set(filePath, list);
+  }
+  for (const list of byPath.values()) {
+    list.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
+  return byPath;
+}
+
+function worktreeEntryState(filePath) {
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return { kind: 'missing' };
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    const targetHash = createHash('sha256').update(readlinkSync(filePath, 'buffer')).digest('hex');
+    return { kind: 'symlink', targetHash };
+  }
+  if (stat.isFile()) {
+    return {
+      kind: 'file',
+      size: stat.size,
+      exec: process.platform !== 'win32' ? Boolean(stat.mode & 0o111) : null,
+      sha256: hashFile(filePath),
+    };
+  }
+  if (stat.isDirectory()) return { kind: 'dir' };
+  return { kind: 'other' };
+}
+
+function currentBranch() {
+  const raw = run('git', ['branch', '--show-current']);
+  const name = raw.replace(/\r?\n$/, '');
+  return name === '' ? null : name;
+}
+
+function computeWorktreeDigest(head, branch, files, changed) {
+  const indexed = indexEntriesByPath(changed);
+  const sorted = [...files].sort((a, b) =>
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : a.status < b.status ? -1 : a.status > b.status ? 1 : 0));
+  const entries = sorted.map(item => ({
+    status: item.status,
+    path: item.path,
+    index: indexed.get(item.path) ?? [],
+    worktree: worktreeEntryState(item.path),
+  }));
+  return `sha256:${digest({ version: 1, head, branch, entries })}`;
+}
+
+function readFactsInput(positionals) {
+  if (positionals.length === 1) {
+    return json(positionals[0] === '-' ? 0 : positionals[0]);
+  }
+  requireInput(!process.stdin.isTTY, 'usage');
+  return json(0);
+}
+
 function saveReview(file, raw) {
   const parent = realpathSync.native(dirname(file));
   const rel = relative(realpathSync.native('.'), parent);
@@ -105,10 +196,27 @@ function saveReview(file, raw) {
 function main() {
   const { values, positionals } = parseArgs({
     options: { callers: { type: 'string', multiple: true }, cli: { type: 'string' },
+      digest: { type: 'boolean', default: false },
       'save-review': { type: 'string' }, receipt: { type: 'string', multiple: true, default: [] } }, allowPositionals: true,
   });
-  requireInput(positionals.length <= 1 && (positionals.length || !process.stdin.isTTY), 'usage');
-  const input = json(positionals[0] ?? 0);
+  requireInput(positionals.length <= 1, 'usage');
+  const standaloneDigest = values.digest && positionals.length === 0;
+  if (standaloneDigest) {
+    requireInput(values.cli === undefined && values['save-review'] === undefined && !values.receipt.length
+      && !(values.callers && values.callers.length),
+      'standalone --digest does not accept --cli, --save-review, --receipt or --callers');
+    const revision = run('git', ['rev-parse', '--show-prefix', '--verify', 'HEAD']);
+    const head = /^\r?\n([a-f0-9]{40}|[a-f0-9]{64})\r?\n$/.exec(revision)?.[1];
+    requireInput(head, 'run at repository root');
+    const branch = currentBranch();
+    const files = changes();
+    const stats = { staged: lineCounts(true), unstaged: lineCounts(false) };
+    const changed = new Set(files.map(f => f.path));
+    const worktreeDigest = computeWorktreeDigest(head, branch, files, changed);
+    return { digestVersion: 1, head, branch, worktreeDigest, fileCount: files.length, changes: files, stats };
+  }
+  const input = readFactsInput(positionals);
+  requireInput(input && typeof input === 'object' && !Array.isArray(input), 'fields');
   const output = values['save-review'];
   const saving = output !== undefined;
   const binding = input.snapshotId !== undefined;
@@ -152,8 +260,14 @@ function main() {
     for (const receipt of receipts.values()) checkReceipt(receipt, current);
   }
   if (saving) saveReview(output, current.raw);
-  return { head, snapshotId: current?.id ?? null, changes: files, stats, outsideScope,
+  const result = { head, snapshotId: current?.id ?? null, changes: files, stats, outsideScope,
     callerHints: queries.filter(Boolean), unresolvedLookups: queries.filter(q => !q).length, ...facts };
+  if (values.digest) {
+    const branch = currentBranch();
+    result.branch = branch;
+    result.worktreeDigest = computeWorktreeDigest(head, branch, files, changed);
+  }
+  return result;
 }
 
 try {
@@ -161,6 +275,6 @@ try {
 } catch (error) {
   // Git errors and JSON exceptions can include private content or local paths.
   if (error instanceof BriefError) console.error(error.message);
-  console.error('Check facts, receipts and review snapshot. Usage: node review-brief.mjs [facts.json] [--callers report.json] [--cli ABSOLUTE_PATH] [--save-review ABSOLUTE_PATH] [--receipt gate.json]');
+  console.error('Check facts, receipts and review snapshot. Usage: node review-brief.mjs [facts.json] [--digest] [--callers report.json] [--cli ABSOLUTE_PATH] [--save-review ABSOLUTE_PATH] [--receipt gate.json]');
   process.exitCode = 1;
 }

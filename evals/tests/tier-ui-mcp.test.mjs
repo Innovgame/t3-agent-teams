@@ -637,3 +637,122 @@ test('skill entry inlines preflight commands, blocks native subagents/wait polli
   assert.match(checkpoints, /协议与审查边界/);
   assert.match(checkpoints, /跨线程同阻塞熔断.*t3_thread_launch/);
 });
+
+test('review convergence rules bound incremental budgets, P1 reachability, --digest, and clean headings', () => {
+  const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+  const skill = read('skills/agent-teams/SKILL.md');
+  const templates = read('skills/agent-teams/references/task-templates.md');
+  const ui = read('skills/agent-teams/references/ui-playbook.md');
+  const custom = read('presets/custom-models.md');
+
+  assert.match(skill, /review-brief\.mjs --digest/);
+  assert.match(templates, /review-brief\.mjs --digest/);
+  assert.match(templates, /增量复审.*5–8 次/);
+  assert.match(templates, /不重跑.*重型测试套件/);
+  assert.match(templates, /P1.*真实用户或运行路径可达/);
+  assert.match(templates, /非安全边界下的极端构造输入.*P2/);
+  assert.match(ui, /^### 模板 B · 工程化实施与像素还原（builder）$/m);
+  assert.doesNotMatch(ui, /^### 模板 B.*gpt-6\.3-astra/m);
+  assert.match(custom, /disabledModels/);
+  assert.match(custom, /noExpiry=true/);
+});
+
+test('all Markdown relative links and heading anchors resolve across repository docs', () => {
+  const docs = [
+    'README.md',
+    'README.zh-CN.md',
+    'CHANGELOG.md',
+    'presets/gemini-gpt-default.md',
+    'presets/custom-models.md',
+    'evals/README.md',
+    'evals/BENCHMARKS.md',
+    'skills/agent-teams/SKILL.md',
+    'skills/agent-teams/references/task-templates.md',
+    'skills/agent-teams/references/checkpoints.md',
+    'skills/agent-teams/references/delivery.md',
+    'skills/agent-teams/references/runtime.md',
+    'skills/agent-teams/references/insights.md',
+    'skills/agent-teams/references/ui-playbook.md',
+  ];
+  const slug = raw => raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/ /g, '-');
+  const headingsCache = new Map();
+  const getHeadings = absPath => {
+    if (headingsCache.has(absPath)) return headingsCache.get(absPath);
+    const seen = new Map();
+    const set = new Set();
+    let fenceChar = null;
+    let fenceLen = 0;
+    for (const line of fs.readFileSync(absPath, 'utf8').split(/\r?\n/)) {
+      const fm = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fm) {
+        if (!fenceChar) {
+          fenceChar = fm[1][0];
+          fenceLen = fm[1].length;
+        } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && fm[2].trim() === '') {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+        continue;
+      }
+      if (fenceChar) continue;
+      const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
+      if (!m) continue;
+      const base = slug(m[1]);
+      const count = seen.get(base) || 0;
+      seen.set(base, count + 1);
+      set.add(count === 0 ? base : `${base}-${count}`);
+    }
+    headingsCache.set(absPath, set);
+    return set;
+  };
+
+  const broken = [];
+  for (const doc of docs) {
+    const absDoc = path.join(REPO_ROOT, doc);
+    let fenceChar = null;
+    let fenceLen = 0;
+    for (const line of fs.readFileSync(absDoc, 'utf8').split(/\r?\n/)) {
+      const fm = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fm) {
+        if (!fenceChar) {
+          fenceChar = fm[1][0];
+          fenceLen = fm[1].length;
+        } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && fm[2].trim() === '') {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+        continue;
+      }
+      if (fenceChar) continue;
+      for (const match of line.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+        const raw = match[1].trim().split(/\s+/)[0];
+        if (/^(https?:|mailto:)/i.test(raw)) continue;
+        const hashIdx = raw.indexOf('#');
+        const rel = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+        const frag = hashIdx >= 0 ? raw.slice(hashIdx + 1) : '';
+        const target = rel ? path.resolve(path.dirname(absDoc), rel) : absDoc;
+        if (!fs.existsSync(target)) {
+          broken.push(`FILE ${doc} -> ${raw}`);
+          continue;
+        }
+        if (frag && target.endsWith('.md')) {
+          let decoded;
+          try {
+            decoded = decodeURIComponent(frag).toLowerCase();
+          } catch {
+            decoded = frag.toLowerCase();
+          }
+          if (!getHeadings(target).has(decoded)) {
+            broken.push(`ANCHOR ${doc} -> ${raw}`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(broken, []);
+});
