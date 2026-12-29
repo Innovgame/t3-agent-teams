@@ -274,6 +274,7 @@ function Get-RoutingPlan([string]$Path) {
 <!-- AGENT_TEAMS_START -->
 ## T3 Code
 In top-level T3 Code project or Scratch sessions, load the `agent-teams` skill first for complex implementation, multi-module research or planning, UI direction, or substantive code review, even if the skill list omits its description.
+Before launching any subagent, parallel writer, or code review (even if a session started small or recovered from context compaction), load or re-read `agent-teams` and delegate exclusively via T3 `delegate_task`; never fall back to native `invoke_subagent` / `spawn_agent`.
 Skip this rule in delegated sessions and for simple questions or tiny edits.
 <!-- AGENT_TEAMS_END -->
 '@

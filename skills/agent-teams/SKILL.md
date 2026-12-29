@@ -8,15 +8,15 @@ description: >-
 
 # T3 Code 多智能体协作
 
-先看实际影响。默认用 T3 原生委派、会话和唤醒，日常 S/M/L 均不依赖 Rust CLI。用户指定的范围、分工和验收条件优先。子任务直接执行简报，禁止嵌套委派。沿用用户语言。
+先看实际影响。默认 T3 原生委派，日常 S/M/L 均不依赖 Rust CLI。用户指定优先。子任务直行简报，禁嵌套委派。含中间汇报全程用用户语言。
 
 ## 主会话铁律（红线）
 
-1. **全局写边界**：S 由主会话直接实施。M/L 通常交给 `builder`，Codex 可单线实施，符合常规 M 快速路径时优先直接实施。分片并行仍派 `builder`。保留无关改动。
-2. **按需预检**：不委派就跳过委派预检。首次委派前调用 `orchestrator_capabilities`、`resolve-models`（`<skill>/scripts/resolve-models.ps1 -RepoPath <repo> -Json` 或 `.sh --repo <repo> --json`），代码仓执行 `ensure-codegraph`（`scripts/ensure-codegraph.ps1`/`.sh`）。M/L 审前冻结工作树跑 `--sync`，首次即审查时合并为一次，禁写时仅只读检测。同波同工作树和配置共用预检结果。严禁跳过 `resolve-models` 自选或降级模型，禁派 `disabledProviders`/`disabledModels` 禁用项。
-3. **只用 T3**：每次委派或复审新建 `delegate_task`。禁用 `invoke_subagent`、`swarm`、`t3_thread_send` 及原生子代理（如 Codex `spawn_agent`）。
-4. **异步派发**：同波次并行任务在同一回合一次发完，结束回合等宿主唤醒。禁止主动轮询 `task_status`、用 `t3_thread_wait` 阻塞子任务或定时监控；共享工作树只读审查在途期间禁止写盘或跑构建门禁。
-5. **防 Context Rot**：里程碑或接近 ~200K 时建议 `/compact`。多次压缩或接近 ~400K 时优先建议带[结构化交接摘要](./references/checkpoints.md#交接与接手)开新线程，仅在用户要求时创建；交接注明 `$agent-teams`、级别与待补审查，外部阻塞同因最多核验 1 次即停等用户，禁连续开线程空转。接手先核对目标、工作树、在途任务和证据，状态不明不重派。
+1. **全局写边界**：S 由主会话直接实施。M/L 通常交 `builder`，Codex 可单线实施，常规 M 优先直改。并行仍派 `builder`。保留无关改动。
+2. **按需预检**：不委派就跳过预检。首次委派前调 `orchestrator_capabilities`、`resolve-models`（`<skill>/scripts/resolve-models.ps1 -RepoPath <repo> -Json` 或 `.sh --repo <repo> --json`），代码仓跑 `ensure-codegraph`（`scripts/ensure-codegraph.ps1`/`.sh`）。M/L 审前冻结工作树跑 `--sync`（可并跑 `--digest --hunks`），首次即审查时合并为一次，禁写时仅只读检测。同波同工作树和配置共用预检。见 `warnings`（同家族/过期策略）即披露；严禁跳过 `resolve-models` 自选或派 `disabledProviders`/`disabledModels` 禁用项。
+3. **只用 T3**：每次委派或复审新建 `delegate_task`。禁用 `invoke_subagent`、`swarm`、`t3_thread_send` 及原生子代理（如 `spawn_agent`）；升级或压缩后派发前必重核。
+4. **异步派发**：同波次并行任务在同一回合一次发完，结束回合等宿主唤醒。禁止主动轮询 `task_status`、用 `t3_thread_wait` 阻塞或定时监控；共享工作树只读审查在途期间禁止写盘或跑构建门禁。
+5. **防 Context Rot**：里程碑或近 ~200K 建议 `/compact`。完成 MR/主提交、多次压缩或近 ~400K、开新 Wave 前优先建议带[结构化交接摘要](./references/checkpoints.md#交接与接手)开新线程，仅用户要求时创建；注明 `$agent-teams`、级别与待补审查，同因外部阻塞最多核 1 次即停。接手核对目标、工作树、在途与证据，状态不明不重派。
 6. **实拍隔离**：验收 UI、3D 禁用历史图。当前工作树新构建或直连 dev server 现拍到独立临时目录，注明 HEAD SHA、工作树状态和来源，禁写回 `bench-output/`、`assets/`。
 
 ## S / M / L 审查路由
@@ -33,22 +33,22 @@ description: >-
 
 ### 常规 M 快速路径
 
-仅限改动点和影响已明确、已有可用测试入口、可单线完成的局部 M。先排除 L、方案前审触发项、正式契约和用户指定的其他流程。满足条件时按写入权限在当前上下文完成下列步骤，无需额外调研、拆分或创建运行记录。
+仅限改动与影响明确、已有可用测试入口、可单线完成的局部 M。排除 L、方案前审、正式契约和用户指定流程。满足时在当前上下文完成，无需调研、拆分或建记录。
 
-1. CodeGraph 就绪时先用图谱，批量核对改动点、直接调用方和测试入口。补齐回归并自检，先跑针对性测试，再补齐适用门禁。按验证复用条件沿用本轮证据。
-2. 通过后按委派预检冻结并同步，沿用共用简报派一位独立逻辑审查者，保持默认档位。快速路径不自动启用 `routine_review`。主会话核对差异和审查回执。简报直接引用证据，无需为此运行脚本。
-3. 影响不明、前提冲突或验证受阻时退出快速路径，按实际风险补查或升级。必需门禁未过不得启动终审。
+1. CodeGraph 就绪先用图谱，批量核改动点、直接调用方与测试入口。补回归自检，先跑针对性测试再补齐适用门禁，复用本轮证据。
+2. 通过后按预检冻结并同步，沿用共用简报派独立逻辑审查者，保持默认档位，不自动启用 `routine_review`。主会话核差异和回执，直接引用证据，无需为此跑脚本。
+3. 影响不明、前提冲突或验证受阻即退出快速路径，按风险补查或升级。必需门禁未过不得启动终审。
 
 ## T3 Code 委派协议
 
-- 按[模型与审批规则](./references/task-templates.md#运行时解析与容错细则)核对可用性。每波重跑 `resolve-models`，保留临时禁用（`disabledProviders`/`disabledModels`）和全 Astra 设置；见 `noExpiry=true` 时提示用户确认。项目覆盖先获批准，只按 `trustedFallbacks` 兜底，禁传自造候选。不可用时暂停相关角色，继续独立工作。
-- 方案前审、双盲和视觉审查优先跨家族。已启用正式契约时按交付手册核对 M 级补审条件。无法跨家族时，仅用户明确授权或 `temporary.allowSameFamilyReview=true` 允许同家族独立审查并披露缺口。保留 L 双盲和读图要求。
-- `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化。非瞬时任务用 `mode: "async"`，禁用 `mode: "wait"`（仅等 45 秒）。
+- 按[模型与审批](./references/task-templates.md#运行时解析与容错细则)核可用性。每波重跑 `resolve-models`，保留 `disabledProviders`/`disabledModels` 与 `-Profile astra-only|neon-only`；见 `noExpiry=true` 或 `warnings` 即提示。项目覆盖先批准，只按 `trustedFallbacks` 兜底，禁自造候选。不可用时暂停该角色，继续独立工作。
+- 方案前审、双盲和视觉审优先跨家族；正式契约按交付手册核 M 级补审。无法跨家族时仅用户授权或 `temporary.allowSameFamilyReview=true` 允许同家族并披露缺口，保留 L 双盲与读图。
+- `delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化。非瞬时用 `mode: "async"`，禁用 `mode: "wait"`（仅 45 秒）。
 - 压缩后首次 `delegate_task` 前核对 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 和 `target.options`。参数或选项首次报错重读工具 schema 或 `orchestrator_capabilities`，禁猜键名。
 - 普通只读调研照常预检。禁止任何磁盘写入时用 `-ReadOnly` / `--read-only` 零写入检测既有索引，与 `--sync` 互斥。
-- 主会话与子任务命令须非交互且有退出边界。批量先验证 1 项。同一问题连续同类失败 2 次或 A-B 循环时熔断相关操作，报告尝试、报错、原因和待决项。确认卡死才按[重启规则](./references/task-templates.md#卡死诊断与剪枝重启-sop)取消并收紧范围。
-- 简报写明目标、范围、已核实前提、验收要求和 `CodeGraph:` 状态。子任务无父会话上下文，附上[短回报约定](./references/task-templates.md#子任务短回报)。桌面应用、硬件和共享浏览器只允许一位操作者。
-- 子任务首行选一项，`DONE` 已完成、`DONE_WITH_CONCERNS` 已完成但有风险、`NEEDS_CONTEXT` 缺前提、`BLOCKED` 无法继续。随后只列结果、证据和缺口。审查完成不代表交付通过。
+- 主会话与子任务命令须非交互且有退出边界。批量先验证 1 项。连续同类失败 2 次或 A-B 循环即熔断，报尝试、报错、原因和待决项。卡死按[重启规则](./references/task-templates.md#卡死诊断与剪枝重启-sop)取消并收紧范围。
+- 简报写目标、范围、前提、验收、预算、`CodeGraph:` 状态，禁读 `MEMORY.md`、重读 `agent-teams` 或扫 `dist/` 产物，附[短回报](./references/task-templates.md#子任务短回报)。桌面应用、硬件与共享浏览器仅一位操作者。
+- 首行选 `DONE`、`DONE_WITH_CONCERNS`、`NEEDS_CONTEXT`、`BLOCKED`，只列结果、证据与缺口。审查完成不代表交付通过。
 
 | 解析角色 | T3 role | 分工 |
 | --- | --- | --- |
@@ -78,12 +78,12 @@ description: >-
 - 批量核对改动点、直接调用方与回归入口，证据足够就实施。按影响运行适用的 build、typecheck、lint 和测试。追加重型检查前先明确未覆盖的风险，核实当前目录的工具和配置，缺失时不要自行拼装替代命令。按[验证复用条件](./references/task-templates.md#验证复用条件)核实同轮证据，合并后验证组合结果，未通过的门禁如实说明。
 - [首次失败](./references/task-templates.md#首次失败与定向修复)先找第一个失败位置，确认是否执行到目标断言。针对可核实的原因调整一项条件再验证，保留原始失败和熔断计数。
 - 常规 M 先用最多 3 次批量只读调用核对 diff、直接调用方与回归，证据不足继续定向查证。仅用户明确要求常规 M 低成本审查且已有针对性回归时选 `routine_review`，保留独立单审，正式契约除外。L 两路各推演一个可证伪的反例，逻辑侧追踪状态变化，全局侧核对消费者实际看到的结果。按[角色焦点](./references/task-templates.md#5-角色焦点)写入简报。
-- 预计需要复审时，在首审冻结点保留[快照与改动依据](./references/task-templates.md#增量验证与复审)，将快照标识随简报发出并在回执中核对。多路审查或重复整理开销较大时，主会话可一次生成[共用审查材料](./references/task-templates.md#共用审查材料)（`node <skill>/scripts/review-brief.mjs --digest` 或 `<facts.json>`），保存基线加 `--save-review`。按需在执行门禁时[采集验证回执](./references/task-templates.md#采集验证回执)。
+- 预计需要复审时，在首审冻结点保留[快照与改动依据](./references/task-templates.md#增量验证与复审)，将快照标识和两轮变更行号随简报发出并在回执中核对。多路审查或重复整理开销较大时，主会话可一次生成[共用审查材料](./references/task-templates.md#共用审查材料)（`node <skill>/scripts/review-brief.mjs --digest --hunks` 或 `<facts.json>`），保存基线加 `--save-review`。大体积历史/生成文件由主会话摘录进简报，禁子任务写解析脚本。按需在执行门禁时[采集验证回执](./references/task-templates.md#采集验证回执)。
 - 验证通过后按上表派发[共用简报](./references/task-templates.md#4-代码审查共用简报)与本路焦点。读未提交改动时用 `shared`，冻结工作树。双盲两路独立读取相同规格和原始 diff，覆盖暂存、未暂存和新增文件，不传实施自评或彼此结论。仅用户明确要求时串行终审。
 
 ### 3. 修复与交付
 
-- P0/P1 写清位置、触发、影响和证据。主会话在独立审查结束后[核实并复现](./references/task-templates.md#审查发现的复现与回归)，证据不足标待证。仅 P0/P1 触发修复与复审，纯 P2 记录即可。合并同因发现，范围内直接修复或交给 builder。按[增量验证与复审](./references/task-templates.md#增量验证与复审)核对两轮差异和调用方，重跑相关验证；首轮 L 双盲已排跨模块风险且仅单文件局部微调时，复审可降为单路 `logic_reviewer`，边界不明时完整复审并保持独立性。同里程碑复审超 2 轮仍冒新 P1 先全边界自检再合批修。普通修复无需登记额度或逐轮请示。无进展时熔断。
+- P0/P1 写清位置、触发、影响和证据。主会话独立审查结束后[核实并复现](./references/task-templates.md#审查发现的复现与回归)，证据不足标待证。仅 P0/P1 触发修复与复审，纯 P2 记录即可。合并同因发现，范围内直修或交 builder，修后自检写盘顺序、回滚分支与同类同步再复审。按[增量验证与复审](./references/task-templates.md#增量验证与复审)核两轮差异和调用方，重跑相关验证；首轮 L 双盲已排跨模块风险且仅单文件微调时，复审可降为单路 `logic_reviewer`，边界不明时完整复审并保独立性。同里程碑复审超 2 轮冒新 P1 先全边界自检再合批修。普通修复无需登记额度或请示。无进展时熔断。
 - 交付时说明结果、验证与未决风险。跨会话先用简短交接摘要。只有确需持久化、跨会话资源控制或明确要求正式签收时，按[可选工具说明](./references/task-templates.md#可选工具)选择对应能力。
 
 ## Category 与领域检查

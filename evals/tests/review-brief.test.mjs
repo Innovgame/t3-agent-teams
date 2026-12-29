@@ -456,3 +456,51 @@ test('standalone --digest produces a non-blocking deterministic worktree digest 
   assert.equal(sub.status, 1);
   assert.match(sub.stderr, /repository root/);
 });
+
+test('--hunks emits compact line-range anchors for staged and unstaged changes without leaking source contents', t => {
+  const { cwd, dir, git, write, installed, env } = fixture(t);
+  write('view.js', 'line1\nline2\nline3\nline4\nline5\n');
+  write('中文文件.js', 'a\nb\nc\n');
+  write('hunk-after-plusplus.js', 'h1\nh2\nh3\nh4\nh5\nh6\n');
+  git('add', 'view.js', '中文文件.js', 'hunk-after-plusplus.js');
+  git('-c', 'user.name=Test', '-c', 'user.email=t@example.org', 'commit', '-qm', 'seed lines');
+
+  // Stage a change on line 2, then make an unstaged change on lines 4-5, added lines starting with '++ '
+  // (which render as '+++ ' in unified diff), a UTF-8 filename edit, and a deleted file.
+  write('view.js', 'line1\nsecret-staged-line\nline3\nline4\nline5\n');
+  git('add', 'view.js');
+  write('view.js', 'line1\nsecret-staged-line\nline3\n++ count;\n++ b/SECRET_LEAK\nline5\n');
+  write('中文文件.js', 'a\nsecret-unicode\nc\n');
+  write('hunk-after-plusplus.js', '++ b/PHANTOM_PATH\nh2\nh3\nh4\nh5\nchanged-tail\n');
+  rmSync(join(cwd, 'old name'));
+
+  const runBrief = (args, input) => spawnSync(
+    process.execPath,
+    [join(installed, 'scripts/review-brief.mjs'), ...args],
+    { cwd, env, stdio: input !== undefined ? undefined : ['ignore', 'pipe', 'pipe'], input, encoding: 'utf8', timeout: 10000 },
+  );
+
+  const standalone = runBrief(['--digest', '--hunks']);
+  assert.equal(standalone.status, 0, standalone.stderr);
+  assert.doesNotMatch(standalone.stdout, /secret-staged-line|SECRET_LEAK|PHANTOM_PATH|secret-unicode|private contents|changed-tail/);
+  const parsed = JSON.parse(standalone.stdout);
+  assert.deepEqual(parsed.hunks, {
+    'hunk-after-plusplus.js': { unstaged: ['1', '6'] },
+    'old name': { unstaged: ['-1'] },
+    'view.js': { staged: ['2'], unstaged: ['4-5'] },
+    '中文文件.js': { unstaged: ['2'] },
+  });
+
+  // Combined mode with facts file attaches hunks both with and without --digest.
+  const factsPath = join(dir, 'facts.json');
+  writeFileSync(factsPath, JSON.stringify({
+    acceptance: [{ text: '保留边界', gates: ['test'] }],
+    gates: [{ name: 'test', exitCode: 0, evidence: 'test:42' }],
+  }));
+  for (const args of [[factsPath, '--digest', '--hunks'], [factsPath, '--hunks']]) {
+    const combined = runBrief(args);
+    assert.equal(combined.status, 0, combined.stderr);
+    assert.doesNotMatch(combined.stdout, /secret-staged-line|SECRET_LEAK|PHANTOM_PATH|secret-unicode|private contents|changed-tail/);
+    assert.deepEqual(JSON.parse(combined.stdout).hunks, parsed.hunks);
+  }
+});

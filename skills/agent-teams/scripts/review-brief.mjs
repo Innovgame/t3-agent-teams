@@ -193,10 +193,116 @@ function saveReview(file, raw) {
   writeFileSync(join(parent, basename(file)), raw, { flag: 'wx', mode: 0o600 });
 }
 
+function decodeGitPath(token, prefix) {
+  let decoded;
+  if (token.startsWith('"') && token.endsWith('"') && token.length >= 2) {
+    const inner = token.slice(1, -1);
+    const bytes = [];
+    const escapes = { a: 0x07, b: 0x08, t: 0x09, n: 0x0a, v: 0x0b, f: 0x0c, r: 0x0d, '"': 0x22, '\\': 0x5c };
+    for (let i = 0; i < inner.length; i++) {
+      if (inner[i] === '\\') {
+        if (i + 1 >= inner.length) return null;
+        const next = inner[i + 1];
+        if (Object.hasOwn(escapes, next)) {
+          bytes.push(escapes[next]);
+          i++;
+        } else if (i + 3 < inner.length && /^[0-7]{3}$/.test(inner.slice(i + 1, i + 4))) {
+          bytes.push(parseInt(inner.slice(i + 1, i + 4), 8));
+          i += 3;
+        } else {
+          return null;
+        }
+      } else {
+        const cp = inner.codePointAt(i);
+        for (const byte of Buffer.from(String.fromCodePoint(cp), 'utf8')) bytes.push(byte);
+        if (cp > 0xffff) i++;
+      }
+    }
+    decoded = Buffer.from(bytes).toString('utf8');
+  } else {
+    // Git appends a trailing tab to unquoted --- / +++ paths containing spaces;
+    // paths with literal tabs are always C-quoted by Git.
+    decoded = token.endsWith('\t') ? token.slice(0, -1) : token;
+  }
+  return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : null;
+}
+
+function diffHunks(staged) {
+  const raw = run('git', ['-c', 'core.quotepath=false', 'diff', ...(staged ? ['--cached'] : []),
+    '--unified=0', '--no-textconv', '--no-ext-diff', '--no-renames', '--no-color', '--']);
+  const byPath = new Map();
+  let inHeader = false;
+  let oldPath = null;
+  let current = null;
+  let isDeleted = false;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    if (rawLine.startsWith('diff --git ')) {
+      inHeader = true;
+      oldPath = null;
+      current = null;
+      isDeleted = false;
+      continue;
+    }
+    if (inHeader) {
+      if (rawLine.startsWith('--- ')) {
+        const target = rawLine.slice(4);
+        oldPath = target === '/dev/null' ? null : decodeGitPath(target, 'a/');
+        continue;
+      }
+      if (rawLine.startsWith('+++ ')) {
+        const target = rawLine.slice(4);
+        if (target === '/dev/null') {
+          current = oldPath;
+          isDeleted = current !== null;
+        } else {
+          current = decodeGitPath(target, 'b/');
+          isDeleted = false;
+        }
+        inHeader = false;
+        continue;
+      }
+      if (!rawLine.startsWith('@@ ')) continue;
+      inHeader = false;
+    }
+    if (!current || !rawLine.startsWith('@@ ')) continue;
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(rawLine);
+    if (!match) continue;
+    let label;
+    if (isDeleted) {
+      const oldStart = Number(match[1]);
+      const oldCount = match[2] === undefined ? 1 : Number(match[2]);
+      label = oldCount <= 1 ? `-${oldStart}` : `-${oldStart}-${oldStart + oldCount - 1}`;
+    } else {
+      const start = Number(match[3]);
+      const count = match[4] === undefined ? 1 : Number(match[4]);
+      label = count <= 1 ? String(start) : `${start}-${start + count - 1}`;
+    }
+    const list = byPath.get(current) ?? [];
+    if (list[list.length - 1] !== label) list.push(label);
+    byPath.set(current, list);
+  }
+  return byPath;
+}
+
+function collectHunks() {
+  const staged = diffHunks(true);
+  const unstaged = diffHunks(false);
+  const paths = [...new Set([...staged.keys(), ...unstaged.keys()])].sort();
+  const out = {};
+  for (const filePath of paths) {
+    const entry = {};
+    if (staged.has(filePath)) entry.staged = staged.get(filePath);
+    if (unstaged.has(filePath)) entry.unstaged = unstaged.get(filePath);
+    out[filePath] = entry;
+  }
+  return out;
+}
+
 function main() {
   const { values, positionals } = parseArgs({
     options: { callers: { type: 'string', multiple: true }, cli: { type: 'string' },
       digest: { type: 'boolean', default: false },
+      hunks: { type: 'boolean', default: false },
       'save-review': { type: 'string' }, receipt: { type: 'string', multiple: true, default: [] } }, allowPositionals: true,
   });
   requireInput(positionals.length <= 1, 'usage');
@@ -213,7 +319,9 @@ function main() {
     const stats = { staged: lineCounts(true), unstaged: lineCounts(false) };
     const changed = new Set(files.map(f => f.path));
     const worktreeDigest = computeWorktreeDigest(head, branch, files, changed);
-    return { digestVersion: 1, head, branch, worktreeDigest, fileCount: files.length, changes: files, stats };
+    const out = { digestVersion: 1, head, branch, worktreeDigest, fileCount: files.length, changes: files, stats };
+    if (values.hunks) out.hunks = collectHunks();
+    return out;
   }
   const input = readFactsInput(positionals);
   requireInput(input && typeof input === 'object' && !Array.isArray(input), 'fields');
@@ -267,6 +375,7 @@ function main() {
     result.branch = branch;
     result.worktreeDigest = computeWorktreeDigest(head, branch, files, changed);
   }
+  if (values.hunks) result.hunks = collectHunks();
   return result;
 }
 
@@ -275,6 +384,6 @@ try {
 } catch (error) {
   // Git errors and JSON exceptions can include private content or local paths.
   if (error instanceof BriefError) console.error(error.message);
-  console.error('Check facts, receipts and review snapshot. Usage: node review-brief.mjs [facts.json] [--digest] [--callers report.json] [--cli ABSOLUTE_PATH] [--save-review ABSOLUTE_PATH] [--receipt gate.json]');
+  console.error('Check facts, receipts and review snapshot. Usage: node review-brief.mjs [facts.json] [--digest] [--hunks] [--callers report.json] [--cli ABSOLUTE_PATH] [--save-review ABSOLUTE_PATH] [--receipt gate.json]');
   process.exitCode = 1;
 }
