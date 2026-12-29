@@ -11,6 +11,10 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const windows = process.platform === 'win32';
+const bash = windows
+  ? [process.env.ProgramFiles, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs')]
+    .filter(Boolean).map(dir => join(dir, 'Git', 'bin', 'bash.exe')).find(existsSync)
+  : 'bash';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const start = '<!-- AGENT_TEAMS_START -->';
 const end = '<!-- AGENT_TEAMS_END -->';
@@ -249,6 +253,110 @@ test('temporary.disabledModels blocks only named models and flags no-expiry user
   assert.doesNotMatch(runText([windows ? '-AstraOnly' : '--astra-only']), /noExpiry=true/);
 });
 
+test('resolve-models supports neon-only profile, crossFamily diagnostics, and expired/same-family warnings', t => {
+  const { set, read: resolveModel, invalid } = modelFixture(t);
+  const { dir, env, script, run } = sandbox(t);
+  const config = join(dir, 'global.json');
+  env.T3_AGENT_TEAMS_CONFIG = config;
+  const runText = (args = []) => script('skills/agent-teams/scripts/resolve-models', args, 0);
+  const runFail = (args = []) => script('skills/agent-teams/scripts/resolve-models', args, 1);
+
+  // Layer 0 defaults have healthy cross-family pairings and zero warnings.
+  const defaults = resolveModel();
+  assert.deepEqual(defaults.warnings, []);
+  assert.deepEqual(defaults.crossFamily, {
+    dualReview: true,
+    builderVsLogicReview: false,
+    builderVsGlobalReview: true,
+    designVsVisualReview: true,
+  });
+
+  // All-same-family static user config emits explicit warnings in JSON and text summary.
+  const allAstra = Object.fromEntries(
+    ['orchestrator', 'builder', 'researcher', 'logic_reviewer', 'global_reviewer', 'designer', 'visual_reviewer']
+      .map(role => [role, { providerInstanceId: 'codex', model: 'gpt-6.3-astra', options: { reasoningEffort: 'medium' } }]),
+  );
+  set({ roles: allAstra, temporary: { disabledModels: ['antigravity/gemini-helium'], expiresAt: '2000-01-01T00:00:00Z' } });
+  const staleAllAstra = resolveModel();
+  assert.equal(staleAllAstra.temporary, undefined);
+  assert.deepEqual(staleAllAstra.crossFamily, {
+    dualReview: false,
+    builderVsLogicReview: false,
+    builderVsGlobalReview: false,
+    designVsVisualReview: false,
+  });
+  assert.deepEqual(staleAllAstra.warnings, [
+    'temporary_expired',
+    'same_family_dual_review',
+    'same_family_all_reviewers_as_builder',
+    'same_family_ui_review',
+  ]);
+  writeFileSync(config, JSON.stringify({ roles: allAstra, temporary: { disabledModels: ['antigravity/gemini-helium'], expiresAt: '2000-01-01T00:00:00Z' } }));
+  assert.match(runText([windows ? '-Check' : '--check']), /warnings=temporary_expired,same_family_dual_review,same_family_all_reviewers_as_builder,same_family_ui_review/);
+
+  // neon-only profile pins all 7 roles to antigravity/gemini-4-neon and caps max -> xhigh.
+  set({});
+  const neonArgs = windows ? ['-Profile', 'neon-only'] : ['--profile', 'neon-only'];
+  const neon = resolveModel(neonArgs);
+  assert.equal(neon.temporary.profile, 'neon-only');
+  assert.equal(neon.temporary.allowSameFamilyReview, false);
+  for (const role of Object.values(neon.roles)) {
+    assert.equal(role.providerInstanceId, 'antigravity');
+    assert.equal(role.model, 'gemini-4-neon');
+    assert.deepEqual(Object.keys(role.options), ['thought_level']);
+    assert.deepEqual(role.fallbacks, []);
+    assert.deepEqual(role.trustedFallbacks, []);
+  }
+  assert.equal(neon.roles.logic_reviewer.options.thought_level, 'xhigh');
+  assert.equal(neon.roles.logic_reviewer.modes.code_review_max.thought_level, 'xhigh');
+  assert.equal(neon.roles.builder.options.thought_level, 'high');
+  assert.deepEqual(neon.warnings, [
+    'same_family_dual_review',
+    'same_family_all_reviewers_as_builder',
+    'same_family_ui_review',
+  ]);
+
+  // -NeonOnly / --neon-only switch matches -Profile neon-only; disabling antigravity/gemini-4-neon blocks all roles.
+  const neonSwitch = resolveModel([windows ? '-NeonOnly' : '--neon-only']);
+  assert.equal(neonSwitch.roles.builder.model, 'gemini-4-neon');
+  set({ temporary: { profile: 'neon-only', disabledModels: ['antigravity/gemini-4-neon'], expiresAt: '2096-02-29T23:59:59Z' } });
+  const blockedNeon = resolveModel();
+  for (const role of Object.values(blockedNeon.roles)) {
+    assert.equal(role.blocked, true);
+    assert.equal(role.model, null);
+  }
+  assert.deepEqual(blockedNeon.crossFamily, {
+    dualReview: null,
+    builderVsLogicReview: null,
+    builderVsGlobalReview: null,
+    designVsVisualReview: null,
+  });
+  assert.deepEqual(blockedNeon.warnings, []);
+
+  // Conflicting or invalid profile flags fail closed.
+  assert.match(runFail(windows ? ['-AstraOnly', '-NeonOnly'] : ['--astra-only', '--neon-only']), /detail=conflicting_flags/);
+  assert.match(runFail(windows ? ['-Profile', 'astra-only', '-NeonOnly'] : ['--profile', 'astra-only', '--neon-only']), /detail=conflicting_flags/);
+  assert.match(runFail(windows ? ['-Profile', 'unknown'] : ['--profile', 'unknown']), /detail=invalid_profile/);
+  set({ temporary: { profile: 'bad-profile' } });
+  invalid();
+
+  // Verify Bash resolve-models.sh parity on Windows when Git Bash is available.
+  if (windows && bash) {
+    const sh = join(root, 'skills/agent-teams/scripts/resolve-models.sh').replaceAll('\\', '/');
+    writeFileSync(config, JSON.stringify({ roles: allAstra, temporary: { disabledModels: ['antigravity/gemini-helium'], expiresAt: '2000-01-01T00:00:00Z' } }));
+    const shOut = JSON.parse(run(bash, ['--noprofile', '--norc', sh, '--json']));
+    assert.deepEqual(shOut.warnings, staleAllAstra.warnings);
+    assert.deepEqual(shOut.crossFamily, staleAllAstra.crossFamily);
+    writeFileSync(config, JSON.stringify({}));
+    const shNeon = JSON.parse(run(bash, ['--noprofile', '--norc', sh, '--profile', 'neon-only', '--json']));
+    assert.equal(shNeon.roles.logic_reviewer.model, 'gemini-4-neon');
+    assert.equal(shNeon.roles.logic_reviewer.modes.code_review_max.thought_level, 'xhigh');
+    assert.deepEqual(shNeon.warnings, neon.warnings);
+    assert.match(run(bash, ['--noprofile', '--norc', sh, '--profile', 'astra-only', '--profile', 'neon-only'], 1), /detail=conflicting_flags/);
+    assert.match(run(bash, ['--noprofile', '--norc', sh, '--profile', 'bad', '--profile', 'neon-only'], 1), /detail=invalid_profile/);
+  }
+});
+
 test('install uses custom skill roots and leaves global rules alone by default', t => {
   const { codex, claude, install } = sandbox(t);
   mkdirSync(claude);
@@ -282,6 +390,8 @@ test('routing previews without writes, preserves BOM and CodeGraph, updates in p
   const block = read(agents).trimEnd().replaceAll('\r\n', '\n');
   assert.ok(block.startsWith(start) && block.endsWith(end));
   assert.match(block, /agent-teams/);
+  assert.match(block, /delegate_task/);
+  assert.match(block, /invoke_subagent/);
   assert.equal(read(rules), original + '\r\n\r\n' + block.replaceAll('\n', '\r\n') + '\r\n');
   writeFileSync(agents, `prefix\n${start}\nold\n${end}\nsuffix\n`);
   install(args);
@@ -989,11 +1099,6 @@ if (windows) {
     }
   });
 }
-
-const bash = windows
-  ? [process.env.ProgramFiles, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs')]
-    .filter(Boolean).map(dir => join(dir, 'Git', 'bin', 'bash.exe')).find(existsSync)
-  : 'bash';
 
 if (bash) {
   function bashStatus(t, body) {

@@ -6,7 +6,8 @@
 | --- | --- |
 | 模型解析（每波必跑） | `pwsh -NoProfile -File <skill>/scripts/resolve-models.ps1 -RepoPath <repo> -Json` / `bash <skill>/scripts/resolve-models.sh --repo <repo> --json` |
 | CodeGraph 预检/同步 | `pwsh -NoProfile -File <skill>/scripts/ensure-codegraph.ps1 -RepoPath <repo> [-Sync \| -ReadOnly]` / `.sh --repo <repo> [--sync \| --read-only]` |
-| 共用审查材料（多路/复审可选） | `node <skill>/scripts/review-brief.mjs --digest`（零依赖冻结指纹）或 `<仓外 facts.json> [--digest] [--cli <agent-teams> --save-review <仓外基线>]` |
+| 共用审查材料（多路/复审推荐） | `node <skill>/scripts/review-brief.mjs --digest [--hunks]`（零依赖冻结指纹与行号锚点）或 `<仓外 facts.json> [--digest] [--hunks] [--cli <agent-teams> --save-review <仓外基线>]` |
+| 审前组合冻结（PowerShell 7+/Bash 单行；PS 5.1 请分句） | `resolve-models -Json && ensure-codegraph -Sync && node <skill>/scripts/review-brief.mjs --digest --hunks` |
 | 门禁回执 / Vitest 诊断 / 输入核对（按需） | `capture-gate.mjs` · `diagnose-vitest.mjs` · `inspect-test-inputs.mjs` · `audit-worktrees.ps1/.sh` |
 
 ## 子任务短回报
@@ -36,14 +37,14 @@
    读取 `~/.t3/agent-teams.json`（可用 `T3_AGENT_TEAMS_CONFIG` 改路径）及项目覆写。配置非法时中止并报错；`project` / `local` 覆写若标记 `approval=required`（JSON 为 `approvalRequired: true`），须经用户明确确认才可执行。
 2. 用户当轮明确指定的模型优先。`delegate_task.target` 必传结构化 JSON 对象（`providerInstanceId`、`model`、`options`），禁传 `null` 或字符串化 JSON。按场景将展开后的 `modes` 对应项用作 `target.options`，未定义时用角色 `options`。
    按 `orchestrator_capabilities` 核对 provider、model 与 options。目标不可用时告知用户，仅按解析结果的 `trustedFallbacks` 顺延，直接使用该目标已展开的 `modes` 或基础 `options` 并报告实际目标；没有可信候选时只暂停受影响角色并请求授权。
-   每波派发前重新解析。仅用户层允许 `temporary`（支持 `profile`、`disabledProviders`、`disabledModels`、`allowSameFamilyReview`、`expiresAt`）。到期后恢复常规配置；输出含 `noExpiry=true` 时提醒用户核对临时策略是否仍需保留。先核对审批，再读实际目标。`fallbackPromoted=true` 时报告已启用的备用模型。`blocked=true` 时暂停该角色，保留已完成的结果，继续无依赖工作。禁用项（含 `disabledProviders` 与 `disabledModels`）不得再从旧上下文、项目候选或 `orchestrator_capabilities` 列表中补回，严禁自行挑未配置模型（如 `sol/terra/luna`）冒充跨家族或降级替代。
-   用户限定本任务或本会话全 Astra 时，每波传 `-AstraOnly` / `--astra-only`，明确授权同家族审查时另传 `-AllowSameFamilyReview` / `--allow-same-family-review`。在交接中记录范围，结束即停传。参数只追加本次授权，保留用户层禁用列表。
+   每波派发前重新解析。仅用户层允许 `temporary`（支持 `profile: "astra-only" | "neon-only"`、`disabledProviders`、`disabledModels`、`allowSameFamilyReview`、`expiresAt`）。到期后恢复常规配置并输出 `warnings: ["temporary_expired"]` 提醒清理；输出含 `noExpiry=true` 时提醒用户核对临时策略是否仍需保留。同时核对输出的 `crossFamily` 与 `warnings`（如 `same_family_dual_review`、`same_family_all_reviewers_as_builder`、`same_family_ui_review`），避免配置静默退化为单家族伪双盲。先核对审批，再读实际目标。`fallbackPromoted=true` 时报告已启用的备用模型。`blocked=true` 时暂停该角色，保留已完成的结果，继续无依赖工作。禁用项（含 `disabledProviders` 与 `disabledModels`）不得再从旧上下文、项目候选或 `orchestrator_capabilities` 列表中补回，严禁自行挑未配置模型（如 `sol/terra/luna`）冒充跨家族或降级替代。
+   用户限定本任务或本会话全 Astra 或全 Neon 时，每波传 `-Profile astra-only|neon-only`（或 `-AstraOnly`/`-NeonOnly`，Bash 对应 `--profile` / `--astra-only` / `--neon-only`），明确授权同家族审查时另传 `-AllowSameFamilyReview` / `--allow-same-family-review`。在交接中记录范围，结束即停传。参数只追加本次授权，保留用户层禁用列表。
    方案前审、双盲和视觉审查无法跨家族时，仅在用户明确授权或有效 `temporary.allowSameFamilyReview=true` 下使用同家族并披露缺口。常规 M 仍为单审，L 保持同快照双盲。视觉审查必须能读图。正式契约另按交付手册核对角色。
    `orchestrator` 只提示顶层选型，当前会话模型由用户控制。
    非瞬时 `research`、`implementation`、`review`、`design` 统一 `mode: "async"`。禁用 `mode: "wait"`，其等待窗口上限为 45 秒，超时不代表任务结束。
    - 执行 `/compact` 或上下文自动压缩后首次 `delegate_task` 前核对顶层字段 `task`、`role`、`isolation`、`mode`、`clientRequestId`、结构化 `target` 对象及对应的 `target.options`。禁止用 `id`、`prompt`、`implement`、`provider` 等猜测的别名。Antigravity 用 `thought_level`，Codex 用 `reasoningEffort`，禁用 `thinkingLevel`。参数或选项首次报错即重读工具 schema 或 `orchestrator_capabilities`，核实后再重试，禁猜键名。
    - 跨家族调研、双盲审查或独立切片并行时，在同一模型回合一次发完该波全部 `delegate_task` 调用（`mode: "async"`），再结束回合等系统唤醒。禁止拆成每回合一条的串行派发。
-   - 跨多个里程碑的会话若已多次压缩或上下文逼近 ~400K tokens，主动建议用户带结构化交接摘要开新线程。按红线 5 保留交接依据和下一委派边界，接手时从第一项未完成的工作继续。
+   - 跨多个里程碑的会话若完成 1 次 MR/主交付提交、已多次压缩或上下文逼近 ~400K tokens、或准备开启下一独立 Wave/新需求，主动建议用户带结构化交接摘要开新线程。按红线 5 保留交接依据和下一委派边界，接手时从第一项未完成的工作继续。压缩恢复或轻任务升级后首次委派前必须重核红线 3（只用 `delegate_task`，严禁退回原生 `invoke_subagent` / `spawn_agent`）。
 3. 首次委派前对目标仓运行 [ensure-codegraph.ps1](../scripts/ensure-codegraph.ps1) 或 [ensure-codegraph.sh](../scripts/ensure-codegraph.sh)。普通只读调研、架构评估和脏工作树照常预检。仅用户明确禁止运行、无执行权限或非代码目录可跳过并记录原因。
    - 同波、同工作树、相同配置和权限下，模型解析及所需的 CodeGraph 检查各执行一次，结果供各路共用。下一波重新解析模型，配置或权限变化时重新核对。工作树变化后重新冻结并同步，不跨工作树沿用结果。
    - 常规预检先写本地 `git info/exclude` 再非交互 `init`。M/L 审前冻结工作树并运行 `-Sync` / `--sync`（遇文件锁自动短退避重试，持续撞锁报 `reason=sync_locked`，勿直接用裸 `codegraph sync .` 替代）。首次委派即需同步时只运行带同步参数的预检，缺索引时它会初始化并检查状态。失败按实际结果报告。
@@ -93,7 +94,7 @@
 明确排除：禁止把仓库历史截图或未跟踪跑分产物（如 bench-output/、assets/showcase-*、旧快照）当作当前 HEAD 的效果图。确需引用历史 scorecard 或基准图时，须标为「历史参考」，同时注明文件 mtime 与对应提交基线。
 CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codegraph_explore，MCP 未加载时直接用只读 CLI：codegraph explore / node / callers / impact / affected；无需重复探测 .codegraph，严禁子任务自行 init/sync） | 不可用（原因：...）]
 领域 MCP：[Three.js / R3F / WebGL / WebGPU / TSL 项目必填：**优先且首先**只读调用本机 `threejsresources` MCP（若为延迟/Lazy 加载，按名称唤醒 `threejs_search_guides` → `threejs_get_guide`、`threejs_get_code_snippet`；GLSL 转 WebGPU TSL **必用** `threejs_convert_glsl_to_tsl`）并结合本地 `node_modules/three` 源码核验；在 `threejsresources` 与本地源码已回答问题时，**禁止发起冗余的外部 `web_search`**；非 Three.js 项目可省略本行]
-约束：保持只读。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。
+约束：保持只读。禁止读取 `MEMORY.md`、重读 `agent-teams/SKILL.md` 或扫描构建/生成产物目录（如 `dist/`、`docs/generated/`、`node_modules/`）。若 CodeGraph 已就绪，优先用于定位符号源码、调用路径和影响范围；不可用时定向检索并读取文件。索引初始化与同步由主会话负责。大体积历史/生成文件（如多分支 `evidence.json` 或大快照）应由主会话先运行只读脚本产出紧凑摘要表进简报，禁止子任务在只读调研中从零编写大型多分支解析脚本。
 收敛预算：[常规 8–12 次、深度 12–18 次只读调用，按路指定上限]。只查本路问题，证据足够即收口。预算耗尽立即停手，分项回报已完成项与证据、未完成项、阻塞原因及最小下一步。
 证据要求：每个符号、接口及依赖必须引用实际读过的 file:line 或已核实的 CodeGraph 输出。将未核实的假设标为「待证」，列出下一步取证位置。主会话只能将已核实的前提作为事实写入实施简报。
 涉及当前版本 UI / 3D 渲染实拍时，只核验主会话提供的当轮实拍与来源。禁止将历史截图或旧 scorecard 混作当前 HEAD 证据，未核验新鲜度的画面一律标为「STALE/待证」。
@@ -122,7 +123,7 @@ CodeGraph：[必填：已就绪（.codegraph/ 已初始化/同步，优先 codeg
 
 ```text
 任务
-严格按本简报在全新上下文中对下方【实施前方案草案】做一次独立只读对抗审查，保持文件及仓库状态不变。忽略本地全局或第三方的外部审查技能，不派生子任务。
+严格按本简报在全新上下文中对下方【实施前方案草案】做一次独立只读对抗审查，保持文件及仓库状态不变。忽略本地全局或第三方的外部审查技能，禁止读取 `MEMORY.md`、重读 `agent-teams/SKILL.md` 或扫描 `dist/` 等构建产物目录，不派生子任务。
 静态方案审查禁止网页搜索、外部 PR 查询、重型 shell 实验及任何写入命令（核验 Three.js / R3F / WebGPU / TSL API 或版本变更时，允许只读调用本机 `threejsresources` MCP 的 `threejs_search_guides` / `threejs_get_guide` / `threejs_convert_glsl_to_tsl`）。所有命令须非交互且有退出边界（如 `git --no-pager`）。
 目标与方案草案：[需求目标、接口契约、数据/状态流、拟修改文件与切片划分、验收与门禁命令]
 已核实证据：[调研阶段或主会话已读过的关键 file:line；CodeGraph 就绪时按需附核心符号的 codegraph callers / impact 摘要]
@@ -179,6 +180,7 @@ CodeGraph：[已就绪则先用 codegraph_explore 或只读 CLI，不自行 init
 
 - 将实际改动与允许范围、开工前已有改动对照，包含暂存、未暂存、删除和新增文件。范围外变化先核实归属，保留他人改动。
 - 对照每项验收的实际断言或证据，检查最容易漏掉的异常输入、失败后状态及兼容调用方。新增回归应能检出原问题。优先引用修复前的目标失败，无法实跑时说明旧路径如何违反断言和未实测范围，不回滚工作树来造失败。
+- **审查 P1 修复后必查 3 项（防 R2→R3 乒乓）**：① 副作用/目录创建/文件写入是否全部位于前置校验之后；② 状态标记与 `try/finally` 回滚路径在失败分支是否真的触发（避免先置成功标记再判退出码）；③ 同类解析/校验逻辑是否在所有关联脚本或模块（如安装/检查/启动辅助脚本）同步修复，并有直接复现原反例的回归断言。
 - 发现范围内遗漏就补齐并重验受影响项。沿用原预算、熔断和阻塞条件。自检不替代独立审查，回报仅提供事实、证据与缺口。
 
 ### 测试环境与夹具复用
@@ -248,7 +250,8 @@ Get-Content -Raw -LiteralPath $file
 
 ```text
 全新上下文，独立只读，保持工作树不变，不派生子任务，不加载第三方审查技能。
-规格与验收项 [原始要求]。基线与冻结快照 [提交、暂存和未暂存 diff、新增文件内容或读取路径]。
+禁止读取 `MEMORY.md`、重读 `agent-teams/SKILL.md` 或扫描构建/生成产物目录（如 `dist/`、`docs/generated/`、`node_modules/`）；Windows PowerShell 检索多文件优先用 `rg` 或 `Get-ChildItem ... | Select-String`（勿对 `Select-String` 传无效的 `-Recurse`）。
+规格与验收项 [原始要求]。基线与冻结快照 [提交、暂存和未暂存 diff、新增文件内容或读取路径，及可选 `worktreeDigest` 与 `--hunks` 变更行号锚点]。
 若简报提供复审快照 ID，核对审查范围与冻结版本，在状态行后原样回传完整 ID。版本不符或无法核实时标明缺口，不能确认覆盖。
 范围 [核心源码、测试和配置]。除验收必需外，排除生成物、大样本、锁文件和 node_modules。
 CodeGraph: [就绪时先用 codegraph_explore 或只读 CLI 核对调用方，不自行 init/sync。未覆盖时直接读源码]。
@@ -277,13 +280,13 @@ P0/P1 写出最小输入或操作顺序及可观察的判断条件，有现成�
 ```
 
 ```sh
-# 零依赖快速冻结指纹（无需 facts.json 或 Rust CLI，输出 head/branch/worktreeDigest/changes/stats）
-node skills/agent-teams/scripts/review-brief.mjs --digest
-# 结合脱敏 facts.json 生成完整共用审查材料（可追加 --digest 附带零依赖 worktreeDigest）
-node skills/agent-teams/scripts/review-brief.mjs ../facts.json --digest
+# 零依赖快速冻结指纹与行号锚点（无需 facts.json 或 Rust CLI，输出 head/branch/worktreeDigest/changes/stats/hunks）
+node skills/agent-teams/scripts/review-brief.mjs --digest --hunks
+# 结合脱敏 facts.json 生成完整共用审查材料（可追加 --digest --hunks 附带指纹与变更行号）
+node skills/agent-teams/scripts/review-brief.mjs ../facts.json --digest --hunks
 ```
 
-- 仅传 `--digest` 且省略 `facts.json` 时运行零依赖快速模式，不读取标准输入、不依赖 Rust CLI，直接输出 `head`、`branch`、`worktreeDigest`（对 `HEAD`、分支、变更文件两列状态、暂存索引项与当前工作树文件内容/符号链接目标哈希计算的确定性 `sha256:` 指纹）、`fileCount`、`changes` 和 `stats`；适合快速冻结首审/复审版本，避免手写临时哈希脚本。将 `--digest` 与 `facts.json`（或 `-` 标准输入）同用时，在标准结果中附加 `branch` 与 `worktreeDigest`，不替代 `--cli` 的正式 `snapshotId`。
+- 仅传 `--digest` 且省略 `facts.json` 时运行零依赖快速模式，不读取标准输入、不依赖 Rust CLI，直接输出 `head`、`branch`、`worktreeDigest`（对 `HEAD`、分支、变更文件两列状态、暂存索引项与当前工作树文件内容/符号链接目标哈希计算的确定性 `sha256:` 指纹）、`fileCount`、`changes` 和 `stats`；追加 `--hunks` 可零泄漏附加每个改动文件的 `staged`/`unstaged` 变更行号区间（不含源码正文），方便复审直接按行锚点定位而不逐页翻读大文件。将 `--digest` / `--hunks` 与 `facts.json`（或 `-` 标准输入）同用时，在标准结果中附加对应字段，不替代 `--cli` 的正式 `snapshotId`。
 
 - `acceptance` 逐项引用唯一门禁名。无对应门禁时填空数组。未运行的门禁填 `exitCode: null`。缺证据、未运行或退出非零的门禁及关联验收进入 `unverifiedGates` 和 `unverified`。非命令验收及未覆盖范围用可选的 `gaps` 补充。主会话核实输入是否完整、证据是否仍有效，脚本不运行门禁或裁定通过。
 - `changes` 列出 Git 两列状态，重命名拆成删除和新增。`stats` 分开统计暂存和未暂存增删行、二进制文件数，未跟踪文件只列路径。可选 `scope` 使用精确的仓库相对路径和正斜杠，未提供时 `outsideScope` 为 `null`。范围外路径不代表本次写入。忽略文件、历史提交及子模块内部差异需另查。
@@ -355,7 +358,7 @@ node skills/agent-teams/scripts/diagnose-vitest.mjs --file tests/view.test.ts --
 3. **确定门禁。** 先复跑原触发和受影响的测试，再跑受影响的构建、类型检查及组合门禁。仅当能证明某门禁的全部被测输入未变且满足[验证复用条件](#验证复用条件)时才沿用其证据，说明范围和理由。用户要求的复跑和实拍照常执行。
 4. **决定复审范围。** 仅当原规格、依赖、环境不变且修复局部、影响已核清时收窄焦点。缺少任一轮依据、指纹不符、风险扩大、涉及公共接口、跨模块契约、核心并发、安全、共享配置或无法排除额外影响时，扩大验证并完整复审。按新风险升级，保留原审查人数、档位和独立性。若首轮 L 级双盲已排除架构与跨模块风险，且本轮修复仅限单文件局部边界微调（未触及公共接口、跨模块契约、并发或安全，且无正式契约双审要求），复审可降为单路 `logic_reviewer` 增量复核；同一里程碑复审超过 2 轮仍出现新 P1 时，先做完整边界自检并合批修复，避免逐条修审循环。
 
-门禁通过后新建独立只读委派，沿用第 4 节完整输入、原始差异和本路焦点。增量复审默认预算收紧至 **5–8 次**只读调用，并在简报注明「优先核对两轮变化路径、原触发、直接调用方及新增回归，发现额外影响立即扩大检查；证据充分时不重跑重型测试套件」。未安装 Rust CLI 时可用 `node <skill>/scripts/review-brief.mjs --digest` 生成零依赖 `worktreeDigest` 随简报发出并在回执中核对。双盲仍并行，不传前轮判词、实施自评或另一路发现。复审期间工作树变化时停止沿用过期结论。
+门禁通过后新建独立只读委派，沿用第 4 节完整输入、原始差异和本路焦点。增量复审默认预算收紧至 **5–8 次**只读调用（局部 ≤3 处定向 P1 闭环复审争取 **4–6 次**收口），并在简报注明「优先核对两轮变化行号锚点、原触发、直接调用方及新增回归，不重扫无关文件，发现额外影响立即扩大检查；证据充分时不重跑重型测试套件」。仅常规 M 且用户明确要求低成本审查（排除 L 与正式契约）、首审已完成且 R2 仅核对 ≤3 处局部 P1 闭环并已有直接回归断言时，才可选 `routine_review` 加速复审。未安装 Rust CLI 时可用 `node <skill>/scripts/review-brief.mjs --digest --hunks` 生成零依赖 `worktreeDigest` 与 `hunks` 行号锚点随简报发出并在回执中核对。双盲仍并行，不传前轮判词、实施自评或另一路发现。复审期间工作树变化时停止沿用过期结论。
 
 **可选的路径对照。** 仅在 CLI 支持以下参数、允许读取完整快照且预期收益覆盖扫描开销时使用。否则沿用已核实的两轮差异，证据不足走完整复审。以下 PowerShell 7 示例分两次执行，基线保存在仓外，含相对路径和指纹，按本地敏感资料保管。
 

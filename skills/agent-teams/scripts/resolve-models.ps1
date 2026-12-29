@@ -4,6 +4,8 @@
 param(
     [string]$RepoPath = '.',
     [switch]$AstraOnly,
+    [switch]$NeonOnly,
+    [string]$Profile,
     [switch]$AllowSameFamilyReview,
     [switch]$Json,
     [switch]$Check,
@@ -16,9 +18,42 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-ValidProfile($Value) {
+    return $Value -is [string] -and (
+        [StringComparer]::Ordinal.Equals($Value, 'astra-only') -or
+        [StringComparer]::Ordinal.Equals($Value, 'neon-only')
+    )
+}
+
 if ($Check -and $Init) {
     'MODELS=invalid file=cli detail=conflicting_flags'
     exit 1
+}
+$cliProfile = $null
+if ($PSBoundParameters.ContainsKey('Profile')) {
+    if (-not (Test-ValidProfile $Profile)) {
+        'MODELS=invalid file=cli detail=invalid_profile'
+        exit 1
+    }
+    $cliProfile = $Profile
+}
+if ($AstraOnly -and $NeonOnly) {
+    'MODELS=invalid file=cli detail=conflicting_flags'
+    exit 1
+}
+if ($AstraOnly) {
+    if ($null -ne $cliProfile -and -not [StringComparer]::Ordinal.Equals($cliProfile, 'astra-only')) {
+        'MODELS=invalid file=cli detail=conflicting_flags'
+        exit 1
+    }
+    $cliProfile = 'astra-only'
+}
+if ($NeonOnly) {
+    if ($null -ne $cliProfile -and -not [StringComparer]::Ordinal.Equals($cliProfile, 'neon-only')) {
+        'MODELS=invalid file=cli detail=conflicting_flags'
+        exit 1
+    }
+    $cliProfile = 'neon-only'
 }
 
 $schemaUrl = 'https://raw.githubusercontent.com/Innovgame/t3-agent-teams/main/skills/agent-teams/schemas/models.schema.json'
@@ -213,7 +248,7 @@ function Assert-ModelRef($Value, [string]$Location) {
 
 function Read-TemporaryPolicy($Value) {
     Assert-Object $Value 'temporary' @('profile','disabledProviders','disabledModels','expiresAt','allowSameFamilyReview')
-    if ($Value.Contains('profile') -and ($Value['profile'] -isnot [string] -or -not [StringComparer]::Ordinal.Equals($Value['profile'], 'astra-only'))) {
+    if ($Value.Contains('profile') -and -not (Test-ValidProfile $Value['profile'])) {
         throw 'invalid temporary.profile'
     }
     if ($Value.Contains('allowSameFamilyReview') -and $Value['allowSameFamilyReview'] -isnot [bool]) {
@@ -235,14 +270,39 @@ function Read-TemporaryPolicy($Value) {
             [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$date)) {
             throw 'invalid temporary.expiresAt'
         }
-        if ($date -le [DateTimeOffset]::UtcNow) { return (New-Map) }
+        if ($date -le [DateTimeOffset]::UtcNow) { return @{ Policy = (New-Map); Expired = $true } }
     }
-    return $Value
+    return @{ Policy = $Value; Expired = $false }
 }
 
 function Get-AstraEffort($Options) {
     if ($Options.Contains('reasoningEffort')) { return $Options['reasoningEffort'] }
     return $Options['thought_level']
+}
+
+function Get-NeonEffort($Options) {
+    $raw = Get-AstraEffort $Options
+    if ([StringComparer]::Ordinal.Equals($raw, 'max')) { return 'xhigh' }
+    return $raw
+}
+
+function Get-ModelFamily($Role) {
+    if ($Role.Contains('blocked') -and $Role['blocked']) { return $null }
+    if ($null -eq $Role['providerInstanceId'] -or $null -eq $Role['model']) { return $null }
+    $provider = ([string]$Role['providerInstanceId']).Trim().ToLowerInvariant()
+    $model = ([string]$Role['model']).Trim().ToLowerInvariant()
+    if ($model -match 'claude' -or $provider -match 'claude|anthropic') { return 'claude' }
+    if ($model -match 'gemini') { return 'gemini' }
+    if ($model -match '^(?:gpt|o[1-9]|codex)' -or $provider -match 'codex|openai') { return 'openai' }
+    if ($provider -match 'antigravity|google') { return 'gemini' }
+    return $provider
+}
+
+function Compare-RoleFamilies($First, $Second) {
+    $a = Get-ModelFamily $First
+    $b = Get-ModelFamily $Second
+    if ($null -eq $a -or $null -eq $b) { return $null }
+    return (-not [StringComparer]::Ordinal.Equals($a, $b))
 }
 
 function Test-TargetDisabled($Target, $Policy) {
@@ -262,6 +322,20 @@ function Set-TemporaryTarget($Name, $Role, $Default, $Policy) {
         $Role['modes'] = New-Map
         foreach ($mode in $Default.modes.Keys) {
             $Role['modes'][$mode] = @{reasoningEffort = (Get-AstraEffort $Default['modes'][$mode])}
+        }
+        $Role['source'] = 'temporary'
+        $Role['fallbacksSource'] = 'temporary'
+        $Role['fallbacks'] = @()
+        $Role['trustedFallbacks'] = @()
+    }
+    elseif ([StringComparer]::Ordinal.Equals($Policy['profile'], 'neon-only')) {
+        $Role['providerInstanceId'] = 'antigravity'
+        $Role['model'] = 'gemini-4-neon'
+        $Role['options'] = @{thought_level = (Get-NeonEffort $Default['options'])}
+        if ($Name -eq 'logic_reviewer') { $Role['options']['thought_level'] = 'xhigh' }
+        $Role['modes'] = New-Map
+        foreach ($mode in $Default.modes.Keys) {
+            $Role['modes'][$mode] = @{thought_level = (Get-NeonEffort $Default['modes'][$mode])}
         }
         $Role['source'] = 'temporary'
         $Role['fallbacksSource'] = 'temporary'
@@ -477,6 +551,7 @@ try {
     $base = Read-ModelJson $defaults
     $temporary = New-Map
     $temporaryFromUser = $false
+    $temporaryExpired = $false
     $roleNames = @($roles.get_Keys())
     $allowedModes = @{}
     foreach ($name in $roleNames) {
@@ -495,7 +570,9 @@ try {
         Assert-Object $config 'config' @('$schema', 'roles', 'temporary')
         if ($config.Contains('temporary')) {
             if ($layer -ne 'user') { throw 'temporary is user-only' }
-            $temporary = Read-TemporaryPolicy $config['temporary']
+            $parsedTemporary = Read-TemporaryPolicy $config['temporary']
+            $temporary = $parsedTemporary.Policy
+            $temporaryExpired = $parsedTemporary.Expired
             $temporaryFromUser = $temporary.Count -gt 0
         }
         if ($config.Contains('$schema')) { Assert-String $config['$schema'] 'config.$schema' }
@@ -510,7 +587,7 @@ try {
         $found[$layer] = $errorFile
     }
 
-    if ($AstraOnly) { $temporary['profile'] = 'astra-only' }
+    if ($null -ne $cliProfile) { $temporary['profile'] = $cliProfile }
     if ($AllowSameFamilyReview) { $temporary['allowSameFamilyReview'] = $true }
     $temporaryNoExpiry = $false
     if ($temporary.Count) {
@@ -531,6 +608,20 @@ try {
         if ($role['blocked']) { $blocked += $name }
         if ($role['needsApproval']) { $approvalRequired = $true }
     }
+    $crossFamily = [ordered]@{
+        dualReview = (Compare-RoleFamilies $roles['logic_reviewer'] $roles['global_reviewer'])
+        builderVsLogicReview = (Compare-RoleFamilies $roles['builder'] $roles['logic_reviewer'])
+        builderVsGlobalReview = (Compare-RoleFamilies $roles['builder'] $roles['global_reviewer'])
+        designVsVisualReview = (Compare-RoleFamilies $roles['designer'] $roles['visual_reviewer'])
+    }
+    $warningsList = [Collections.Generic.List[string]]::new()
+    if ($temporaryExpired) { $warningsList.Add('temporary_expired') }
+    if ($crossFamily['dualReview'] -eq $false) { $warningsList.Add('same_family_dual_review') }
+    if ($crossFamily['builderVsLogicReview'] -eq $false -and $crossFamily['builderVsGlobalReview'] -eq $false) {
+        $warningsList.Add('same_family_all_reviewers_as_builder')
+    }
+    if ($crossFamily['designVsVisualReview'] -eq $false) { $warningsList.Add('same_family_ui_review') }
+    $warnings = @($warningsList.ToArray())
     $status = if ($found.Count) { 'configured' } else { 'default' }
     $approval = if ($approvalRequired) { 'required' } else { 'none' }
     $sources = @($found.Keys)
@@ -541,6 +632,7 @@ try {
         if ($temporaryNoExpiry) { $sourceSummary += ' noExpiry=true' }
         if ($blocked.Count) { $sourceSummary += " blocked=$($blocked -join ',')" }
     }
+    if ($warnings.Length) { $sourceSummary += " warnings=$($warnings -join ',')" }
     if ($Check) { "MODELS=valid approval=$approval sources=$sourceSummary" }
     elseif ($Json) {
         $result = [ordered]@{
@@ -548,6 +640,8 @@ try {
             approvalRequired = $approvalRequired
             sources = $sources
             files = $found
+            crossFamily = $crossFamily
+            warnings = $warnings
             roles = $roles
         }
         if ($temporary.Count) { $result['temporary'] = $temporary }

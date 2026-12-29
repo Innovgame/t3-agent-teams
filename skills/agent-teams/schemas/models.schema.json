@@ -12,7 +12,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "profile": { "const": "astra-only" },
+        "profile": { "enum": ["astra-only", "neon-only"] },
         "disabledProviders": { "type": "array", "items": { "$ref": "#/definitions/nonEmptyString" } },
         "disabledModels": { "type": "array", "items": { "$ref": "#/definitions/modelRef" } },
         "allowSameFamilyReview": { "type": "boolean", "default": false },

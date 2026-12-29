@@ -655,6 +655,16 @@ test('review convergence rules bound incremental budgets, P1 reachability, --dig
   assert.doesNotMatch(ui, /^### 模板 B.*gpt-6\.3-astra/m);
   assert.match(custom, /disabledModels/);
   assert.match(custom, /noExpiry=true/);
+  assert.match(custom, /neon-only/);
+  assert.match(custom, /same_family_dual_review/);
+  assert.match(custom, /temporary_expired/);
+  assert.match(skill, /MEMORY\.md/);
+  assert.match(skill, /--digest --hunks/);
+  assert.match(skill, /warnings/);
+  assert.match(templates, /MEMORY\.md/);
+  assert.match(templates, /--digest --hunks/);
+  assert.match(templates, /审查 P1 修复后必查 3 项/);
+  assert.match(templates, /4–6 次/);
 });
 
 test('all Markdown relative links and heading anchors resolve across repository docs', () => {

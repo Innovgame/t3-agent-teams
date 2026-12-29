@@ -2,23 +2,36 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: resolve-models.sh [--repo PATH] [--json] [--check] [--astra-only] [--allow-same-family-review]' \
+    printf '%s\n' 'Usage: resolve-models.sh [--repo PATH] [--json] [--check] [--astra-only|--neon-only|--profile astra-only|neon-only] [--allow-same-family-review]' \
         '                         [--init [--scope user|project|local] [--force] [--dry-run]]'
 }
 
 repo=.
 scope=user
-astra=0 same=0 json=0 check=0 init=0 force=0 dry_run=0
+astra=0 neon=0 profile= same=0 json=0 check=0 init=0 force=0 dry_run=0
 while (( $# )); do
     case $1 in
-        --repo|--scope)
+        --repo|--scope|--profile)
             if (( $# < 2 )) || [[ -z $2 || $2 == --* ]]; then
                 printf 'Missing value for %s\n' "$1" >&2
                 exit 1
             fi
-            if [[ $1 == --repo ]]; then repo=$2; else scope=$2; fi
+            if [[ $1 == --repo ]]; then repo=$2
+            elif [[ $1 == --scope ]]; then scope=$2
+            else
+                if [[ $2 != astra-only && $2 != neon-only ]]; then
+                    printf '%s\n' 'MODELS=invalid file=cli detail=invalid_profile'
+                    exit 1
+                fi
+                if [[ -n $profile && $profile != "$2" ]]; then
+                    printf '%s\n' 'MODELS=invalid file=cli detail=conflicting_flags'
+                    exit 1
+                fi
+                profile=$2
+            fi
             shift 2 ;;
         --astra-only) astra=1; shift ;;
+        --neon-only) neon=1; shift ;;
         --allow-same-family-review) same=1; shift ;;
         --json) json=1; shift ;;
         --check) check=1; shift ;;
@@ -32,6 +45,28 @@ done
 if (( check && init )); then
     printf '%s\n' 'MODELS=invalid file=cli detail=conflicting_flags'
     exit 1
+fi
+if [[ -n $profile && $profile != astra-only && $profile != neon-only ]]; then
+    printf '%s\n' 'MODELS=invalid file=cli detail=invalid_profile'
+    exit 1
+fi
+if (( astra && neon )); then
+    printf '%s\n' 'MODELS=invalid file=cli detail=conflicting_flags'
+    exit 1
+fi
+if (( astra )); then
+    if [[ -n $profile && $profile != astra-only ]]; then
+        printf '%s\n' 'MODELS=invalid file=cli detail=conflicting_flags'
+        exit 1
+    fi
+    profile=astra-only
+fi
+if (( neon )); then
+    if [[ -n $profile && $profile != neon-only ]]; then
+        printf '%s\n' 'MODELS=invalid file=cli detail=conflicting_flags'
+        exit 1
+    fi
+    profile=neon-only
 fi
 case $scope in
     user|project|local) ;;
@@ -74,15 +109,15 @@ DEFAULTS
 schema_url=https://raw.githubusercontent.com/Innovgame/t3-agent-teams/main/skills/agent-teams/schemas/models.schema.json
 export MSYS2_ARG_CONV_EXCL='*'
 if command -v node >/dev/null 2>&1; then
-    exec node - "$repo" "$scope" "$json$check$init$force$dry_run$astra$same" "$user_config" "$default_config" "$schema_url" "$defaults" <<'NODE'
+    exec node - "$repo" "$scope" "$json$check$init$force$dry_run$same" "$profile" "$user_config" "$default_config" "$schema_url" "$defaults" <<'NODE'
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { randomBytes } = require('crypto');
 const { TextDecoder } = require('util');
 
-const [repo, scope, flags, userConfig, defaultConfig, schemaUrl, defaults] = process.argv.slice(2);
-const [json, check, init, force, dryRun, astra, same] = Array.from(flags, flag => flag === '1');
+const [repo, scope, flags, cliProfile, userConfig, defaultConfig, schemaUrl, defaults] = process.argv.slice(2);
+const [json, check, init, force, dryRun, same] = Array.from(flags, flag => flag === '1');
 const roles = JSON.parse(defaults);
 const allowedModes = Object.fromEntries(Object.keys(roles).map(name => [name, Object.keys(roles[name].modes)]));
 const localName = '.t3-agent-teams.local.json';
@@ -174,7 +209,7 @@ function assertModelRef(value, location) {
 
 function readTemporary(value) {
     assertObject(value, 'temporary', ['profile', 'disabledProviders', 'disabledModels', 'allowSameFamilyReview', 'expiresAt']);
-    if (has(value, 'profile') && value.profile !== 'astra-only') fail('invalid temporary.profile');
+    if (has(value, 'profile') && !['astra-only', 'neon-only'].includes(value.profile)) fail('invalid temporary.profile');
     if (has(value, 'allowSameFamilyReview') && typeof value.allowSameFamilyReview !== 'boolean') fail('invalid temporary.allowSameFamilyReview');
     if (has(value, 'disabledProviders')) {
         if (!Array.isArray(value.disabledProviders)) fail('invalid temporary.disabledProviders');
@@ -190,15 +225,39 @@ function readTemporary(value) {
         const date = new Date(stamp);
         if (!Number.isFinite(+date) || stamp.startsWith('0000') || date.toISOString().replace('.000Z', 'Z') !== stamp ||
             stamp.length !== 20) fail('invalid temporary.expiresAt');
-        if (+date <= Date.now()) return {};
+        if (+date <= Date.now()) return { policy: {}, expired: true };
     }
-    return value;
+    return { policy: value, expired: false };
+}
+
+function modelFamily(role) {
+    if (role.blocked || role.providerInstanceId == null || role.model == null) return null;
+    const provider = String(role.providerInstanceId).trim().toLowerCase();
+    const model = String(role.model).trim().toLowerCase();
+    if (/claude/.test(model) || /claude|anthropic/.test(provider)) return 'claude';
+    if (/gemini/.test(model)) return 'gemini';
+    if (/^(?:gpt|o[1-9]|codex)/.test(model) || /codex|openai/.test(provider)) return 'openai';
+    if (/antigravity|google/.test(provider)) return 'gemini';
+    return provider;
+}
+
+function compareFamilies(first, second) {
+    const a = modelFamily(first), b = modelFamily(second);
+    return a == null || b == null ? null : a !== b;
 }
 
 function applyTemporary(name, role, base, policy) {
     if (policy.profile === 'astra-only') {
         const effort = options => ({ reasoningEffort: options.reasoningEffort ?? options.thought_level });
         Object.assign(role, { providerInstanceId: 'codex', model: 'gpt-6.3-astra', options: name === 'global_reviewer' ? { reasoningEffort: 'xhigh' } : effort(base.options),
+            modes: Object.fromEntries(Object.entries(base.modes).map(([key, opts]) => [key, effort(opts)])),
+            source: 'temporary', fallbacksSource: 'temporary', fallbacks: [], trustedFallbacks: [] });
+    } else if (policy.profile === 'neon-only') {
+        const effort = options => {
+            const raw = options.reasoningEffort ?? options.thought_level;
+            return { thought_level: raw === 'max' ? 'xhigh' : raw };
+        };
+        Object.assign(role, { providerInstanceId: 'antigravity', model: 'gemini-4-neon', options: name === 'logic_reviewer' ? { thought_level: 'xhigh' } : effort(base.options),
             modes: Object.fromEntries(Object.entries(base.modes).map(([key, opts]) => [key, effort(opts)])),
             source: 'temporary', fallbacksSource: 'temporary', fallbacks: [], trustedFallbacks: [] });
     }
@@ -386,6 +445,7 @@ function main() {
     }
     let temporary = {};
     let temporaryFromUser = false;
+    let temporaryExpired = false;
     const found = {};
     for (const [source, file] of Object.entries(files)) {
         errorFile = file;
@@ -395,7 +455,9 @@ function main() {
         assertObject(config, 'config', ['$schema', 'roles', 'temporary']);
         if (has(config, 'temporary')) {
             if (source !== 'user') fail('temporary is user-only');
-            temporary = readTemporary(config.temporary);
+            const parsed = readTemporary(config.temporary);
+            temporary = parsed.policy;
+            temporaryExpired = parsed.expired;
             temporaryFromUser = Object.keys(temporary).length > 0;
         }
         if (has(config, '$schema')) assertString(config.$schema, 'config.$schema');
@@ -409,7 +471,7 @@ function main() {
         found[source] = file;
     }
     Object.values(roles).forEach(expandModes);
-    if (astra) temporary.profile = 'astra-only';
+    if (cliProfile) temporary.profile = cliProfile;
     if (same) temporary.allowSameFamilyReview = true;
     const active = Object.keys(temporary).length > 0;
     const temporaryNoExpiry = temporaryFromUser && !has(temporary, 'expiresAt');
@@ -421,6 +483,19 @@ function main() {
         const base = JSON.parse(defaults);
         for (const [name, role] of Object.entries(roles)) applyTemporary(name, role, base[name], temporary);
     }
+    const crossFamily = {
+        dualReview: compareFamilies(roles.logic_reviewer, roles.global_reviewer),
+        builderVsLogicReview: compareFamilies(roles.builder, roles.logic_reviewer),
+        builderVsGlobalReview: compareFamilies(roles.builder, roles.global_reviewer),
+        designVsVisualReview: compareFamilies(roles.designer, roles.visual_reviewer),
+    };
+    const warnings = [];
+    if (temporaryExpired) warnings.push('temporary_expired');
+    if (crossFamily.dualReview === false) warnings.push('same_family_dual_review');
+    if (crossFamily.builderVsLogicReview === false && crossFamily.builderVsGlobalReview === false) {
+        warnings.push('same_family_all_reviewers_as_builder');
+    }
+    if (crossFamily.designVsVisualReview === false) warnings.push('same_family_ui_review');
     const sources = Object.keys(found);
     const status = sources.length ? 'configured' : 'default';
     const approvalRequired = Object.values(roles).some(role => role.needsApproval);
@@ -432,8 +507,9 @@ function main() {
         const blocked = Object.keys(roles).filter(name => roles[name].blocked);
         if (blocked.length) summary += ' blocked=' + blocked.join(',');
     }
+    if (warnings.length) summary += ' warnings=' + warnings.join(',');
     if (check) console.log('MODELS=valid' + summary);
-    else if (json) console.log(JSON.stringify({ status, approvalRequired, sources, files: found, roles, temporary: active ? temporary : undefined }, null, 2));
+    else if (json) console.log(JSON.stringify({ status, approvalRequired, sources, files: found, crossFamily, warnings, roles, temporary: active ? temporary : undefined }, null, 2));
     else {
         console.log('MODELS=' + status + summary);
         for (const [name, role] of Object.entries(roles)) {
@@ -453,7 +529,7 @@ try { main(); } catch (error) {
 }
 NODE
 elif command -v python3 >/dev/null 2>&1; then
-    PYTHONIOENCODING=utf-8 exec python3 - "$repo" "$scope" "$json$check$init$force$dry_run$astra$same" "$user_config" "$default_config" "$schema_url" "$defaults" <<'PYTHON'
+    PYTHONIOENCODING=utf-8 exec python3 - "$repo" "$scope" "$json$check$init$force$dry_run$same" "$profile" "$user_config" "$default_config" "$schema_url" "$defaults" <<'PYTHON'
 import json
 import os
 import re
@@ -468,8 +544,8 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", newline="\n")
 
-repo, scope, flags, user_config, default_config, schema_url, defaults = sys.argv[1:]
-as_json, check, init, force, dry_run, astra, same = [flag == "1" for flag in flags]
+repo, scope, flags, cli_profile, user_config, default_config, schema_url, defaults = sys.argv[1:]
+as_json, check, init, force, dry_run, same = [flag == "1" for flag in flags]
 roles = json.loads(defaults)
 allowed_modes = {name: role["modes"].keys() for name, role in roles.items()}
 local_name = ".t3-agent-teams.local.json"
@@ -712,7 +788,7 @@ def assert_model_ref(value, location):
 
 def read_temporary(value):
     assert_object(value, "temporary", ("profile", "disabledProviders", "disabledModels", "allowSameFamilyReview", "expiresAt"))
-    if value.get("profile", "astra-only") != "astra-only":
+    if "profile" in value and value["profile"] not in ("astra-only", "neon-only"):
         raise ValueError("invalid temporary.profile")
     if not isinstance(value.get("allowSameFamilyReview", False), bool):
         raise ValueError("invalid temporary.allowSameFamilyReview")
@@ -734,8 +810,29 @@ def read_temporary(value):
         except ValueError:
             raise ValueError("invalid temporary.expiresAt")
         if date <= datetime.now(timezone.utc):
-            return {}
-    return value
+            return {}, True
+    return value, False
+
+
+def model_family(role):
+    if role.get("blocked") or role.get("providerInstanceId") is None or role.get("model") is None:
+        return None
+    provider = str(role["providerInstanceId"]).strip().lower()
+    model = str(role["model"]).strip().lower()
+    if "claude" in model or re.search(r"claude|anthropic", provider):
+        return "claude"
+    if "gemini" in model:
+        return "gemini"
+    if re.search(r"^(?:gpt|o[1-9]|codex)", model) or re.search(r"codex|openai", provider):
+        return "openai"
+    if re.search(r"antigravity|google", provider):
+        return "gemini"
+    return provider
+
+
+def compare_families(first, second):
+    a, b = model_family(first), model_family(second)
+    return None if (a is None or b is None) else a != b
 
 
 def apply_temporary(name, role, base, policy):
@@ -745,6 +842,14 @@ def apply_temporary(name, role, base, policy):
         role.update(providerInstanceId="codex", model="gpt-6.3-astra",
                     options={"reasoningEffort": "xhigh"} if name == "global_reviewer" else effort(base["options"]),
                     modes={k: effort(v) for k, v in base["modes"].items()}, source="temporary",
+                    fallbacksSource="temporary", fallbacks=[], trustedFallbacks=[])
+    elif policy.get("profile") == "neon-only":
+        def neon_effort(opts):
+            raw = opts.get("reasoningEffort", opts.get("thought_level"))
+            return {"thought_level": "xhigh" if raw == "max" else raw}
+        role.update(providerInstanceId="antigravity", model="gemini-4-neon",
+                    options={"thought_level": "xhigh"} if name == "logic_reviewer" else neon_effort(base["options"]),
+                    modes={k: neon_effort(v) for k, v in base["modes"].items()}, source="temporary",
                     fallbacksSource="temporary", fallbacks=[], trustedFallbacks=[])
     disabled = policy["disabledProviders"]
     disabled_models = policy["disabledModels"]
@@ -804,6 +909,7 @@ def main():
         role["needsApproval"] = False
     temporary = {}
     temporary_from_user = False
+    temporary_expired = False
     found = {}
     for source, file in files.items():
         error_file = file
@@ -816,7 +922,7 @@ def main():
         if "temporary" in config:
             if source != "user":
                 raise ValueError("temporary is user-only")
-            temporary = read_temporary(config["temporary"])
+            temporary, temporary_expired = read_temporary(config["temporary"])
             temporary_from_user = bool(temporary)
         if "$schema" in config:
             assert_string(config["$schema"], "config.$schema")
@@ -829,8 +935,8 @@ def main():
     for role in roles.values():
         expand_modes(role)
 
-    if astra:
-        temporary["profile"] = "astra-only"
+    if cli_profile:
+        temporary["profile"] = cli_profile
     if same:
         temporary["allowSameFamilyReview"] = True
     temporary_no_expiry = temporary_from_user and "expiresAt" not in temporary
@@ -843,6 +949,21 @@ def main():
         base = json.loads(defaults)
         for name, role in roles.items():
             apply_temporary(name, role, base[name], temporary)
+    cross_family = {
+        "dualReview": compare_families(roles["logic_reviewer"], roles["global_reviewer"]),
+        "builderVsLogicReview": compare_families(roles["builder"], roles["logic_reviewer"]),
+        "builderVsGlobalReview": compare_families(roles["builder"], roles["global_reviewer"]),
+        "designVsVisualReview": compare_families(roles["designer"], roles["visual_reviewer"]),
+    }
+    warnings = []
+    if temporary_expired:
+        warnings.append("temporary_expired")
+    if cross_family["dualReview"] is False:
+        warnings.append("same_family_dual_review")
+    if cross_family["builderVsLogicReview"] is False and cross_family["builderVsGlobalReview"] is False:
+        warnings.append("same_family_all_reviewers_as_builder")
+    if cross_family["designVsVisualReview"] is False:
+        warnings.append("same_family_ui_review")
     sources = list(found)
     status = "configured" if sources else "default"
     approval_required = any(role["needsApproval"] for role in roles.values())
@@ -855,10 +976,13 @@ def main():
         blocked = [name for name, role in roles.items() if role.get("blocked")]
         if blocked:
             summary += " blocked=" + ",".join(blocked)
+    if warnings:
+        summary += " warnings=" + ",".join(warnings)
     if check:
         print("MODELS=valid" + summary)
     elif as_json:
-        result = dict(status=status, approvalRequired=approval_required, sources=sources, files=found, roles=roles)
+        result = dict(status=status, approvalRequired=approval_required, sources=sources, files=found,
+                      crossFamily=cross_family, warnings=warnings, roles=roles)
         if temporary:
             result["temporary"] = temporary
         print(json.dumps(result, indent=2, ensure_ascii=False))
